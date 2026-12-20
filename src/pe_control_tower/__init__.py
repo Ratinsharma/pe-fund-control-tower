@@ -1,3 +1,3 @@
-"""PE Fund Control Tower v0.2.0 — Pure-Decimal Fee, Offset & Capital-Call Verification."""
+"""Caliper · PE Fund Control Tower v0.3.0 — Pure-Decimal Fee, Offset & Close Verification."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

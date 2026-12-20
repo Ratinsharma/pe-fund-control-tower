@@ -384,6 +384,16 @@ def apply_break_signoff(
     if target is None:
         raise KeyError(f"Break {break_id} not found")
 
+    # Four-Eyes Segregation (Maker != Checker) on material break approvals
+    if (
+        signoff.action == "APPROVE_AJE"
+        and target.classification == "MATERIAL_BREAK"
+        and signoff.reviewer.strip().lower() == signoff.preparer.strip().lower()
+    ):
+        raise ValueError(
+            f"Four-eyes segregation violation: reviewer ({signoff.reviewer}) cannot equal preparer ({signoff.preparer})."
+        )
+
     status_map = {
         "APPROVE_AJE": "AJE_APPROVED",
         "MARK_TIMING_CLEARED": "TIMING_CLEARED",

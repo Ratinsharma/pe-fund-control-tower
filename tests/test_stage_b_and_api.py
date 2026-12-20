@@ -36,7 +36,9 @@ def test_pecheck_store_text_only_schema_and_audit_pack(tmp_path: Path):
 
     pack = store.export_year_end_audit_pack("TZP-SYNTH-2025")
     assert pack["run_count"] == 1
-    assert len(pack["partner_carryforwards"]) == 1
+    assert len(pack["partner_carryforwards"]) == 3
+    lp01_cf = [c for c in pack["partner_carryforwards"] if c["partner_id"] == "LP-01"]
+    assert lp01_cf and lp01_cf[0]["carryforward_usd"] == "1234.56"
 
     # Verify SQLite columns storing Decimal amounts are strictly TEXT
     with sqlite3.connect(str(db_path)) as conn:

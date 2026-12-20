@@ -67,6 +67,36 @@ class NoticeLineItem(BaseModel):
     source_ref: SourceCellRef | None = None
 
 
+class CalculationProof(BaseModel):
+    """Step-by-step deterministic Decimal math lineage for Click-to-Prove drawers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fee_basis_type: str
+    fee_base_amount: Decimal
+    annual_rate: Decimal
+    day_count_convention: str
+    day_fraction: Decimal
+    gross_fee: Decimal
+    prior_carryforward_in: Decimal = Decimal("0.00")
+    current_offset_share: Decimal = Decimal("0.00")
+    applied_offset: Decimal = Decimal("0.00")
+    carryforward_out: Decimal = Decimal("0.00")
+    true_up_adjustment: Decimal = Decimal("0.00")
+    fee_waiver_applied: Decimal = Decimal("0.00")
+    formula_steps: list[str] = Field(default_factory=list)
+
+
+class DisclosureRequestItem(BaseModel):
+    """Polite ILPA v2.0 disclosure item requested from GP when LP-only view lacks detail."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    ilpa_v2_ref: str
+    reason: str
+
+
 class FeeVerificationItem(BaseModel):
     """Single-item verification result with strict epistemic coverage & variance bucket."""
 
@@ -86,6 +116,7 @@ class FeeVerificationItem(BaseModel):
     explanation: str = ""
     source_ref: SourceCellRef | None = None
     sec_pattern_tag: str | None = None
+    calculation_proof: CalculationProof | None = None
 
 
 class AuditInquiryLetter(BaseModel):
@@ -111,8 +142,11 @@ class FeeVerificationReport(BaseModel):
     fund_id: str
     fund_name: str
     period_label: str
+    currency: str = "USD"
     perspective: str
     amendment_status: AmendmentStatus
+    executive_summary: list[str] = Field(default_factory=list)
+    disclosure_requests: list[DisclosureRequestItem] = Field(default_factory=list)
     non_reliance_notice: str = (
         "NON-RELIANCE OVERSIGHT EVIDENCE: Automated mathematical tie-out against "
         "user-supplied fee terms. Not an audit, certification, or legal opinion."

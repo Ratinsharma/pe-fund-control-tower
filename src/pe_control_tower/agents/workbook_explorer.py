@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-import openpyxl
-
-from pe_control_tower.importers.excel_csv_importer import detect_workbook_format
+from pe_control_tower.importers.excel_csv_importer import inspect_raw_workbook
 
 
 @dataclass(frozen=True)
@@ -22,67 +19,26 @@ class WorkbookProfile:
     row_count: int
     suggested_mapping: dict[str, str]
     confidence: str
+    suggested_header_row: int = 1
+    suggested_locale: str = "US"
 
 
 def explore_workbook(path: Path, sheet_name: str | None = None) -> WorkbookProfile:
-    """Inspect an Excel or CSV workbook and propose deterministic column mappings."""
-    p = Path(path)
-    if not p.exists():
-        raise FileNotFoundError(f"Workbook not found: {p}")
-
-    if p.suffix.lower() == ".csv":
-        with p.open("r", encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.reader(f))
-        if not rows:
-            raise ValueError(f"Empty CSV: {p}")
-        headers = [h.strip() for h in rows[0]]
-        sheet_names = ["CSV"]
-        primary_sheet = "CSV"
-        row_count = max(len(rows) - 1, 0)
-        ftype = "CSV"
-    elif p.suffix.lower() in (".xlsx", ".xlsm"):
-        wb = openpyxl.load_workbook(p, data_only=True, read_only=True)
-        try:
-            sheet_names = list(wb.sheetnames)
-            primary_sheet = sheet_name or sheet_names[0]
-            ws = wb[primary_sheet]
-            all_rows = list(ws.iter_rows(values_only=True))
-            if not all_rows:
-                raise ValueError(f"Empty sheet {primary_sheet!r} in {p.name}")
-            headers = [str(c or "").strip() for c in all_rows[0]]
-            row_count = max(len(all_rows) - 1, 0)
-            ftype = "XLSX"
-        finally:
-            wb.close()
-    else:
-        raise ValueError(f"Unsupported file type: {p.suffix}")
-
-    fmt = detect_workbook_format(headers, sheet_names)
-    lower_map = {h.lower(): h for h in headers}
-    mapping: dict[str, str] = {}
-
-    for target, candidates in (
-        ("partner_id", ("partner_id", "lp_id", "partner")),
-        ("partner_name", ("partner_name", "lp_name", "name")),
-        ("reported_amount", ("reported_amount", "amount", "net_fee", "fee_amount", "call_amount")),
-        ("category", ("category", "item_type", "type")),
-        ("deal_id", ("deal_id", "investment_id")),
-        ("description", ("description", "notes", "memo")),
-    ):
-        for cand in candidates:
-            if cand in lower_map:
-                mapping[target] = lower_map[cand]
-                break
-
-    conf = "HIGH" if ("partner_id" in mapping and "reported_amount" in mapping) else "LOW"
+    """Inspect an Excel, CSV, or PDF notice and propose deterministic column mappings."""
+    info = inspect_raw_workbook(path, sheet_name=sheet_name)
+    raw_rows = info["raw_rows"]
+    hdr_row = info["suggested_header_row"]
+    row_count = max(len(raw_rows) - hdr_row, 0)
     return WorkbookProfile(
-        file_name=p.name,
-        file_type=ftype,
-        sheet_names=sheet_names,
-        primary_sheet=primary_sheet,
-        detected_format=fmt,
-        headers=headers,
+        file_name=info["file_name"],
+        file_type=info["file_type"],
+        sheet_names=info["sheet_names"],
+        primary_sheet=info["active_sheet"],
+        detected_format=info["detected_format"],
+        headers=info["headers"],
         row_count=row_count,
-        suggested_mapping=mapping,
-        confidence=conf,
+        suggested_mapping=info["suggested_mapping"],
+        confidence=info["confidence"],
+        suggested_header_row=hdr_row,
+        suggested_locale=info["suggested_locale"],
     )

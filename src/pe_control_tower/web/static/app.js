@@ -1,49 +1,35 @@
-/* Caliper · PE Fund Control Tower v0.2.0 — Strict DOM Construction (zero unsafe HTML injection) */
+/* Caliper · PE Fund Control Tower v0.3.0 — Strict DOM Construction (zero unsafe HTML) */
 "use strict";
 
-const CURRENCY_FMT = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
 const ICON_PATHS = {
-  spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z",
   calculator: "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 4h6m-6 5h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01",
   branch: "M6 3v12m0 0a3 3 0 1 0 3 3m-3-3a3 3 0 0 1 3-3h6a3 3 0 0 0 3-3V6m0 0a3 3 0 1 0-3-3",
   layers: "M12 3L3 8l9 5 9-5-9-5zm-9 9l9 5 9-5M3 16l9 5 9-5",
   journal: "M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2V4zm4 4h6m-6 4h6m-6 4h4",
-  download: "M12 4v11m0 0l-4-4m4 4l4-4M5 19h14",
-  file: "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm7 0v5h5",
   search: "M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm6-2l4 4",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z",
   sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-13v2m0 14v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M3 12h2m14 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4",
   menu: "M4 7h16M4 12h16M4 17h16",
+  close: "M6 6l12 12M18 6L6 18",
   upload: "M12 16V5m0 0l-4 4m4-4l4 4M5 19h14",
 };
 
-const TOPO_AGENTS = [
-  { id: "workbook_explorer", title: "WorkbookExplorer", sub: "Schema & Cells", x: 12 },
-  { id: "decimal_kernel", title: "DecimalKernel", sub: "28-Digit Math", x: 184 },
-  { id: "break_detective", title: "BreakDetective", sub: "Counterfactuals", x: 356 },
-  { id: "audit_sealer", title: "AuditSealer", sub: "SHA-256 & Export", x: 528 },
-];
-
-const MISSION_PROMPTS = [
-  "Audit TZP 2025 deferred fee interest...",
-  "Check Insight 2023 security-level basis...",
-  "Verify EIC 2022 step-down date...",
-];
-
 let activeCaseId = "TZP_2025";
-let currentManifestHash = "";
-let currentInquiryPlain = "";
-let currentFixtureState = null;
+let activeTermSheet = null;
+let activeNoticeItems = [];
+let activeReport = null;
+let activeHypotheses = [];
+let activeExportUrls = { excel: "#", pdf: "#" };
+let activeSteps = [];
+let uploadedFile = null;
+let savedFunds = [];
+let secCases = [];
 let currentClosePkg = null;
 let reconFilter = "ALL";
-let secCasesCache = [];
-let promptIdx = 0;
+let anonymizeMode = false;
+let lastCompiledRule = null;
+let currentManifestHash = "";
+let currentInquiryPlain = "";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -56,21 +42,18 @@ function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-function svgEl(tag, attrs = {}) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
-  return node;
-}
-
 function svgIcon(name, size = 15) {
-  const svg = svgEl("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none" });
-  const path = svgEl("path", {
-    d: ICON_PATHS[name] || ICON_PATHS.spark,
-    stroke: "currentColor",
-    "stroke-width": "1.8",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICON_PATHS[name] || ICON_PATHS.calculator);
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
   svg.appendChild(path);
   return svg;
 }
@@ -82,17 +65,51 @@ function hydrateIcons() {
   });
 }
 
-function fmtUsd(val) {
+function fmtMoney(val, currency = "USD") {
   if (val === null || val === undefined || val === "") return "—";
   const num = Number(val);
   if (Number.isNaN(num)) return String(val);
-  return CURRENCY_FMT.format(num);
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: currency || "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
 }
 
 function fmtMult(val) {
   const num = Number(val);
-  if (Number.isNaN(num)) return String(val);
-  return `${num.toFixed(2)}x`;
+  return Number.isNaN(num) ? String(val) : `${num.toFixed(2)}x`;
+}
+
+function parsePctToDecimal(raw) {
+  const s = String(raw || "").trim();
+  if (s.endsWith("%")) {
+    const n = Number(s.slice(0, -1).trim());
+    return Number.isNaN(n) ? "0.02" : (n / 100).toFixed(6);
+  }
+  const n = Number(s);
+  if (!Number.isNaN(n) && n > 1) return (n / 100).toFixed(6);
+  return s || "0.00";
+}
+
+function decimalToPctStr(dec) {
+  const n = Number(dec);
+  return Number.isNaN(n) ? String(dec) : `${(n * 100).toFixed(2)}%`;
+}
+
+function maskPartner(pid) {
+  return anonymizeMode ? `Redacted-${pid}` : pid;
+}
+
+function maskText(text, pid) {
+  let out = String(text ?? "");
+  if (!anonymizeMode) return out;
+  if (pid) out = out.replaceAll(pid, `Redacted-${pid}`);
+  if (activeReport?.fund_name) out = out.replaceAll(activeReport.fund_name, "Confidential Fund");
+  if (activeReport?.fund_id) out = out.replaceAll(activeReport.fund_id, "CONFIDENTIAL-FUND");
+  if (activeTermSheet?.lpa_name) out = out.replaceAll(activeTermSheet.lpa_name, "Confidential LPA");
+  return out;
 }
 
 function humanLabel(code) {
@@ -112,38 +129,46 @@ function humanLabel(code) {
   return map[code] || String(code || "").replaceAll("_", " ");
 }
 
+function showError(msg) {
+  const banner = document.getElementById("globalErrorBanner");
+  if (!msg) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  banner.textContent = msg;
+  banner.classList.remove("hidden");
+}
+
+async function apiFetch(url, options = {}) {
+  showError("");
+  try {
+    const res = await fetch(url, options);
+    if (!res.ok) {
+      let detail = `Request failed (${res.status})`;
+      try {
+        const body = await res.json();
+        if (body.detail) detail = body.detail;
+      } catch (_) {}
+      throw new Error(detail);
+    }
+    return await res.json();
+  } catch (err) {
+    showError(err.message || "Network error");
+    throw err;
+  }
+}
+
 function toast(msg) {
   const stack = document.getElementById("toastStack");
   const t = el("div", "toast", msg);
   stack.appendChild(t);
-  setTimeout(() => {
-    t.style.opacity = "0";
-    setTimeout(() => t.remove(), 220);
-  }, 2400);
+  setTimeout(() => t.remove(), 2500);
 }
 
 function copyText(text, label) {
-  if (!navigator.clipboard) {
-    toast(`${label}: clipboard unavailable`);
-    return;
-  }
-  navigator.clipboard.writeText(text).then(
-    () => toast(`${label} copied`),
-    () => toast(`Failed to copy ${label}`)
-  );
-}
-
-function switchView(viewId) {
-  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-  document.querySelectorAll(".island-tab").forEach((t) => t.classList.remove("active"));
-  const view = document.getElementById(viewId);
-  if (view) view.classList.add("active");
-  const tabBtn = document.querySelector(`.island-tab[data-view="${viewId}"]`);
-  if (tabBtn) tabBtn.classList.add("active");
-  document.getElementById("islandNav").classList.remove("open");
-  window.scrollTo({ top: 0, behavior: "auto" });
-  if (viewId === "ledgerView") loadAuditLedger();
-  if (viewId === "closeView" && !currentClosePkg) loadClose();
+  if (!navigator.clipboard) { toast("Clipboard unavailable"); return; }
+  navigator.clipboard.writeText(text).then(() => toast(`${label} copied`));
 }
 
 function pill(text, tone = "neutral") {
@@ -186,513 +211,584 @@ function buildTable(headers, rows) {
   return table;
 }
 
-function renderKpiRow(container, items) {
-  clear(container);
-  items.forEach((item) => {
-    const box = el("div", `kpi-box${item.alert ? " alert" : ""}`);
-    box.appendChild(el("div", "kpi-label", item.label));
-    box.appendChild(el("div", "kpi-val", item.value));
-    if (item.sub) box.appendChild(el("div", "kpi-sub", item.sub));
-    container.appendChild(box);
+function switchView(viewId) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+  document.querySelectorAll(".island-tab").forEach((t) => t.classList.remove("active"));
+  document.getElementById(viewId)?.classList.add("active");
+  document.querySelector(`.island-tab[data-view="${viewId}"]`)?.classList.add("active");
+  document.getElementById("islandNav").classList.remove("open");
+  window.scrollTo({ top: 0, behavior: "auto" });
+  if (viewId === "ledgerView") loadAuditLedger();
+  if (viewId === "closeView" && !currentClosePkg) loadClose();
+}
+
+function goToStep(stepNum) {
+  document.querySelectorAll(".step-pill").forEach((p) => {
+    p.classList.toggle("active", Number(p.getAttribute("data-step")) === stepNum);
   });
-}
-
-function coveragePill(status) {
-  if (status === "VERIFIED_FULL") return pill("Verified", "pass");
-  if (status === "DISAGREEMENT") return pill("Disagreement", "fail");
-  if (status === "PARTIAL") return pill("Partial", "warn");
-  return pill("Not Evaluated", "neutral");
-}
-
-function renderInquiryCard(letter) {
-  const card = el("div", "inquiry-card");
-  card.appendChild(el("h5", "inquiry-subj", letter.subject.replaceAll("**", "")));
-  const lines = String(letter.body_markdown || "").split("\n");
-  let listNode = null;
-  lines.forEach((raw) => {
-    const line = raw.replaceAll("**", "").trim();
-    if (!line) {
-      listNode = null;
-      return;
-    }
-    if (line.startsWith("- ")) {
-      if (!listNode) {
-        listNode = el("ul", "inquiry-list");
-        card.appendChild(listNode);
-      }
-      listNode.appendChild(el("li", null, line.slice(2)));
-    } else {
-      listNode = null;
-      card.appendChild(el("p", "inquiry-p", line));
-    }
+  [1, 2, 3].forEach((n) => {
+    document.getElementById(`step${n}Panel`)?.classList.toggle("active", n === stepNum);
   });
-  return card;
+  window.scrollTo({ top: 0, behavior: "auto" });
 }
 
-/* ---- Animated SVG Topology Graph ---- */
-function renderTopologyGraph(activeIndex = -1, completedCount = 0) {
-  const host = document.getElementById("topologyHost");
+/* ---- Pipeline Bar ---- */
+function renderPipelineBar(steps) {
+  activeSteps = steps || [];
+  const host = document.getElementById("pipelineStages");
+  const trace = document.getElementById("technicalTracePanel");
   clear(host);
-  const svg = svgEl("svg", { class: "topology-svg", viewBox: "0 0 692 92" });
+  clear(trace);
 
-  TOPO_AGENTS.forEach((node, idx) => {
-    if (idx < TOPO_AGENTS.length - 1) {
-      const next = TOPO_AGENTS[idx + 1];
-      const edgeActive = idx < completedCount || idx === activeIndex;
-      svg.appendChild(
-        svgEl("line", {
-          x1: node.x + 148,
-          y1: 46,
-          x2: next.x,
-          y2: 46,
-          class: `topo-edge${edgeActive ? " active" : ""}`,
-        })
-      );
-    }
+  const labels = activeSteps.length
+    ? activeSteps
+    : [
+        { step_number: "01", agent: "Notice Ingestion & Mapper", status: "READY", duration_ms: 0, tool_call: "Awaiting upload or benchmark", summary: "Ready to parse XLSX, CSV, or PDF." },
+        { step_number: "02", agent: "Exact-Cent Engine", status: "READY", duration_ms: 0, tool_call: "28-digit Decimal core", summary: "Zero float arithmetic." },
+        { step_number: "03", agent: "Root-Cause Analysis", status: "READY", duration_ms: 0, tool_call: "Sensitivity sweep", summary: "Pinpoints fee-basis & offset drivers." },
+        { step_number: "04", agent: "Audit Pack & Sealer", status: "READY", duration_ms: 0, tool_call: "SHA-256 RunManifest", summary: "Seals Excel, PDF & .pecheck store." },
+      ];
 
-    const isRunning = idx === activeIndex;
-    const isDone = idx < completedCount;
-    const g = svgEl("g");
-    g.appendChild(
-      svgEl("rect", {
-        x: node.x,
-        y: 16,
-        width: 148,
-        height: 60,
-        rx: 12,
-        class: `topo-node-rect${isRunning ? " active" : isDone ? " done" : ""}`,
-      })
-    );
-    const title = svgEl("text", { x: node.x + 14, y: 40, class: "topo-node-title" });
-    title.textContent = node.title;
-    const sub = svgEl("text", { x: node.x + 14, y: 58, class: "topo-node-sub" });
-    sub.textContent = isRunning ? "Executing..." : isDone ? "Verified" : node.sub;
-    g.appendChild(title);
-    g.appendChild(sub);
-    svg.appendChild(g);
+  labels.forEach((s) => {
+    const cls = s.status === "DISAGREEMENT" ? "warn" : s.status === "VERIFIED" ? "done" : "";
+    const chip = el("div", `stage-chip ${cls}`);
+    chip.appendChild(el("span", "mono", s.step_number));
+    chip.appendChild(el("span", null, s.agent));
+    if (s.duration_ms) chip.appendChild(el("span", "mono muted-text", `${s.duration_ms}ms`));
+    host.appendChild(chip);
+
+    const card = el("div", "trace-card");
+    card.appendChild(el("strong", null, `${s.step_number} · ${s.agent}`));
+    card.appendChild(el("div", "mono muted-text", s.tool_call));
+    card.appendChild(el("p", "muted-text", s.summary));
+    trace.appendChild(card);
   });
-
-  host.appendChild(svg);
 }
 
-/* ---- Agentic Mission Control & Orchestration Stream ---- */
-async function loadMissions() {
-  const res = await fetch("/api/sec-cases");
-  secCasesCache = await res.json();
-  const host = document.getElementById("missionQueue");
-  clear(host);
+/* ---- Fund Selector & Step 1 Benchmarks ---- */
+async function refreshFundSelector() {
+  const [cases, funds] = await Promise.all([apiFetch("/api/sec-cases"), apiFetch("/api/funds")]);
+  secCases = cases;
+  savedFunds = funds;
 
-  secCasesCache.forEach((fx) => {
-    const row = el("div", `mission-row${fx.case_id === activeCaseId ? " active" : ""}`);
-    row.setAttribute("data-mission", fx.case_id);
-
-    const main = el("div", "mission-row-main");
-    main.appendChild(el("div", "mission-row-title", fx.title));
-    main.appendChild(el("div", "mission-row-meta", `${fx.case_id} · ${fx.returned_to_lps_usd}`));
-
-    const acts = el("div", "mission-row-actions");
-    const editBtn = el("button", "mini-action", "Edit");
-    editBtn.type = "button";
-    editBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      switchView("verifierView");
-      loadPresetIntoVerifier(fx.case_id);
+  const sel = document.getElementById("fundSelector");
+  clear(sel);
+  if (funds.length) {
+    const grp1 = el("optgroup");
+    grp1.label = "My Saved Funds (.pecheck)";
+    funds.forEach((f) => {
+      const opt = el("option", null, `${f.fund_name} (${f.currency})`);
+      opt.value = `FUND:${f.fund_id}`;
+      grp1.appendChild(opt);
     });
-    const runBtn = el("button", "btn btn-primary btn-sm", "Run");
-    runBtn.type = "button";
-    runBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      runOrchestration(fx.case_id);
-    });
-    acts.appendChild(editBtn);
-    acts.appendChild(runBtn);
+    sel.appendChild(grp1);
+  }
+  const grp2 = el("optgroup");
+  grp2.label = "SEC Enforcement Benchmarks";
+  cases.forEach((c) => {
+    const opt = el("option", null, `${c.title} (${c.case_id})`);
+    opt.value = `SEC:${c.case_id}`;
+    grp2.appendChild(opt);
+  });
+  sel.appendChild(grp2);
 
-    row.appendChild(main);
-    row.appendChild(acts);
-    row.addEventListener("click", () => runOrchestration(fx.case_id));
-    host.appendChild(row);
+  const stack = document.getElementById("benchmarkStack");
+  clear(stack);
+  cases.forEach((fx) => {
+    const row = el("div", "benchmark-row");
+    const info = el("div");
+    info.appendChild(el("div", "benchmark-title", fx.title));
+    info.appendChild(el("div", "benchmark-sub", `${fx.sec_order_ref} · Restitution ${fx.returned_to_lps_usd}`));
+    const btn = el("button", "btn btn-primary btn-sm", "Run Audit");
+    btn.type = "button";
+    btn.addEventListener("click", () => runBenchmarkCase(fx.case_id));
+    row.appendChild(info);
+    row.appendChild(btn);
+    stack.appendChild(row);
   });
 }
 
-function renderAgentStreamSteps(steps, revealedCount) {
-  const stream = document.getElementById("agentStream");
-  clear(stream);
-  steps.forEach((st, idx) => {
-    const state = idx < revealedCount ? "done" : idx === revealedCount ? "running" : "pending";
-    const card = el("div", `agent-step ${state}`);
-    const head = el("div", "agent-step-head");
-
-    const left = el("div", "agent-step-name");
-    left.appendChild(el("span", "step-num", st.step_number));
-    left.appendChild(el("span", null, st.agent));
-
-    let badge;
-    if (state === "running") badge = pill("Running", "warn");
-    else if (state === "done") badge = pill(`${st.duration_ms} ms`, st.status === "DISAGREEMENT" ? "fail" : "pass");
-    else badge = pill("Queued", "neutral");
-
-    head.appendChild(left);
-    head.appendChild(badge);
-    card.appendChild(head);
-    card.appendChild(el("div", "agent-tool-chip", st.tool_call));
-    if (state === "done") {
-      card.appendChild(el("p", "agent-step-summary", st.summary));
-    }
-    stream.appendChild(card);
-  });
-}
-
-function inferCaseFromPrompt(promptText) {
-  const q = promptText.toLowerCase();
-  if (q.includes("insight") || q.includes("security")) return "INSIGHT_2023";
-  if (q.includes("eic") || q.includes("energy") || q.includes("step-down")) return "EIC_2022";
-  if (q.includes("tzp") || q.includes("deferred") || q.includes("interest")) return "TZP_2025";
-  return activeCaseId;
-}
-
-async function runOrchestration(caseId, promptText = "", animate = true) {
+async function runBenchmarkCase(caseId) {
   activeCaseId = caseId;
-  document.querySelectorAll(".mission-row").forEach((r) => {
-    r.classList.toggle("active", r.getAttribute("data-mission") === caseId);
-  });
-
-  document.getElementById("traceStatusText").textContent = "Orchestrating...";
-  document.getElementById("totalLatencyBadge").textContent = "Running";
-
-  const res = await fetch("/api/orchestrate/run", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ case_id: caseId, prompt: promptText }),
-  });
-  const data = await res.json();
-
-  if (animate) {
-    for (let i = 0; i < data.steps.length; i++) {
-      renderTopologyGraph(i, i);
-      renderAgentStreamSteps(data.steps, i);
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-  renderTopologyGraph(-1, data.steps.length);
-  renderAgentStreamSteps(data.steps, data.steps.length);
-
-  document.getElementById("traceStatusText").textContent = "Complete";
-  document.getElementById("totalLatencyBadge").textContent = `${data.total_duration_ms} ms total`;
-
-  renderOrchestrationResults(data);
-  if (animate) toast(`4 agents completed ${caseId} in ${data.total_duration_ms} ms`);
+  const [orch, fx] = await Promise.all([
+    apiFetch("/api/orchestrate/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ case_id: caseId }),
+    }),
+    apiFetch(`/api/sec-cases/${encodeURIComponent(caseId)}/fixture`),
+  ]);
+  activeTermSheet = fx.term_sheet;
+  activeNoticeItems = fx.notice_items;
+  populateStep2FromState();
+  renderPipelineBar(orch.steps);
+  activeReport = orch.report;
+  activeHypotheses = orch.hypotheses;
+  activeExportUrls = { excel: orch.excel_url, pdf: orch.pdf_url };
+  renderDossier();
+  goToStep(3);
+  refreshFundSelector().catch(() => {});
+  toast(`Verified ${caseId} (${orch.total_duration_ms} ms)`);
 }
 
-function renderOrchestrationResults(data) {
-  const r = data.report;
-  document.getElementById("activeMissionTitle").textContent = `${r.fund_name} — ${r.period_label}`;
-  document.getElementById("activeMissionSub").textContent = `${data.meta.sec_order_ref} · ${data.meta.error_summary}`;
-  document.getElementById("secExcelLink").setAttribute("href", data.excel_url);
-  document.getElementById("secPdfLink").setAttribute("href", data.pdf_url);
-
-  document.getElementById("bentoResults").classList.remove("hidden");
-  document.getElementById("bentoDetails").classList.remove("hidden");
-
-  const varEl = document.getElementById("spotlightVariance");
-  varEl.textContent = fmtUsd(r.total_material_variance);
-  varEl.className = `spotlight-number${Number(r.total_material_variance) === 0 ? " clean" : ""}`;
-  document.getElementById("spotlightSub").textContent =
-    `${r.disagreement_count} material disagreement(s) flagged across ${r.items_checked} notice lines`;
-  document.getElementById("secAmendBadge").textContent = humanLabel(r.amendment_status);
-
-  currentManifestHash = r.manifest_sha256;
-  document.getElementById("secRunMeta").textContent = `${r.run_id} · SHA-256 ${r.manifest_sha256.slice(0, 16)}...`;
-  document.getElementById("statChecked").textContent = String(r.items_checked);
-  document.getElementById("statReported").textContent = fmtUsd(r.total_reported);
-  document.getElementById("statExpected").textContent = fmtUsd(r.total_expected);
-
-  renderPartnerChart(r, document.getElementById("partnerChart"));
-  renderCoverageViz(
-    r,
-    document.getElementById("coverageBar"),
-    document.getElementById("coverageLegendText"),
-    document.getElementById("coveragePills")
-  );
-  renderHypothesesList(data.hypotheses, document.getElementById("secHypotheses"));
-
-  const itemsWrap = document.getElementById("secItemsTable");
-  clear(itemsWrap);
-  itemsWrap.appendChild(
-    buildTable(
-      ["Item", "Partner", { label: "Reported", num: true }, { label: "Expected", num: true }, { label: "Variance", num: true }, "Coverage", "Source Cell", "SEC Pattern"],
-      r.items.map((it) => [
-        el("span", "mono nowrap", it.item_id),
-        el("span", "mono nowrap", it.partner_id),
-        numCell(fmtUsd(it.reported_amount)),
-        numCell(it.expected_amount !== null ? fmtUsd(it.expected_amount) : "N/A"),
-        numCell(it.variance !== null ? fmtUsd(it.variance) : "N/A"),
-        coveragePill(it.coverage_status),
-        el("span", "mono muted-text nowrap", it.source_ref ? `${it.source_ref.file_name} · ${it.source_ref.cell_ref}` : "—"),
-        it.sec_pattern_tag ? pill(it.sec_pattern_tag.replace("SEC_", "").split("_").slice(0, 3).join("_"), "fail") : el("span", "muted-text", "—"),
-      ])
-    )
-  );
-
-  const inqWrap = document.getElementById("secInquiryCards");
-  clear(inqWrap);
-  if (r.audit_inquiry_letters.length) {
-    r.audit_inquiry_letters.forEach((l) => inqWrap.appendChild(renderInquiryCard(l)));
-    currentInquiryPlain = r.audit_inquiry_letters
-      .map((l) => `${l.subject}\n${l.body_markdown.replaceAll("**", "")}`)
-      .join("\n---\n");
-  } else {
-    inqWrap.appendChild(el("p", "muted-text", "Zero material disagreements — no inquiry memorandum required."));
-    currentInquiryPlain = "";
-  }
-
-  const feed = document.getElementById("copilotMessages");
-  clear(feed);
-  feed.appendChild(el("div", "chat-msg chat-bot", String(data.copilot_summary || "").replaceAll("**", "")));
-}
-
-function renderCoverageViz(report, barEl, legendTextEl, pillsEl) {
-  clear(barEl);
-  clear(pillsEl);
-  const total = Math.max(report.items_checked || 1, 1);
-  const segments = [
-    { label: "Verified", count: report.verified_full_count || 0, cls: "seg-verified", color: "var(--accent)" },
-    { label: "Rounding", count: report.rounding_delta_count || 0, cls: "seg-rounding", color: "#d97706" },
-    { label: "Disagreement", count: report.disagreement_count || 0, cls: "seg-fail", color: "#dc2626" },
-    { label: "Unverified", count: report.not_evaluated_count || 0, cls: "seg-unverified", color: "#64748b" },
-  ];
-  legendTextEl.textContent = `${report.items_checked} items`;
-  segments.forEach((seg) => {
-    if (seg.count > 0) {
-      const part = el("div", seg.cls);
-      part.style.width = `${(seg.count / total) * 100}%`;
-      barEl.appendChild(part);
-    }
-    const item = el("span", "legend-item");
-    const sw = el("span", "legend-swatch");
-    sw.style.background = seg.color;
-    item.appendChild(sw);
-    item.appendChild(document.createTextNode(`${seg.label} (${seg.count})`));
-    pillsEl.appendChild(item);
-  });
-}
-
-function renderPartnerChart(report, container) {
-  clear(container);
-  const maxVal = Math.max(
-    1,
-    ...report.items.map((it) => Math.max(Number(it.reported_amount || 0), Number(it.expected_amount || 0)))
-  );
-  report.items.forEach((it) => {
-    const rep = Number(it.reported_amount || 0);
-    const exp = Number(it.expected_amount || 0);
-    const row = el("div", "comp-row");
-    row.appendChild(el("span", "mono", it.partner_id));
-
-    const bars = el("div", "comp-bars");
-    const t1 = el("div", "bar-track");
-    const f1 = el("div", `bar-fill-rep${it.coverage_status === "DISAGREEMENT" ? "" : " ok"}`);
-    f1.style.width = `${Math.max((rep / maxVal) * 100, rep > 0 ? 2 : 0)}%`;
-    t1.appendChild(f1);
-
-    const t2 = el("div", "bar-track");
-    const f2 = el("div", "bar-fill-exp");
-    f2.style.width = `${Math.max((exp / maxVal) * 100, exp > 0 ? 2 : 0)}%`;
-    t2.appendChild(f2);
-
-    bars.appendChild(t1);
-    bars.appendChild(t2);
-    row.appendChild(bars);
-    row.appendChild(el("span", "comp-val", fmtUsd(it.reported_amount)));
-    container.appendChild(row);
-  });
-}
-
-function renderHypothesesList(hypotheses, container) {
-  clear(container);
-  if (!hypotheses || !hypotheses.length) {
-    container.appendChild(el("p", "muted-text", "No material breaks detected — counterfactual sweep not required."));
-    return;
-  }
-  hypotheses.forEach((h) => {
-    const card = el("div", `hyp-card${h.exact_match ? " matched" : ""}`);
-    const head = el("div", "hyp-head");
-    head.appendChild(el("span", "hyp-title", h.title));
-    head.appendChild(pill(h.exact_match ? "Exact Match" : "No Match", h.exact_match ? "pass" : "neutral"));
-    card.appendChild(head);
-    card.appendChild(el("p", "hyp-evidence", h.evidence));
-    container.appendChild(card);
-  });
-}
-
-async function askCopilot(question) {
-  const feed = document.getElementById("copilotMessages");
-  feed.appendChild(el("div", "chat-msg chat-user", question));
-  const res = await fetch("/api/copilot/ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ case_id: activeCaseId, question }),
-  });
-  const data = await res.json();
-  feed.appendChild(el("div", "chat-msg chat-bot", String(data.answer || "").replaceAll("**", "")));
-  feed.scrollTop = feed.scrollHeight;
-}
-
-/* ---- Live Fee Verifier ---- */
-async function loadPresetIntoVerifier(caseId, silent = false) {
-  const res = await fetch(`/api/sec-cases/${encodeURIComponent(caseId)}/fixture`);
-  const data = await res.json();
-  currentFixtureState = data;
-
-  const ts = data.term_sheet;
-  document.getElementById("fFundName").value = ts.fund_name || "";
-  document.getElementById("fPeriod").value = ts.period_label || "";
-  document.getElementById("fPerspective").value = ts.perspective || "GP_PRE_RELEASE";
-  document.getElementById("fDayCount").value = ts.day_count || "QUARTERLY_1_4";
-  document.getElementById("fRatePre").value = ts.annual_fee_rate_pre || "0.0200";
-  document.getElementById("fRatePost").value = ts.annual_fee_rate_post || "0.0150";
-  document.getElementById("fStepTrigger").value = ts.step_down_trigger || "NONE";
-  document.getElementById("fBasisLevel").value = ts.basis_level || "PORTFOLIO_COMPANY_LEVEL";
-  document.getElementById("fOffsetPct").value = ts.offset_percentage || "1.00";
-  document.getElementById("fStepDate").value = ts.step_down_date || "";
-
-  const firstPortCo = (ts.portfolio_fee_items && ts.portfolio_fee_items[0]) || {};
-  document.getElementById("fDefInterest").value = firstPortCo.deferred_interest_amount || "0.00";
-  document.getElementById("fWriteDown").value = firstPortCo.write_down_amount || "0.00";
-  document.getElementById("fIncludeDefInt").checked = Boolean(ts.traps?.include_deferred_fee_interest_in_offset);
-  document.getElementById("fExcludeGp").checked = Boolean(ts.traps?.exclude_gp_commitment_from_fee_base);
-
-  renderEditableNoticeLines(data.notice_items);
-  if (!silent) toast(`Loaded ${caseId} terms into Live Verifier`);
-}
-
-function renderEditableNoticeLines(items) {
-  document.getElementById("lineCount").textContent = String(items.length);
-  const wrap = document.getElementById("editableLinesWrap");
-  clear(wrap);
-  items.forEach((it, idx) => {
-    const row = el("div", "line-editor-row");
-    row.appendChild(el("span", "mono", it.partner_id));
-    row.appendChild(el("span", "muted-text", it.partner_name || it.category));
-    const inp = el("input", "mono");
-    inp.type = "text";
-    inp.value = String(it.reported_amount);
-    inp.addEventListener("input", () => {
-      if (currentFixtureState && currentFixtureState.notice_items[idx]) {
-        currentFixtureState.notice_items[idx].reported_amount = inp.value;
-      }
-    });
-    row.appendChild(inp);
-    wrap.appendChild(row);
-  });
-}
-
-async function handleFileUpload(file) {
+/* ---- Step 1 Upload & HITL Column Mapper ---- */
+async function handleUpload(file, overrides = {}) {
   if (!file) return;
+  uploadedFile = file;
   const statusEl = document.getElementById("uploadStatus");
   statusEl.classList.remove("hidden");
   statusEl.textContent = `Scanning ${file.name}...`;
 
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch("/api/workbook/explore-upload", { method: "POST", body: fd });
-  if (!res.ok) {
-    const err = await res.json();
-    statusEl.textContent = err.detail || "Upload failed";
-    return;
+  if (overrides.sheet_name) fd.append("sheet_name", overrides.sheet_name);
+  if (overrides.header_row) fd.append("header_row", String(overrides.header_row));
+  if (overrides.locale) fd.append("locale", overrides.locale);
+  if (overrides.column_mapping) fd.append("column_mapping_json", JSON.stringify(overrides.column_mapping));
+
+  const data = await apiFetch("/api/workbook/explore-upload", { method: "POST", body: fd });
+  const prof = data.profile;
+  const imp = data.import;
+  statusEl.textContent = `${prof.file_name} · ${imp.detected_format} · Locale ${imp.detected_locale}`;
+
+  document.getElementById("mapperControls").classList.remove("hidden");
+  const mSheet = document.getElementById("mSheet");
+  clear(mSheet);
+  prof.sheet_names.forEach((s) => {
+    const o = el("option", null, s);
+    o.value = s;
+    if (s === imp.sheet_used || s === prof.primary_sheet) o.selected = true;
+    mSheet.appendChild(o);
+  });
+  document.getElementById("mHeaderRow").value = String(imp.header_row_used || prof.suggested_header_row || 1);
+  document.getElementById("mLocale").value = imp.detected_locale || "US";
+
+  const populateColSelect = (selId, selectedVal, allowNone = false) => {
+    const sel = document.getElementById(selId);
+    clear(sel);
+    if (allowNone) sel.appendChild(el("option", null, "— None —")).value = "";
+    prof.headers.forEach((h) => {
+      if (!h) return;
+      const o = el("option", null, h);
+      o.value = h;
+      if (selectedVal && h === selectedVal) o.selected = true;
+      sel.appendChild(o);
+    });
+  };
+  populateColSelect("mPartnerCol", prof.suggested_mapping.partner_id);
+  populateColSelect("mAmountCol", prof.suggested_mapping.reported_amount || prof.suggested_mapping.net_fee, true);
+  populateColSelect("mOffsetCol", prof.suggested_mapping.fee_offset, true);
+
+  const subBadge = document.getElementById("subtotalGateBadge");
+  subBadge.textContent = imp.subtotal_tied
+    ? `Subtotal Tied (${imp.items.length} items)`
+    : `Subtotal Mismatch (stated ${imp.stated_subtotal} vs ${imp.computed_subtotal})`;
+  subBadge.className = `pill ${imp.subtotal_tied ? "pill-pass" : "pill-fail"}`;
+
+  const rawWrap = document.getElementById("rawPreviewWrap");
+  clear(rawWrap);
+  const hdrIdx = (imp.header_row_used || 1) - 1;
+  const tbl = el("table");
+  const tbody = el("tbody");
+  (prof.raw_rows || []).slice(0, 12).forEach((row, rIdx) => {
+    const tr = el("tr", rIdx === hdrIdx ? "raw-hdr-row" : "");
+    tr.appendChild(el("td", "mono muted-text", `R${rIdx + 1}`));
+    row.slice(0, 6).forEach((cell) => tr.appendChild(el("td", null, cell)));
+    tbody.appendChild(tr);
+  });
+  tbl.appendChild(tbody);
+  rawWrap.appendChild(tbl);
+
+  activeNoticeItems = imp.items;
+  if (!activeTermSheet) {
+    const fx = await apiFetch("/api/sec-cases/TZP_2025/fixture");
+    activeTermSheet = fx.term_sheet;
   }
-  const data = await res.json();
-  statusEl.textContent = `${data.profile.file_name} · ${data.profile.detected_format} · Confidence ${data.profile.confidence}`;
-  if (!currentFixtureState) await loadPresetIntoVerifier("TZP_2025", true);
-  currentFixtureState.notice_items = data.import.items;
-  renderEditableNoticeLines(data.import.items);
-  toast(`Imported ${data.import.items.length} notice line(s)`);
+  populateStep2FromState();
 }
 
-async function submitCustomVerification(e) {
-  e.preventDefault();
-  if (!currentFixtureState) await loadPresetIntoVerifier("TZP_2025", true);
-  const ts = JSON.parse(JSON.stringify(currentFixtureState.term_sheet));
-  ts.fund_name = document.getElementById("fFundName").value;
-  ts.period_label = document.getElementById("fPeriod").value;
+/* ---- Step 2 LPA Form, Partners & Multi-Deal Matrices ---- */
+function populateStep2FromState() {
+  if (!activeTermSheet) return;
+  const ts = activeTermSheet;
+  document.getElementById("fFundId").value = ts.fund_id || "";
+  document.getElementById("fFundName").value = ts.fund_name || "";
+  document.getElementById("fPeriod").value = ts.period_label || "";
+  document.getElementById("fCurrency").value = ts.currency || "USD";
+  document.getElementById("fPerspective").value = ts.perspective || "GP_PRE_RELEASE";
+  document.getElementById("fDayCount").value = ts.day_count || "QUARTERLY_1_4";
+  document.getElementById("fRatePre").value = decimalToPctStr(ts.annual_fee_rate_pre || "0.02");
+  document.getElementById("fRatePost").value = decimalToPctStr(ts.annual_fee_rate_post || "0.015");
+  document.getElementById("fStepTrigger").value = ts.step_down_trigger || "NONE";
+  document.getElementById("fStepDate").value = ts.step_down_date || "";
+  document.getElementById("fBasisLevel").value = ts.basis_level || "PORTFOLIO_COMPANY_LEVEL";
+  document.getElementById("fBillingTiming").value = ts.billing_timing || "IN_ARREARS";
+  document.getElementById("fOffsetPct").value = decimalToPctStr(ts.offset_percentage || "1.0");
+  document.getElementById("fTrueUp").value = ts.prior_period_true_up || "0.00";
+  document.getElementById("fFeeWaiver").value = ts.fee_waiver_amount || "0.00";
+  document.getElementById("fIncludeDefInt").checked = Boolean(ts.traps?.include_deferred_fee_interest_in_offset);
+  document.getElementById("fExcludeGp").checked = Boolean(ts.traps?.exclude_gp_commitment_from_fee_base);
+
+  togglePerspectiveVisibility();
+  renderPartnerMatrix();
+  renderPortCoMatrix();
+  renderEditableLines();
+}
+
+function togglePerspectiveVisibility() {
+  const isLp = document.getElementById("fPerspective").value === "LP_ONLY";
+  document.querySelectorAll(".gp-only-field").forEach((n) => n.classList.toggle("hidden", isLp));
+  document.getElementById("lpModeCallout").classList.toggle("hidden", !isLp);
+}
+
+function renderPartnerMatrix() {
+  const wrap = document.getElementById("partnerMatrixWrap");
+  clear(wrap);
+  const partners = activeTermSheet?.partners || [];
+  wrap.appendChild(
+    buildTable(
+      ["ID", "Commitment", "Override %", "Excused Deal", "Prior CF"],
+      partners.map((p, idx) => {
+        const commInp = el("input", "tbl-input mono");
+        commInp.value = p.commitment_usd;
+        commInp.addEventListener("input", () => { p.commitment_usd = commInp.value; });
+
+        const rateInp = el("input", "tbl-input mono");
+        rateInp.value = p.fee_rate_override ? decimalToPctStr(p.fee_rate_override) : "";
+        rateInp.placeholder = "LPA";
+        rateInp.addEventListener("input", () => {
+          p.fee_rate_override = rateInp.value.trim() ? parsePctToDecimal(rateInp.value) : null;
+        });
+
+        const excInp = el("input", "tbl-input mono");
+        excInp.value = (p.excused_deal_ids || []).join(",");
+        excInp.placeholder = "None";
+        excInp.addEventListener("input", () => {
+          p.excused_deal_ids = excInp.value.split(",").map((s) => s.trim()).filter(Boolean);
+        });
+
+        const cfInp = el("input", "tbl-input mono");
+        cfInp.value = p.prior_offset_carryforward || "0.00";
+        cfInp.addEventListener("input", () => { p.prior_offset_carryforward = cfInp.value || "0.00"; });
+
+        return [el("span", "mono nowrap", maskPartner(p.partner_id)), commInp, rateInp, excInp, cfInp];
+      })
+    )
+  );
+}
+
+function renderPortCoMatrix() {
+  const wrap = document.getElementById("portCoMatrixWrap");
+  clear(wrap);
+  const items = activeTermSheet?.portfolio_fee_items || [];
+  wrap.appendChild(
+    buildTable(
+      ["Company", "Type", "Basis", "Write-Down", "Def. Int."],
+      items.map((it) => {
+        const typeSel = el("select", "tbl-input");
+        ["TRANSACTION", "MONITORING", "DEFERRED_INTEREST", "DIRECTORS_FEE", "BREAKUP_FEE", "ORG_EXPENSE_EXCESS", "OTHER"].forEach((t) => {
+          const o = el("option", null, t);
+          o.value = t;
+          if (t === it.fee_type) o.selected = true;
+          typeSel.appendChild(o);
+        });
+        typeSel.addEventListener("change", () => { it.fee_type = typeSel.value; });
+
+        const basisInp = el("input", "tbl-input mono");
+        basisInp.value = it.lpa_basis_amount || "0.00";
+        basisInp.addEventListener("input", () => { it.lpa_basis_amount = basisInp.value || "0.00"; });
+
+        const wdInp = el("input", "tbl-input mono");
+        wdInp.value = it.write_down_amount || "0.00";
+        wdInp.addEventListener("input", () => { it.write_down_amount = wdInp.value || "0.00"; });
+
+        const diInp = el("input", "tbl-input mono");
+        diInp.value = it.deferred_interest_amount || "0.00";
+        diInp.addEventListener("input", () => { it.deferred_interest_amount = diInp.value || "0.00"; });
+
+        return [it.portfolio_company, typeSel, basisInp, wdInp, diInp];
+      })
+    )
+  );
+}
+
+function renderEditableLines() {
+  document.getElementById("lineCount").textContent = String(activeNoticeItems.length);
+  const wrap = document.getElementById("editableLinesWrap");
+  clear(wrap);
+  activeNoticeItems.forEach((it) => {
+    const row = el("div", "line-editor-row");
+    row.appendChild(el("span", "mono", maskPartner(it.partner_id)));
+    row.appendChild(el("span", "pill pill-neutral", it.category));
+    row.appendChild(el("span", "muted-text", it.description || it.partner_name || "Notice line"));
+    const inp = el("input", "mono");
+    inp.type = "text";
+    inp.value = String(it.reported_amount);
+    inp.addEventListener("input", () => { it.reported_amount = inp.value; });
+    row.appendChild(inp);
+    wrap.appendChild(row);
+  });
+}
+
+function collectTermSheetFromForm() {
+  const ts = JSON.parse(JSON.stringify(activeTermSheet));
+  ts.fund_id = document.getElementById("fFundId").value.trim() || "CUSTOM-FUND";
+  ts.fund_name = document.getElementById("fFundName").value.trim() || "Custom Fund";
+  ts.period_label = document.getElementById("fPeriod").value.trim() || "Q1 2026";
+  ts.currency = document.getElementById("fCurrency").value;
   ts.perspective = document.getElementById("fPerspective").value;
   ts.day_count = document.getElementById("fDayCount").value;
-  ts.annual_fee_rate_pre = document.getElementById("fRatePre").value;
-  ts.annual_fee_rate_post = document.getElementById("fRatePost").value;
+  ts.annual_fee_rate_pre = parsePctToDecimal(document.getElementById("fRatePre").value);
+  ts.annual_fee_rate_post = parsePctToDecimal(document.getElementById("fRatePost").value);
   ts.step_down_trigger = document.getElementById("fStepTrigger").value;
   ts.step_down_date = document.getElementById("fStepDate").value || null;
   ts.basis_level = document.getElementById("fBasisLevel").value;
-  ts.offset_percentage = document.getElementById("fOffsetPct").value;
+  ts.billing_timing = document.getElementById("fBillingTiming").value;
+  ts.offset_percentage = parsePctToDecimal(document.getElementById("fOffsetPct").value);
+  ts.prior_period_true_up = document.getElementById("fTrueUp").value || "0.00";
+  ts.fee_waiver_amount = document.getElementById("fFeeWaiver").value || "0.00";
+
+  const tol = document.getElementById("fTolerancePreset").value;
+  if (tol === "STRICT") { ts.rounding_tolerance_per_lp = "0.00"; ts.rounding_tolerance_fund = "0.00"; }
+  else if (tol === "MATERIAL") { ts.rounding_tolerance_per_lp = "100.00"; ts.rounding_tolerance_fund = "500.00"; }
+  else { ts.rounding_tolerance_per_lp = "0.05"; ts.rounding_tolerance_fund = "0.50"; }
+
   ts.traps = ts.traps || {};
   ts.traps.include_deferred_fee_interest_in_offset = document.getElementById("fIncludeDefInt").checked;
   ts.traps.exclude_gp_commitment_from_fee_base = document.getElementById("fExcludeGp").checked;
-
-  if (ts.portfolio_fee_items && ts.portfolio_fee_items.length > 0) {
-    ts.portfolio_fee_items[0].deferred_interest_amount = document.getElementById("fDefInterest").value || "0.00";
-    ts.portfolio_fee_items[0].write_down_amount = document.getElementById("fWriteDown").value || "0.00";
-  }
-
-  const res = await fetch("/api/fees/verify-custom", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_sheet: ts, notice_items: currentFixtureState.notice_items, save_to_ledger: true }),
-  });
-  const out = document.getElementById("customResultPane");
-  clear(out);
-
-  if (!res.ok) {
-    const err = await res.json();
-    out.appendChild(el("div", "inline-result", err.detail || "Validation error"));
-    return;
-  }
-  const data = await res.json();
-  const r = data.report;
-
-  const head = el("div", "dossier-header");
-  const titleSide = el("div");
-  titleSide.appendChild(el("h3", "dossier-title", "Custom Verification Result"));
-  titleSide.appendChild(el("div", "mono muted-text", `${r.run_id} · ${humanLabel(r.amendment_status)}`));
-  const dlSide = el("div", "dossier-actions");
-  const ex = el("a", "btn btn-secondary btn-sm", "Excel");
-  ex.setAttribute("href", data.excel_url);
-  const pd = el("a", "btn btn-secondary btn-sm", "PDF");
-  pd.setAttribute("href", data.pdf_url);
-  dlSide.appendChild(ex);
-  dlSide.appendChild(pd);
-  head.appendChild(titleSide);
-  head.appendChild(dlSide);
-  out.appendChild(head);
-
-  const kpis = el("div", "kpi-row kpi-4");
-  renderKpiRow(kpis, [
-    { label: "Checked", value: String(r.items_checked) },
-    { label: "Reported", value: fmtUsd(r.total_reported) },
-    { label: "Expected", value: fmtUsd(r.total_expected) },
-    { label: "Variance", value: fmtUsd(r.total_material_variance), alert: Number(r.total_material_variance) !== 0 },
-  ]);
-  out.appendChild(kpis);
-
-  const tblWrap = el("div", "table-wrap");
-  tblWrap.appendChild(
-    buildTable(
-      ["Partner", { label: "Reported", num: true }, { label: "Expected", num: true }, { label: "Variance", num: true }, "Status"],
-      r.items.map((it) => [
-        el("span", "mono nowrap", it.partner_id),
-        numCell(fmtUsd(it.reported_amount)),
-        numCell(it.expected_amount !== null ? fmtUsd(it.expected_amount) : "N/A"),
-        numCell(it.variance !== null ? fmtUsd(it.variance) : "N/A"),
-        coveragePill(it.coverage_status),
-      ])
-    )
-  );
-  out.appendChild(tblWrap);
-  out.appendChild(el("h4", "sub-title top-gap", "BreakDetective"));
-  const hypBox = el("div", "hypothesis-stack top-gap");
-  renderHypothesesList(data.hypotheses, hypBox);
-  out.appendChild(hypBox);
-  toast(`Custom run saved (${r.disagreement_count} disagreement(s))`);
+  return ts;
 }
 
-/* ---- Rule Studio ---- */
+async function runCustomVerification() {
+  const ts = collectTermSheetFromForm();
+  activeTermSheet = ts;
+  const data = await apiFetch("/api/fees/verify-custom", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ term_sheet: ts, notice_items: activeNoticeItems, save_to_ledger: true }),
+  });
+  activeReport = data.report;
+  activeHypotheses = data.hypotheses;
+  activeExportUrls = { excel: data.excel_url, pdf: data.pdf_url };
+  renderDossier();
+  goToStep(3);
+  toast(`Verified ${ts.fund_name} (${activeReport.disagreement_count} break(s))`);
+}
+
+/* ---- Step 3 Dossier & Click-to-Prove Drawer ---- */
+function renderDossier() {
+  if (!activeReport) return;
+  const r = activeReport;
+  const curr = r.currency || "USD";
+  document.getElementById("dossierEmpty").classList.add("hidden");
+  document.getElementById("dossierContent").classList.remove("hidden");
+
+  document.getElementById("dossierTitle").textContent = anonymizeMode
+    ? `Confidential Fund (${r.period_label})`
+    : `${r.fund_name} (${r.period_label})`;
+  document.getElementById("dossierAmendBadge").textContent = humanLabel(r.amendment_status);
+  currentManifestHash = r.manifest_sha256;
+  document.getElementById("dossierRunMeta").textContent = `${r.run_id} · SHA-256 ${r.manifest_sha256.slice(0, 16)}...`;
+
+  const anonSuffix = anonymizeMode ? "?anonymize=true" : "";
+  document.getElementById("dossierExcelLink").setAttribute("href", `${activeExportUrls.excel}${anonSuffix}`);
+  document.getElementById("dossierPdfLink").setAttribute("href", `${activeExportUrls.pdf}${anonSuffix}`);
+
+  const execUl = document.getElementById("execSummaryList");
+  clear(execUl);
+  (r.executive_summary || []).forEach((line) => execUl.appendChild(el("li", null, maskText(line))));
+
+  const varEl = document.getElementById("spotlightVariance");
+  varEl.textContent = fmtMoney(r.total_material_variance, curr);
+  varEl.className = `spotlight-number${Number(r.total_material_variance) === 0 ? " clean" : ""}`;
+  document.getElementById("spotlightSub").textContent = `${r.disagreement_count} material disagreement(s) across ${r.items_checked} items`;
+  document.getElementById("statChecked").textContent = String(r.items_checked);
+  document.getElementById("statReported").textContent = fmtMoney(r.total_reported, curr);
+  document.getElementById("statExpected").textContent = fmtMoney(r.total_expected, curr);
+  document.getElementById("chartCurrLabel").textContent = curr;
+
+  // Partner bars
+  const pChart = document.getElementById("partnerChart");
+  clear(pChart);
+  const maxVal = Math.max(1, ...r.items.map((it) => Math.max(Number(it.reported_amount || 0), Number(it.expected_amount || 0))));
+  r.items.forEach((it) => {
+    const rep = Number(it.reported_amount || 0);
+    const exp = Number(it.expected_amount || 0);
+    const row = el("div", "comp-row");
+    row.appendChild(el("span", "mono", maskPartner(it.partner_id)));
+    const bars = el("div", "comp-bars");
+    const t1 = el("div", "bar-track");
+    const f1 = el("div", `bar-fill-rep${it.coverage_status === "DISAGREEMENT" ? "" : " ok"}`);
+    f1.style.width = `${Math.max((rep / maxVal) * 100, rep > 0 ? 2 : 0)}%`;
+    t1.appendChild(f1);
+    const t2 = el("div", "bar-track");
+    const f2 = el("div", "bar-fill-exp");
+    f2.style.width = `${Math.max((exp / maxVal) * 100, exp > 0 ? 2 : 0)}%`;
+    t2.appendChild(f2);
+    bars.appendChild(t1); bars.appendChild(t2);
+    row.appendChild(bars);
+    row.appendChild(el("span", "comp-val", fmtMoney(it.reported_amount, curr)));
+    pChart.appendChild(row);
+  });
+
+  // Coverage bar
+  const cBar = document.getElementById("coverageBar");
+  const cPills = document.getElementById("coveragePills");
+  clear(cBar); clear(cPills);
+  document.getElementById("coverageLegendText").textContent = `${r.items_checked} items`;
+  const total = Math.max(r.items_checked || 1, 1);
+  [
+    { label: "Verified", count: r.verified_full_count || 0, cls: "seg-verified", color: "var(--accent)" },
+    { label: "Rounding", count: r.rounding_delta_count || 0, cls: "seg-rounding", color: "#d97706" },
+    { label: "Disagreement", count: r.disagreement_count || 0, cls: "seg-fail", color: "#dc2626" },
+    { label: "Unverified", count: r.not_evaluated_count || 0, cls: "seg-unverified", color: "#64748b" },
+  ].forEach((seg) => {
+    if (seg.count > 0) {
+      const part = el("div", seg.cls);
+      part.style.width = `${(seg.count / total) * 100}%`;
+      cBar.appendChild(part);
+    }
+    const item = el("span", "legend-item");
+    const sw = el("span", "legend-swatch");
+    sw.style.background = seg.color;
+    item.appendChild(sw);
+    item.appendChild(document.createTextNode(`${seg.label} (${seg.count})`));
+    cPills.appendChild(item);
+  });
+
+  // Root-Cause Analysis
+  const hypWrap = document.getElementById("secHypotheses");
+  clear(hypWrap);
+  if (!activeHypotheses.length) {
+    const emptyMsg = r.disagreement_count > 0
+      ? `${r.disagreement_count} material disagreement(s) totaling ${fmtMoney(r.total_material_variance, curr)} — re-run verification to view sensitivity isolation sweep.`
+      : "All evaluated items tied cleanly — no variance driver detected.";
+    hypWrap.appendChild(el("p", "muted-text", emptyMsg));
+  } else {
+    activeHypotheses.forEach((h) => {
+      const card = el("div", `hyp-card${h.exact_match ? " matched" : ""}`);
+      const head = el("div", "hyp-head");
+      head.appendChild(el("span", "hyp-title", h.title));
+      head.appendChild(pill(h.exact_match ? "Exact Match" : "No Match", h.exact_match ? "pass" : "neutral"));
+      card.appendChild(head);
+      card.appendChild(el("p", "hyp-evidence", h.evidence));
+      hypWrap.appendChild(card);
+    });
+  }
+
+  // LP Disclosure Requests
+  const discBox = document.getElementById("disclosureRequestsBox");
+  const discList = document.getElementById("disclosureRequestsList");
+  clear(discList);
+  if (r.disclosure_requests && r.disclosure_requests.length) {
+    discBox.classList.remove("hidden");
+    r.disclosure_requests.forEach((d) => {
+      const c = el("div", "hyp-card");
+      c.appendChild(el("div", "hyp-title", `${d.field_name} (${d.ilpa_v2_ref})`));
+      c.appendChild(el("p", "hyp-evidence", d.reason));
+      discList.appendChild(c);
+    });
+  } else {
+    discBox.classList.add("hidden");
+  }
+
+  // Click-to-Prove Exception Table
+  const itemsWrap = document.getElementById("secItemsTable");
+  clear(itemsWrap);
+  const tbl = buildTable(
+    ["Item", "Partner", { label: "Reported", num: true }, { label: "Expected", num: true }, { label: "Variance", num: true }, "Status", "Source Cell", "LPA Clause"],
+    r.items.map((it) => [
+      el("span", "mono nowrap", it.item_id),
+      el("span", "mono nowrap", maskPartner(it.partner_id)),
+      numCell(fmtMoney(it.reported_amount, curr)),
+      numCell(it.expected_amount !== null ? fmtMoney(it.expected_amount, curr) : "N/A"),
+      numCell(it.variance !== null ? fmtMoney(it.variance, curr) : "N/A"),
+      pill(it.coverage_status === "VERIFIED_FULL" ? "Verified" : it.coverage_status === "DISAGREEMENT" ? "Disagreement" : it.coverage_status, it.coverage_status === "VERIFIED_FULL" ? "pass" : it.coverage_status === "DISAGREEMENT" ? "fail" : "warn"),
+      el("span", "mono muted-text nowrap", it.source_ref ? `${it.source_ref.file_name} · ${it.source_ref.cell_ref}` : "—"),
+      el("span", "muted-text", it.lpa_clause_ref),
+    ])
+  );
+  tbl.querySelectorAll("tbody tr").forEach((tr, idx) => {
+    tr.classList.add("clickable-row");
+    tr.addEventListener("click", () => openProofDrawer(r.items[idx], curr));
+  });
+  itemsWrap.appendChild(tbl);
+
+  // Diplomatic Inquiry Memoranda
+  const inqWrap = document.getElementById("secInquiryCards");
+  clear(inqWrap);
+  if (r.audit_inquiry_letters.length) {
+    r.audit_inquiry_letters.forEach((l) => {
+      const card = el("div", "inquiry-card");
+      card.appendChild(el("h5", "inquiry-subj", maskText(l.subject, l.partner_id)));
+      maskText(l.body_markdown, l.partner_id).split("\n").forEach((raw) => {
+        const line = raw.trim();
+        if (line) card.appendChild(el("p", "inquiry-p", line));
+      });
+      inqWrap.appendChild(card);
+    });
+    currentInquiryPlain = r.audit_inquiry_letters.map((l) => `${l.subject}\n${l.body_markdown}`).join("\n---\n");
+  } else {
+    inqWrap.appendChild(el("p", "muted-text", "Zero material disagreements — no inquiry memorandum required."));
+    currentInquiryPlain = "";
+  }
+}
+
+async function openProofDrawer(item, currency) {
+  document.getElementById("proofBackdrop").classList.remove("hidden");
+  document.getElementById("proofDrawer").classList.remove("hidden");
+  document.getElementById("proofDrawerTitle").textContent = `Calculation Proof · ${maskPartner(item.partner_id)}`;
+  document.getElementById("proofDrawerSub").textContent = `${item.item_id} · ${item.lpa_clause_ref}`;
+
+  const body = document.getElementById("proofDrawerBody");
+  clear(body);
+
+  const srcCard = el("div", "proof-card");
+  srcCard.appendChild(el("div", "panel-label", "Source Cell Provenance"));
+  srcCard.appendChild(
+    el("p", "mono muted-text", item.source_ref ? `${item.source_ref.file_name} -> ${item.source_ref.sheet_name}!${item.source_ref.cell_ref} (Raw: ${item.source_ref.raw_value})` : "Manual / Fixture Input")
+  );
+  body.appendChild(srcCard);
+
+  if (item.calculation_proof) {
+    const pCard = el("div", "proof-card");
+    pCard.appendChild(el("div", "panel-label", "Step-by-Step Pure-Decimal Formula"));
+    (item.calculation_proof.formula_steps || []).forEach((st) => {
+      pCard.appendChild(el("div", "proof-step", st));
+    });
+    body.appendChild(pCard);
+  }
+
+  // Convention What-If Check
+  if (activeTermSheet && activeNoticeItems.length) {
+    const wfCard = el("div", "proof-card");
+    wfCard.appendChild(el("div", "panel-label", "Day-Count Convention What-If Check"));
+    const wfHost = el("div", "top-gap");
+    wfHost.appendChild(el("span", "muted-text", "Checking ACT/365, ACT/360, 30/360, and Quarterly 1/4..."));
+    wfCard.appendChild(wfHost);
+    body.appendChild(wfCard);
+    try {
+      const res = await apiFetch("/api/fees/what-if-convention", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ term_sheet: activeTermSheet, notice_items: activeNoticeItems }),
+      });
+      clear(wfHost);
+      wfHost.appendChild(
+        buildTable(
+          ["Convention", { label: "Expected", num: true }, { label: "Variance", num: true }],
+          res.conventions.map((c) => [
+            el("span", "mono", c.is_selected ? `${c.convention} (Active)` : c.convention),
+            numCell(fmtMoney(c.total_expected, currency)),
+            numCell(fmtMoney(c.total_material_variance, currency)),
+          ])
+        )
+      );
+    } catch (_) {}
+  }
+}
+
+/* ---- Rule Studio, Close & Waterfall, Audit Ledger ---- */
 function buildAstTree(node) {
   const wrap = el("div", "ast-node");
   if (!node) return wrap;
@@ -701,57 +797,48 @@ function buildAstTree(node) {
   if (node.name) badge.appendChild(el("span", null, node.name));
   if (node.value !== null && node.value !== undefined) badge.appendChild(el("span", null, String(node.value)));
   wrap.appendChild(badge);
-  if (node.left) wrap.appendChild(buildAstTree(node.left));
-  if (node.right) wrap.appendChild(buildAstTree(node.right));
-  if (node.then_node) wrap.appendChild(buildAstTree(node.then_node));
-  if (node.else_node) wrap.appendChild(buildAstTree(node.else_node));
+  ["left", "right", "then_node", "else_node"].forEach((k) => {
+    if (node[k]) wrap.appendChild(buildAstTree(node[k]));
+  });
   return wrap;
 }
 
 async function synthesizeRule() {
   const clauseText = document.getElementById("clauseInput").value;
-  const res = await fetch("/api/rules/synthesize", {
+  const data = await apiFetch("/api/rules/synthesize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ clause_text: clauseText, target_field: "gross_fee" }),
   });
-  const data = await res.json();
+  lastCompiledRule = data.rule;
   document.getElementById("ruleResultWrap").classList.remove("hidden");
+  document.getElementById("attachRuleBtn").classList.remove("hidden");
   document.getElementById("sanitizedClauseOut").textContent = data.sanitized_clause;
   const treeHost = document.getElementById("astTreeOut");
   clear(treeHost);
   treeHost.appendChild(buildAstTree(data.rule.ast));
-
   const btHost = document.getElementById("boundaryTestsOut");
   clear(btHost);
   btHost.appendChild(
     buildTable(
       ["Boundary Case", { label: "Expected", num: true }, { label: "Actual", num: true }, "Result"],
-      data.boundary_tests.map((t) => [
-        t.test_name,
-        numCell(fmtUsd(t.expected)),
-        numCell(fmtUsd(t.actual)),
-        pill(t.status, t.status === "PASS" ? "pass" : "fail"),
-      ])
+      data.boundary_tests.map((t) => [t.test_name, numCell(fmtMoney(t.expected)), numCell(fmtMoney(t.actual)), pill(t.status, "pass")])
     )
   );
-  toast(`Compiled ${data.rule.rule_id} (${data.boundary_tests.length} boundary tests passed)`);
+  toast(`Compiled ${data.rule.rule_id}`);
 }
 
-/* ---- Quarter-End Close & Waterfall Stress ---- */
 async function loadClose() {
-  const res = await fetch("/api/close");
-  currentClosePkg = await res.json();
+  currentClosePkg = await apiFetch("/api/close");
   renderClosePackage(currentClosePkg);
   updateWaterfallStress(document.getElementById("stressSlider").value);
 }
 
 async function runClose() {
-  const res = await fetch("/api/close/run", { method: "POST" });
-  currentClosePkg = await res.json();
+  currentClosePkg = await apiFetch("/api/close/run", { method: "POST" });
   renderClosePackage(currentClosePkg);
   updateWaterfallStress(document.getElementById("stressSlider").value);
-  toast("Q3 2026 close executed cleanly");
+  toast("Q3 2026 close executed");
 }
 
 function renderClosePackage(pkg) {
@@ -759,27 +846,29 @@ function renderClosePackage(pkg) {
   badge.textContent = humanLabel(pkg.close_status);
   badge.className = `pill ${pkg.close_status === "VERIFIED_TIE_OUT" ? "pill-pass" : "pill-warn"}`;
 
-  renderKpiRow(document.getElementById("closeKpis"), [
-    { label: "Fund NAV", value: fmtUsd(pkg.fund_nav) },
-    { label: "Ending Cash", value: fmtUsd(pkg.ending_cash) },
-    { label: "Portfolio FV", value: fmtUsd(pkg.total_portfolio_fv) },
-    { label: "Net Mgmt Fees", value: fmtUsd(pkg.total_mgmt_fees_net) },
-    { label: "Fee Offsets", value: fmtUsd(pkg.total_monitoring_offset) },
+  const kpiHost = document.getElementById("closeKpis");
+  clear(kpiHost);
+  [
+    { label: "Fund NAV", value: fmtMoney(pkg.fund_nav) },
+    { label: "Ending Cash", value: fmtMoney(pkg.ending_cash) },
+    { label: "Portfolio FV", value: fmtMoney(pkg.total_portfolio_fv) },
+    { label: "Net Mgmt Fees", value: fmtMoney(pkg.total_mgmt_fees_net) },
+    { label: "Fee Offsets", value: fmtMoney(pkg.total_monitoring_offset) },
     { label: "TVPI", value: fmtMult(pkg.fund_tvpi), sub: `DPI ${fmtMult(pkg.fund_dpi)}` },
-  ]);
+  ].forEach((k) => {
+    const box = el("div", "kpi-box");
+    box.appendChild(el("div", "metric-label", k.label));
+    box.appendChild(el("div", "kpi-val", k.value));
+    if (k.sub) box.appendChild(el("div", "kpi-sub", k.sub));
+    kpiHost.appendChild(box);
+  });
 
   const ctrlWrap = document.getElementById("controlsTable");
   clear(ctrlWrap);
   ctrlWrap.appendChild(
     buildTable(
       ["ID", "Assertion", "Status", "Expected", "Actual"],
-      pkg.controls.map((c) => [
-        el("span", "mono nowrap", c.control_id),
-        c.control_name,
-        pill(c.passed ? "PASS" : "BLOCKED", c.passed ? "pass" : "fail"),
-        c.expected,
-        c.actual,
-      ])
+      pkg.controls.map((c) => [el("span", "mono nowrap", c.control_id), c.control_name, pill(c.passed ? "PASS" : "BLOCKED", c.passed ? "pass" : "fail"), c.expected, c.actual])
     )
   );
   renderReconQueue(pkg);
@@ -794,36 +883,46 @@ function renderReconQueue(pkg) {
     return true;
   });
 
+  const signOff = async (breakId, act) => {
+    const rev = document.getElementById("reviewerNameInput").value.trim() || "Controller";
+    currentClosePkg = await apiFetch(`/api/recon/${encodeURIComponent(breakId)}/signoff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: act, reviewer: rev, note: `Action ${act} in Caliper` }),
+    });
+    renderClosePackage(currentClosePkg);
+    toast(`${breakId}: ${act}`);
+  };
+
   reconWrap.appendChild(
     buildTable(
-      ["Break ID", "Category", "Classification", { label: "Variance", num: true }, "Status", "Action"],
+      ["Break ID", "Category", "Classification", { label: "Variance", num: true }, "Status", "Four-Eyes Actions"],
       filtered.map((b) => {
-        let actionNode;
+        const acts = el("div", "recon-actions");
         if (b.signoff_status === "OPEN" || b.signoff_status === "ESCALATED") {
-          const btn = el("button", "btn btn-secondary btn-sm", b.classification === "TIMING" ? "Clear Timing" : "Approve AJE");
-          btn.type = "button";
-          btn.addEventListener("click", async () => {
-            const act = b.classification === "TIMING" ? "MARK_TIMING_CLEARED" : "APPROVE_AJE";
-            const res = await fetch(`/api/recon/${encodeURIComponent(b.break_id)}/signoff`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: act, note: "Verified in Caliper workbench" }),
-            });
-            currentClosePkg = await res.json();
-            renderClosePackage(currentClosePkg);
-            toast(`${b.break_id} resolved`);
-          });
-          actionNode = btn;
+          const b1 = el("button", "btn btn-secondary btn-sm", b.classification === "TIMING" ? "Clear Timing" : "Approve AJE");
+          b1.type = "button";
+          b1.addEventListener("click", () => signOff(b.break_id, b.classification === "TIMING" ? "MARK_TIMING_CLEARED" : "APPROVE_AJE"));
+          const b2 = el("button", "mini-action", "Escalate");
+          b2.type = "button";
+          b2.addEventListener("click", () => signOff(b.break_id, "ESCALATE"));
+          acts.appendChild(b1);
+          acts.appendChild(b2);
+        } else if (b.signoff_status !== "AUTO_CLEARED") {
+          const bR = el("button", "mini-action", "Reset");
+          bR.type = "button";
+          bR.addEventListener("click", () => signOff(b.break_id, "RESET"));
+          acts.appendChild(bR);
         } else {
-          actionNode = el("span", "muted-text mono", "Cleared");
+          acts.appendChild(el("span", "muted-text mono", "Auto"));
         }
         return [
           el("span", "mono nowrap", b.break_id),
           b.category,
           b.classification,
-          numCell(fmtUsd(b.variance)),
-          pill(humanLabel(b.signoff_status), b.signoff_status === "OPEN" ? "warn" : (b.signoff_status === "ESCALATED" ? "fail" : "pass")),
-          actionNode,
+          numCell(fmtMoney(b.variance)),
+          pill(humanLabel(b.signoff_status), b.signoff_status === "OPEN" ? "warn" : b.signoff_status === "ESCALATED" ? "fail" : "pass"),
+          acts,
         ];
       })
     )
@@ -832,15 +931,20 @@ function renderReconQueue(pkg) {
 
 async function updateWaterfallStress(mult) {
   document.getElementById("stressMultLabel").textContent = `${Number(mult).toFixed(2)}x`;
-  const res = await fetch(`/api/waterfall/stress?nav_multiplier=${encodeURIComponent(mult)}`);
-  const wf = await res.json();
-
-  renderKpiRow(document.getElementById("stressMetrics"), [
-    { label: "Total Proceeds", value: fmtUsd(wf.total_distributable_proceeds) },
-    { label: "Total to LPs", value: fmtUsd(wf.total_to_lps) },
-    { label: "HLBV Carry (ITD)", value: fmtUsd(wf.hlbv_accrued_carry_itd) },
-    { label: "Clawback Exposure", value: fmtUsd(wf.potential_clawback_exposure), alert: Number(wf.potential_clawback_exposure) > 0 },
-  ]);
+  const wf = await apiFetch(`/api/waterfall/stress?nav_multiplier=${encodeURIComponent(mult)}`);
+  const host = document.getElementById("stressMetrics");
+  clear(host);
+  [
+    { label: "Total Proceeds", value: fmtMoney(wf.total_distributable_proceeds) },
+    { label: "Total to LPs", value: fmtMoney(wf.total_to_lps) },
+    { label: "HLBV Carry (ITD)", value: fmtMoney(wf.hlbv_accrued_carry_itd) },
+    { label: "Clawback Exposure", value: fmtMoney(wf.potential_clawback_exposure), alert: Number(wf.potential_clawback_exposure) > 0 },
+  ].forEach((m) => {
+    const box = el("div", `kpi-box${m.alert ? " alert" : ""}`);
+    box.appendChild(el("div", "metric-label", m.label));
+    box.appendChild(el("div", "kpi-val", m.value));
+    host.appendChild(box);
+  });
 
   const barsEl = document.getElementById("waterfallBars");
   clear(barsEl);
@@ -853,28 +957,13 @@ async function updateWaterfallStress(mult) {
     fl.style.width = `${Math.max((Number(t.total_tier_amount) / maxTier) * 100, Number(t.total_tier_amount) > 0 ? 2 : 0)}%`;
     tr.appendChild(fl);
     row.appendChild(tr);
-    row.appendChild(el("span", "num mono", fmtUsd(t.total_tier_amount)));
+    row.appendChild(el("span", "num mono", fmtMoney(t.total_tier_amount)));
     barsEl.appendChild(row);
   });
 }
 
-async function testHallucinationGate() {
-  const res = await fetch("/api/ai/test-hallucination", { method: "POST" });
-  const data = await res.json();
-  const g = data.grounding_result;
-  const banner = document.getElementById("hallucinationBanner");
-  banner.classList.remove("hidden");
-  banner.textContent = g.passed
-    ? "Unexpected pass"
-    : `Anti-Hallucination Gate BLOCKED injected claim(s): ${g.ungrounded_claims.join(", ")}`;
-  toast("Hallucination claim intercepted");
-}
-
-/* ---- Audit Ledger ---- */
 async function loadAuditLedger() {
-  const res = await fetch("/api/audit-ledger");
-  const data = await res.json();
-
+  const data = await apiFetch("/api/audit-ledger");
   const runsHost = document.getElementById("ledgerRunsTable");
   clear(runsHost);
   if (!data.runs.length) {
@@ -882,15 +971,39 @@ async function loadAuditLedger() {
   } else {
     runsHost.appendChild(
       buildTable(
-        ["Run ID", "Fund", "Period", { label: "Disagreements", num: true }, { label: "Material Var", num: true }, "SHA-256"],
-        data.runs.map((r) => [
-          el("span", "mono nowrap", r.run_id),
-          el("span", "mono nowrap", r.fund_id),
-          r.period_label,
-          numCell(String(r.disagreement_count)),
-          numCell(fmtUsd(r.total_material_variance)),
-          el("span", "mono muted-text", String(r.manifest_sha256 || "").slice(0, 14) + "..."),
-        ])
+        ["Run ID", "Fund", "Period", "Currency", { label: "Disagreements", num: true }, { label: "Variance", num: true }, "Actions"],
+        data.runs.map((r) => {
+          const actWrap = el("div", "recon-actions");
+          const openBtn = el("button", "mini-action", "Open Dossier");
+          openBtn.type = "button";
+          openBtn.addEventListener("click", async () => {
+            const loaded = await apiFetch(`/api/runs/${encodeURIComponent(r.run_id)}`);
+            activeReport = loaded.report;
+            if (loaded.term_sheet) activeTermSheet = loaded.term_sheet;
+            activeHypotheses = [];
+            activeExportUrls = { excel: loaded.excel_url, pdf: loaded.pdf_url };
+            renderDossier();
+            switchView("verifyView");
+            goToStep(3);
+          });
+          const verBtn = el("button", "mini-action", "Verify Hash");
+          verBtn.type = "button";
+          verBtn.addEventListener("click", async () => {
+            const res = await apiFetch(`/api/runs/${encodeURIComponent(r.run_id)}/verify-manifest`, { method: "POST" });
+            toast(`Manifest ${res.status}`);
+          });
+          actWrap.appendChild(openBtn);
+          actWrap.appendChild(verBtn);
+          return [
+            el("span", "mono nowrap", r.run_id),
+            el("span", "mono nowrap", r.fund_id),
+            r.period_label,
+            r.currency || "USD",
+            numCell(String(r.disagreement_count)),
+            numCell(fmtMoney(r.total_material_variance, r.currency || "USD")),
+            actWrap,
+          ];
+        })
       )
     );
   }
@@ -914,7 +1027,7 @@ async function loadAuditLedger() {
   }
 }
 
-/* ---- Theme & Command Palette ---- */
+/* ---- Theme, Offline Proof, Command Palette ---- */
 function toggleTheme() {
   const root = document.documentElement;
   const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -925,15 +1038,30 @@ function toggleTheme() {
   toast(`Switched to ${next === "dark" ? "Obsidian" : "Daylight"} theme`);
 }
 
+async function openOfflineProofModal() {
+  document.getElementById("offlineModal").classList.remove("hidden");
+  const body = document.getElementById("offlineProofBody");
+  clear(body);
+  const h = await apiFetch("/api/health");
+  [
+    `Engine Version: ${h.version}`,
+    `Local-Only Residency: ${h.local_only}`,
+    `LLM Provider: ${h.llm_provider} (zero LLM ledger math)`,
+    `Outbound Network Requests: ${h.outbound_network_requests}`,
+    "Content-Security-Policy: script-src 'self'; font-src 'self'; object-src 'none'",
+  ].forEach((line) => body.appendChild(el("div", "proof-card mono", line)));
+}
+
 const COMMANDS = [
-  { label: "Workspace: Agentic Orchestrator", hint: "View", action: () => switchView("orchestratorView") },
-  { label: "Workspace: Live Fee Verifier", hint: "View", action: () => switchView("verifierView") },
-  { label: "Workspace: Rule Studio", hint: "View", action: () => switchView("ruleView") },
-  { label: "Workspace: Close & Waterfall", hint: "View", action: () => switchView("closeView") },
-  { label: "Workspace: Audit Ledger", hint: "View", action: () => switchView("ledgerView") },
-  { label: "Orchestrate: TZP Management (2025)", hint: "Agents", action: () => { switchView("orchestratorView"); runOrchestration("TZP_2025"); } },
-  { label: "Orchestrate: Insight Venture (2023)", hint: "Agents", action: () => { switchView("orchestratorView"); runOrchestration("INSIGHT_2023"); } },
-  { label: "Orchestrate: Energy Innovation (2022)", hint: "Agents", action: () => { switchView("orchestratorView"); runOrchestration("EIC_2022"); } },
+  { label: "Verify Fees · Step 1 (Notice & Mapper)", hint: "Step", action: () => { switchView("verifyView"); goToStep(1); } },
+  { label: "Verify Fees · Step 2 (LPA Terms)", hint: "Step", action: () => { switchView("verifyView"); goToStep(2); } },
+  { label: "Verify Fees · Step 3 (Audit Dossier)", hint: "Step", action: () => { switchView("verifyView"); goToStep(3); } },
+  { label: "Module: Rule Studio", hint: "View", action: () => switchView("ruleView") },
+  { label: "Module: Close & Waterfall", hint: "View", action: () => switchView("closeView") },
+  { label: "Module: Audit Ledger", hint: "View", action: () => switchView("ledgerView") },
+  { label: "Run Benchmark: TZP Management (2025)", hint: "SEC", action: () => { switchView("verifyView"); runBenchmarkCase("TZP_2025"); } },
+  { label: "Run Benchmark: Insight Venture (2023)", hint: "SEC", action: () => { switchView("verifyView"); runBenchmarkCase("INSIGHT_2023"); } },
+  { label: "Run Benchmark: Energy Innovation (2022)", hint: "SEC", action: () => { switchView("verifyView"); runBenchmarkCase("EIC_2022"); } },
   { label: "Action: Toggle Daylight / Obsidian Theme", hint: "Theme", action: toggleTheme },
 ];
 
@@ -944,9 +1072,7 @@ function openCmdPalette() {
   renderCmdResults("");
   inp.focus();
 }
-function closeCmdPalette() {
-  document.getElementById("cmdModal").classList.add("hidden");
-}
+
 function renderCmdResults(query) {
   const list = document.getElementById("cmdResults");
   clear(list);
@@ -956,42 +1082,29 @@ function renderCmdResults(query) {
     btn.type = "button";
     btn.appendChild(el("span", null, c.label));
     btn.appendChild(el("span", "mono muted-text", c.hint));
-    btn.addEventListener("click", () => { closeCmdPalette(); c.action(); });
+    btn.addEventListener("click", () => { document.getElementById("cmdModal").classList.add("hidden"); c.action(); });
     list.appendChild(btn);
   });
 }
 
-function cyclePlaceholder() {
-  const inp = document.getElementById("missionPromptInput");
-  if (!inp || document.activeElement === inp) return;
-  promptIdx = (promptIdx + 1) % MISSION_PROMPTS.length;
-  inp.setAttribute("placeholder", MISSION_PROMPTS[promptIdx]);
-}
-
 function init() {
   hydrateIcons();
-  renderTopologyGraph(-1, 0);
+  renderPipelineBar([]);
 
-  document.querySelectorAll(".island-tab").forEach((btn) => {
-    btn.addEventListener("click", () => switchView(btn.getAttribute("data-view")));
-  });
-  document.getElementById("mobileNavBtn").addEventListener("click", () => {
-    document.getElementById("islandNav").classList.toggle("open");
-  });
+  document.querySelectorAll(".island-tab").forEach((b) => b.addEventListener("click", () => switchView(b.getAttribute("data-view"))));
+  document.getElementById("mobileNavBtn").addEventListener("click", () => document.getElementById("islandNav").classList.toggle("open"));
+  document.querySelectorAll(".step-pill").forEach((p) => p.addEventListener("click", () => goToStep(Number(p.getAttribute("data-step")))));
 
-  document.getElementById("orchestrateForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const promptText = document.getElementById("missionPromptInput").value.trim();
-    const targetCase = promptText ? inferCaseFromPrompt(promptText) : activeCaseId;
-    runOrchestration(targetCase, promptText, true);
-  });
+  document.getElementById("toggleTraceBtn").addEventListener("click", () => document.getElementById("technicalTracePanel").classList.toggle("hidden"));
 
-  document.getElementById("themeToggleBtn").addEventListener("click", toggleTheme);
-  document.getElementById("copyManifestBtn").addEventListener("click", () => copyText(currentManifestHash, "Manifest SHA-256"));
-  document.getElementById("copyInquiryBtn").addEventListener("click", () => copyText(currentInquiryPlain, "Inquiry Memorandum"));
-
-  document.querySelectorAll("[data-load-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => loadPresetIntoVerifier(btn.getAttribute("data-load-preset")));
+  document.getElementById("quickRunBenchmarkBtn").addEventListener("click", async () => {
+    const val = document.getElementById("fundSelector").value;
+    if (val.startsWith("SEC:")) return runBenchmarkCase(val.slice(4));
+    if (val.startsWith("FUND:")) {
+      activeTermSheet = await apiFetch(`/api/funds/${encodeURIComponent(val.slice(5))}`);
+      populateStep2FromState();
+      goToStep(2);
+    }
   });
 
   const dz = document.getElementById("uploadZone");
@@ -999,64 +1112,143 @@ function init() {
   dz.addEventListener("click", () => fi.click());
   dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-  dz.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dz.classList.remove("dragover");
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileUpload(e.dataTransfer.files[0]);
-  });
-  fi.addEventListener("change", () => { if (fi.files && fi.files[0]) handleFileUpload(fi.files[0]); });
+  dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files?.[0]) handleUpload(e.dataTransfer.files[0]); });
+  fi.addEventListener("change", () => { if (fi.files?.[0]) handleUpload(fi.files[0]); });
 
-  document.getElementById("verifierForm").addEventListener("submit", submitCustomVerification);
-
-  document.querySelectorAll("[data-clause]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById("clauseInput").value = btn.getAttribute("data-clause");
+  document.getElementById("reparseBtn").addEventListener("click", () => {
+    if (!uploadedFile) return;
+    handleUpload(uploadedFile, {
+      sheet_name: document.getElementById("mSheet").value,
+      header_row: Number(document.getElementById("mHeaderRow").value || 1),
+      locale: document.getElementById("mLocale").value,
+      column_mapping: {
+        partner_id: document.getElementById("mPartnerCol").value,
+        reported_amount: document.getElementById("mAmountCol").value,
+        fee_offset: document.getElementById("mOffsetCol").value,
+      },
     });
   });
+  document.getElementById("confirmStep1Btn").addEventListener("click", () => goToStep(2));
+
+  document.getElementById("fPerspective").addEventListener("change", togglePerspectiveVisibility);
+  document.getElementById("addPartnerBtn").addEventListener("click", () => {
+    if (!activeTermSheet) return;
+    const nextNum = activeTermSheet.partners.length + 1;
+    activeTermSheet.partners.push({ partner_id: `LP-0${nextNum}`, partner_name: `New LP ${nextNum}`, commitment_usd: "10000000.00", is_gp: false, fee_exempt: false, excused_deal_ids: [], prior_offset_carryforward: "0.00" });
+    renderPartnerMatrix();
+  });
+  document.getElementById("addPortCoBtn").addEventListener("click", () => {
+    if (!activeTermSheet) return;
+    const nextNum = activeTermSheet.portfolio_fee_items.length + 1;
+    activeTermSheet.portfolio_fee_items.push({ item_id: `DEAL-${nextNum}`, portfolio_company: `PortCo ${nextNum}`, fee_type: "TRANSACTION", gross_amount: "0.00", fund_ownership_share: "1.0", deferred_interest_amount: "0.00", affiliated_fund_count: 1, write_down_amount: "0.00", permanent_impairment_flag: false, lpa_basis_amount: "10000000.00" });
+    renderPortCoMatrix();
+  });
+  document.getElementById("saveFundBtn").addEventListener("click", async () => {
+    const ts = collectTermSheetFromForm();
+    await apiFetch("/api/funds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ts) });
+    await refreshFundSelector();
+    toast(`Saved ${ts.fund_name} to My Funds`);
+  });
+  document.getElementById("verifyStep2Btn").addEventListener("click", runCustomVerification);
+
+  document.getElementById("printDossierBtn").addEventListener("click", () => window.print());
+  document.getElementById("copyManifestBtn").addEventListener("click", () => copyText(currentManifestHash, "Manifest SHA-256"));
+  document.getElementById("copyInquiryBtn").addEventListener("click", () => copyText(currentInquiryPlain, "Inquiry Memorandum"));
+
+  document.querySelectorAll(".chip-btn").forEach((b) => b.addEventListener("click", async () => {
+    const q = b.getAttribute("data-prompt");
+    const feed = document.getElementById("copilotMessages");
+    feed.appendChild(el("div", "chat-msg chat-user", q));
+    const res = await apiFetch("/api/copilot/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case_id: activeCaseId, question: q }) });
+    feed.appendChild(el("div", "chat-msg chat-bot", res.answer));
+  }));
+  document.getElementById("copilotForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("copilotInput");
+    const q = inp.value.trim();
+    if (!q) return;
+    inp.value = "";
+    const feed = document.getElementById("copilotMessages");
+    feed.appendChild(el("div", "chat-msg chat-user", q));
+    const res = await apiFetch("/api/copilot/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case_id: activeCaseId, question: q }) });
+    feed.appendChild(el("div", "chat-msg chat-bot", res.answer));
+  });
+
+  document.querySelectorAll("[data-clause]").forEach((btn) => btn.addEventListener("click", () => { document.getElementById("clauseInput").value = btn.getAttribute("data-clause"); }));
   document.getElementById("synthBtn").addEventListener("click", synthesizeRule);
+  document.getElementById("attachRuleBtn").addEventListener("click", () => {
+    if (!lastCompiledRule || !activeTermSheet) return;
+    lastCompiledRule.approved_by = "Fund Controller";
+    lastCompiledRule.approved_at_iso = new Date().toISOString();
+    activeTermSheet.custom_rules = [lastCompiledRule];
+    toast(`Attached ${lastCompiledRule.rule_id} to ${activeTermSheet.fund_name}`);
+    switchView("verifyView");
+    goToStep(2);
+  });
 
   document.getElementById("runCloseBtn").addEventListener("click", runClose);
   document.getElementById("stressSlider").addEventListener("input", (e) => updateWaterfallStress(e.target.value));
-  document.getElementById("testHallucinationBtn").addEventListener("click", testHallucinationGate);
-  document.querySelectorAll("#reconFilters .pill-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#reconFilters .pill-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      reconFilter = btn.getAttribute("data-filter");
-      if (currentClosePkg) renderReconQueue(currentClosePkg);
-    });
+  document.getElementById("testHallucinationBtn").addEventListener("click", async () => {
+    const data = await apiFetch("/api/ai/test-hallucination", { method: "POST" });
+    const g = data.grounding_result;
+    const b = document.getElementById("hallucinationBanner");
+    b.classList.remove("hidden");
+    b.textContent = g.passed ? "Unexpected pass" : `Anti-Hallucination Gate BLOCKED: ${g.ungrounded_claims.join(", ")}`;
+  });
+  document.querySelectorAll("#reconFilters .pill-btn").forEach((btn) => btn.addEventListener("click", () => {
+    document.querySelectorAll("#reconFilters .pill-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    reconFilter = btn.getAttribute("data-filter");
+    if (currentClosePkg) renderReconQueue(currentClosePkg);
+  }));
+
+  document.getElementById("exportWorkspaceBtn").addEventListener("click", async () => {
+    const bundle = await apiFetch("/api/workspace/export");
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const a = el("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "caliper_workspace_backup.pecheck.json";
+    a.click();
+    toast("Workspace backup exported");
+  });
+  document.getElementById("importWorkspaceInput").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const bundle = JSON.parse(await f.text());
+    const res = await apiFetch("/api/workspace/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bundle }) });
+    await refreshFundSelector();
+    await loadAuditLedger();
+    toast(`Imported ${res.funds_imported} fund(s), ${res.runs_imported} run(s)`);
   });
 
-  document.querySelectorAll(".chip-btn").forEach((b) => {
-    b.addEventListener("click", () => askCopilot(b.getAttribute("data-prompt")));
-  });
-  document.getElementById("copilotForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const inp = document.getElementById("copilotInput");
-    if (inp.value.trim()) {
-      askCopilot(inp.value.trim());
-      inp.value = "";
-    }
+  document.getElementById("anonymizeToggleBtn").addEventListener("click", () => {
+    anonymizeMode = !anonymizeMode;
+    document.getElementById("anonymizeToggleBtn").textContent = `NDA Mask: ${anonymizeMode ? "On" : "Off"}`;
+    document.getElementById("anonymizeToggleBtn").classList.toggle("active", anonymizeMode);
+    renderPartnerMatrix();
+    renderEditableLines();
+    if (activeReport) renderDossier();
   });
 
+  document.getElementById("proofCloseBtn").addEventListener("click", () => { document.getElementById("proofDrawer").classList.add("hidden"); document.getElementById("proofBackdrop").classList.add("hidden"); });
+  document.getElementById("proofBackdrop").addEventListener("click", () => { document.getElementById("proofDrawer").classList.add("hidden"); document.getElementById("proofBackdrop").classList.add("hidden"); });
+  document.getElementById("offlineProofBtn").addEventListener("click", openOfflineProofModal);
+  document.getElementById("offlineCloseBtn").addEventListener("click", () => document.getElementById("offlineModal").classList.add("hidden"));
+  document.getElementById("themeToggleBtn").addEventListener("click", toggleTheme);
   document.getElementById("cmdBtn").addEventListener("click", openCmdPalette);
-  document.getElementById("cmdModal").addEventListener("click", (e) => {
-    if (e.target.id === "cmdModal") closeCmdPalette();
-  });
+  document.getElementById("cmdModal").addEventListener("click", (e) => { if (e.target.id === "cmdModal") document.getElementById("cmdModal").classList.add("hidden"); });
   document.getElementById("cmdSearchInput").addEventListener("input", (e) => renderCmdResults(e.target.value));
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      openCmdPalette();
-    } else if (e.key === "Escape") {
-      closeCmdPalette();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdPalette(); }
+    else if (e.key === "Escape") {
+      document.getElementById("cmdModal").classList.add("hidden");
+      document.getElementById("offlineModal").classList.add("hidden");
+      document.getElementById("proofDrawer").classList.add("hidden");
+      document.getElementById("proofBackdrop").classList.add("hidden");
     }
   });
 
-  setInterval(cyclePlaceholder, 3600);
-  loadMissions().then(() => runOrchestration("TZP_2025", "", false));
-  loadPresetIntoVerifier("TZP_2025", true);
-  loadClose();
+  refreshFundSelector().then(() => runBenchmarkCase("TZP_2025"));
 }
 
 init();

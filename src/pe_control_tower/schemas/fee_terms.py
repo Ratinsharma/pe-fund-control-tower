@@ -127,8 +127,18 @@ class PortfolioCompanyFeeInput(BaseModel):
 
     item_id: str
     portfolio_company: str
+    deal_id: str = ""
     security_id: str = ""
-    fee_type: Literal["TRANSACTION", "MONITORING", "DEFERRED_INTEREST", "OTHER"]
+    fee_type: Literal[
+        "TRANSACTION",
+        "MONITORING",
+        "DEFERRED_INTEREST",
+        "DIRECTORS_FEE",
+        "BREAKUP_FEE",
+        "ORG_EXPENSE_EXCESS",
+        "PLACEMENT_AGENT_FEE",
+        "OTHER",
+    ]
     gross_amount: Decimal
     fund_ownership_share: Decimal = Decimal("1.0")
     deferred_interest_amount: Decimal = Decimal("0.00")
@@ -136,6 +146,8 @@ class PortfolioCompanyFeeInput(BaseModel):
     write_down_amount: Decimal = Decimal("0.00")
     permanent_impairment_flag: bool = False
     lpa_basis_amount: Decimal = Decimal("0.00")
+    effective_date: date | None = None
+    event_type: Literal["ACQUISITION", "REALIZATION", "WRITEDOWN"] | None = None
 
 
 class AdversarialTrapChecks(BaseModel):
@@ -159,6 +171,8 @@ class FeeTermSheet(BaseModel):
     fund_id: str
     fund_name: str
     lpa_version: str = "LPA-v1.0"
+    currency: Literal["USD", "EUR", "GBP"] = "USD"
+    billing_timing: Literal["IN_ADVANCE", "IN_ARREARS"] = "IN_ARREARS"
     perspective: VerificationPerspective = VerificationPerspective.GP_PRE_RELEASE
 
     # Core fee schedule fields
@@ -177,7 +191,15 @@ class FeeTermSheet(BaseModel):
     # Offset & rounding fields
     offset_percentage: Decimal = Decimal("1.00")
     offset_sources: list[str] = Field(
-        default_factory=lambda: ["TRANSACTION", "MONITORING", "DEFERRED_INTEREST"]
+        default_factory=lambda: [
+            "TRANSACTION",
+            "MONITORING",
+            "DEFERRED_INTEREST",
+            "DIRECTORS_FEE",
+            "BREAKUP_FEE",
+            "ORG_EXPENSE_EXCESS",
+            "PLACEMENT_AGENT_FEE",
+        ]
     )
     offset_duplication_rule: OffsetDuplicationRule = (
         OffsetDuplicationRule.NO_DUPLICATION_ACROSS_FUNDS
@@ -185,6 +207,10 @@ class FeeTermSheet(BaseModel):
     rounding_policy: RoundingPolicy = RoundingPolicy.LARGEST_REMAINDER_FUND_ALLOC
     rounding_tolerance_per_lp: Decimal = Decimal("0.05")
     rounding_tolerance_fund: Decimal = Decimal("0.50")
+    prior_period_true_up: Decimal = Decimal("0.00")
+    fee_waiver_amount: Decimal = Decimal("0.00")
+    org_expenses_itd: Decimal = Decimal("0.00")
+    org_expense_cap: Decimal = Decimal("0.00")
 
     # Amendment & scope completeness
     amendment_count_known: int = 0

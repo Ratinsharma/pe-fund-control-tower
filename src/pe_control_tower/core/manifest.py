@@ -82,3 +82,46 @@ class RunManifest(BaseModel):
             output_summary_sha256=out_hash,
             manifest_sha256=canonical_sha256(manifest_body),
         )
+
+
+def verify_report_manifest(
+    terms_payload: dict[str, Any],
+    report_payload: dict[str, Any],
+    input_files: list[Path] | None = None,
+) -> dict[str, Any]:
+    """Recompute RunManifest SHA-256 over stored terms + report summary to detect tampering."""
+    file_hashes: dict[str, str] = {}
+    for f in input_files or []:
+        file_hashes[f.name] = sha256_file(f)
+
+    summary_payload = {
+        "items_checked": report_payload.get("items_checked", 0),
+        "disagreements": report_payload.get("disagreement_count", 0),
+        "total_reported": str(report_payload.get("total_reported", "0.00")),
+        "total_expected": str(report_payload.get("total_expected", "0.00")),
+        "total_material_variance": str(report_payload.get("total_material_variance", "0.00")),
+    }
+    ts_hash = canonical_sha256(terms_payload)
+    out_hash = canonical_sha256(summary_payload)
+    manifest_summary = report_payload.get("manifest_summary") or {}
+    file_hashes_used = file_hashes if input_files is not None else manifest_summary.get("input_file_hashes", {})
+
+    rebuilt_body = {
+        "run_id": report_payload.get("run_id", ""),
+        "engine_version": manifest_summary.get("engine_version", __version__),
+        "rule_version": terms_payload.get("lpa_version", "LPA-v1.0"),
+        "perspective": terms_payload.get("perspective", report_payload.get("perspective", "")),
+        "input_file_hashes": file_hashes_used,
+        "term_sheet_sha256": ts_hash,
+        "output_summary_sha256": out_hash,
+    }
+    actual_sha = canonical_sha256(rebuilt_body)
+    expected_sha = str(report_payload.get("manifest_sha256", ""))
+    intact = bool(expected_sha) and actual_sha == expected_sha
+    return {
+        "status": "VERIFIED_INTACT" if intact else "TAMPERED",
+        "intact": intact,
+        "expected_sha256": expected_sha,
+        "actual_sha256": actual_sha,
+        "verified_at_utc": datetime.now(timezone.utc).isoformat(),
+    }

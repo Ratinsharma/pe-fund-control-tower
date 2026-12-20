@@ -68,12 +68,25 @@ def compute_quarterly_management_fees(
         )
         sl_applied_map[p.partner_id] = sl_applied
 
-        partner_share = (
-            p.commitment / fee_paying_commitments
-            if fee_paying_commitments > ZERO
-            else ZERO
-        )
-        partner_invested_base = q_cents(active_invested_cost * partner_share)
+        # Deal-by-deal active invested basis excluding deals from which this partner is excused
+        excused_ids = set(sl.excused_investments) if sl else set()
+        partner_invested_base = ZERO
+        for inv in snapshot.investments:
+            if inv.investment_id in excused_ids or p.partner_id in inv.excused_partner_ids:
+                continue
+            part_comm = sum(
+                (
+                    op.commitment
+                    for op in snapshot.partners
+                    if not op.is_fee_exempt
+                    and op.partner_id not in inv.excused_partner_ids
+                    and inv.investment_id
+                    not in (side_letter_map[op.partner_id].excused_investments if op.partner_id in side_letter_map else [])
+                ),
+                ZERO,
+            )
+            if part_comm > ZERO:
+                partner_invested_base += q_cents(inv.usd_cost_basis * (p.commitment / part_comm))
 
         if is_post_step_down:
             fee_base_types[p.partner_id] = "ACTIVE_INVESTED_COST"

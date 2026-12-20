@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caliper · PE Fund Control Tower — Agentic Fee &amp; Close Orchestration</title>
-  <meta name="description" content="Local-first, pure-Decimal agentic orchestration platform for private equity fee, offset, and ASC 946 close verification." />
+  <title>Caliper · PE Fund Control Tower — Fee, Offset &amp; Close Verification</title>
+  <meta name="description" content="Local-first, pure-Decimal institutional verification platform for private equity management fees, ILPA v2.0 offsets, and ASC 946 closes." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23067647'/%3E%3Cpath d='M10 9v14M10 9h4M10 23h4M22 9v14M22 9h-4M22 23h-4' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="ambient-grid" aria-hidden="true"></div>
 
-  <!-- Floating Dynamic Island Navigation -->
-  <header class="island-header">
+  <!-- Floating Dynamic Island Header -->
+  <header class="island-header no-print">
     <div class="island-bar">
       <div class="island-brand">
         <div class="caliper-mark" aria-hidden="true">
@@ -25,20 +25,12 @@
           <span class="brand-title">Caliper</span>
           <span class="brand-sub">PE Fund Control Tower</span>
         </div>
-        <div class="agent-live-pill">
-          <span class="pulse-ring"></span>
-          <span>4 Agents Online</span>
-        </div>
       </div>
 
       <nav class="island-nav" id="islandNav" aria-label="Workspace modes">
-        <button class="island-tab active" data-view="orchestratorView" type="button">
-          <span class="tab-icon" data-icon="spark"></span>
-          <span>Orchestrator</span>
-        </button>
-        <button class="island-tab" data-view="verifierView" type="button">
+        <button class="island-tab active" data-view="verifyView" type="button">
           <span class="tab-icon" data-icon="calculator"></span>
-          <span>Live Verifier</span>
+          <span>Verify Fees</span>
         </button>
         <button class="island-tab" data-view="ruleView" type="button">
           <span class="tab-icon" data-icon="branch"></span>
@@ -55,13 +47,17 @@
       </nav>
 
       <div class="island-actions">
+        <button id="offlineProofBtn" class="local-badge-btn" type="button" title="Verify offline / zero-egress architecture">
+          <span class="pulse-ring"></span>
+          <span>100% Local</span>
+        </button>
+        <button id="anonymizeToggleBtn" class="pill-btn" type="button" title="Mask LP names for NDA-safe sharing">
+          <span>NDA Mask: Off</span>
+        </button>
         <button id="cmdBtn" class="cmd-trigger" type="button" aria-label="Open command palette">
           <span class="btn-icon" data-icon="search"></span>
           <kbd>Ctrl K</kbd>
         </button>
-        <a class="icon-btn" href="/api/procurement/bundle.zip" title="Download Procurement-in-a-Box (.zip)" aria-label="Download Procurement Pack">
-          <span data-icon="download"></span>
-        </a>
         <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="Toggle Daylight or Obsidian theme" title="Toggle Daylight / Obsidian">
           <span id="themeIcon" data-icon="moon"></span>
         </button>
@@ -73,82 +69,313 @@
   </header>
 
   <main class="stage">
-    <!-- Discreet Non-Reliance Strip -->
-    <div class="reliance-bar" role="note">
-      <div class="reliance-left">
-        <span class="reliance-tag">Non-Reliance Oversight Evidence</span>
-        <span>Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.</span>
-      </div>
-      <span class="mono muted-text">Zero Egress · 28-Digit Decimal · LLM Math Disabled</span>
-    </div>
+    <div id="globalErrorBanner" class="error-banner hidden no-print" role="alert"></div>
 
-    <!-- VIEW 1: 2026-2027 Agentic Orchestration Canvas -->
-    <section id="orchestratorView" class="view active">
-      <div class="orchestrator-grid">
-        <!-- Left Rail: Command Dock + Mission Queue + Streaming Execution Trace -->
-        <aside class="mission-rail">
+    <!-- VIEW 1: Unified 3-Step Fee & Offset Verification Workspace -->
+    <section id="verifyView" class="view active">
+      <!-- Fund Library Selector + 3-Step Progress Bar -->
+      <div class="workspace-top-bar no-print">
+        <div class="fund-switcher-wrap">
+          <label for="fundSelector" class="sr-only">Active Fund or Benchmark</label>
+          <select id="fundSelector" class="fund-select"></select>
+          <button id="quickRunBenchmarkBtn" class="btn btn-primary btn-sm" type="button">Run Benchmark</button>
+        </div>
+
+        <div class="stepper" role="tablist" aria-label="Verification steps">
+          <button class="step-pill active" data-step="1" type="button">
+            <span class="step-idx">1</span>
+            <span>Notice &amp; Mapper</span>
+          </button>
+          <span class="step-sep"></span>
+          <button class="step-pill" data-step="2" type="button">
+            <span class="step-idx">2</span>
+            <span>LPA Terms &amp; Partners</span>
+          </button>
+          <span class="step-sep"></span>
+          <button class="step-pill" data-step="3" type="button">
+            <span class="step-idx">3</span>
+            <span>Audit Dossier</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Single Collapsible 4-Stage Pipeline Bar -->
+      <div class="bezel-shell pipeline-shell no-print">
+        <div class="bezel-core pipeline-core">
+          <div class="pipeline-bar-head">
+            <div id="pipelineStages" class="pipeline-stages"></div>
+            <button id="toggleTraceBtn" class="mini-action" type="button">Technical Trace</button>
+          </div>
+          <div id="technicalTracePanel" class="trace-drawer hidden"></div>
+        </div>
+      </div>
+
+      <!-- STEP 1: Notice Ingestion & Interactive Column Mapper -->
+      <div id="step1Panel" class="step-panel active">
+        <div class="step1-grid">
           <div class="bezel-shell">
             <div class="bezel-core">
-              <div class="rail-head">
-                <h1 class="rail-title">Agentic Mission Control</h1>
-                <span class="mono muted-text" id="totalLatencyBadge">Ready</span>
-              </div>
-
-              <form id="orchestrateForm" class="command-dock">
-                <div class="command-input-wrap">
-                  <span class="cmd-spark" data-icon="spark"></span>
-                  <input id="missionPromptInput" type="text" placeholder="Audit TZP 2025 for omitted deferred fee interest..." autocomplete="off" />
-                </div>
-                <div class="command-dock-foot">
-                  <span class="mono muted-text">Deterministic Handoff · Zero Float</span>
-                  <button id="launchAgentBtn" class="btn btn-primary btn-sm" type="submit">
-                    <span>Run Agents</span>
-                  </button>
-                </div>
-              </form>
-
-              <div class="queue-label-row">
-                <span class="section-eyebrow">SEC Enforcement Missions</span>
-                <span class="muted-text">Click to orchestrate</span>
-              </div>
-              <div id="missionQueue" class="mission-queue"></div>
-
-              <div class="queue-label-row top-gap">
-                <span class="section-eyebrow">Execution Trace</span>
-                <span id="traceStatusText" class="mono muted-text">Idle</span>
-              </div>
-              <div id="agentStream" class="agent-stream"></div>
-            </div>
-          </div>
-        </aside>
-
-        <!-- Right Stage: Live SVG Topology + Asymmetric Bento 2.0 Result Stage -->
-        <div class="orchestrator-stage">
-          <!-- Animated Agent Topology Graph -->
-          <div class="bezel-shell">
-            <div class="bezel-core topology-core">
-              <div class="topology-head">
+              <div class="pane-head">
                 <div>
-                  <h2 class="stage-heading" id="activeMissionTitle">Neuro-Symbolic Agent Pipeline</h2>
-                  <p class="stage-sub" id="activeMissionSub">4 specialized agents hand off verified Decimal state with cryptographic provenance</p>
+                  <h1 class="pane-title">Upload GP Notice or ILPA Workbook</h1>
+                  <p class="pane-sub">Supports multi-tab Excel (.xlsx), wide or long CSV (US &amp; EU decimals), and PDF fee notices. Nothing leaves your machine.</p>
                 </div>
-                <div class="dossier-actions">
-                  <a id="secExcelLink" class="btn btn-secondary btn-sm" href="#">
-                    <span class="btn-icon" data-icon="file"></span>
-                    <span>Excel</span>
-                  </a>
-                  <a id="secPdfLink" class="btn btn-secondary btn-sm" href="#">
-                    <span class="btn-icon" data-icon="file"></span>
-                    <span>PDF</span>
-                  </a>
-                </div>
+                <a class="btn btn-secondary btn-sm" href="/api/samples/ilpa-v2-notice.xlsx">Download Sample ILPA v2.0 (.xlsx)</a>
               </div>
-              <div id="topologyHost" class="topology-host"></div>
+
+              <div id="uploadZone" class="dropzone" tabindex="0" role="button" aria-label="Upload Excel, CSV, or PDF notice">
+                <input id="fileInput" type="file" accept=".xlsx,.xlsm,.csv,.pdf" class="hidden" />
+                <div class="dropzone-icon" data-icon="upload"></div>
+                <div class="dropzone-title">Drop an Excel, CSV, or PDF notice here (or click to browse)</div>
+                <div class="dropzone-sub">Auto-detects offset header rows, wide-format fee tables, and US/EU number formatting</div>
+                <div id="uploadStatus" class="upload-status hidden"></div>
+              </div>
+
+              <div id="mapperControls" class="mapper-controls hidden">
+                <div class="form-grid mapper-grid">
+                  <div class="field">
+                    <label for="mSheet">Sheet</label>
+                    <select id="mSheet"></select>
+                  </div>
+                  <div class="field">
+                    <label for="mHeaderRow">Header Row (1-based)</label>
+                    <input id="mHeaderRow" type="number" min="1" max="50" value="1" />
+                  </div>
+                  <div class="field">
+                    <label for="mLocale">Number Locale</label>
+                    <select id="mLocale">
+                      <option value="US">US (1,234.56)</option>
+                      <option value="EU">EU (1.234,56)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="mPartnerCol">Partner ID Column</label>
+                    <select id="mPartnerCol"></select>
+                  </div>
+                  <div class="field">
+                    <label for="mAmountCol">Reported Amount / Net Fee</label>
+                    <select id="mAmountCol"></select>
+                  </div>
+                  <div class="field">
+                    <label for="mOffsetCol">Offset Column (Wide optional)</label>
+                    <select id="mOffsetCol"></select>
+                  </div>
+                </div>
+                <div class="mapper-actions">
+                  <button id="reparseBtn" class="btn btn-secondary btn-sm" type="button">Apply Mapping &amp; Preview</button>
+                  <span id="subtotalGateBadge" class="pill pill-neutral">Awaiting file</span>
+                  <button id="confirmStep1Btn" class="btn btn-primary btn-sm" type="button">Confirm &amp; Continue to LPA Terms</button>
+                </div>
+                <div id="rawPreviewWrap" class="table-wrap top-gap"></div>
+              </div>
             </div>
           </div>
 
-          <!-- Asymmetric Bento Row 1: Editorial Variance Spotlight (1.35fr) + Root-Cause & Coverage (1fr) -->
-          <div id="bentoResults" class="bento-row-asymmetric hidden">
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <h2 class="pane-title">Instant SEC Enforcement Benchmarks</h2>
+              <p class="pane-sub">Or launch one of three public SEC private-fund fee cases to inspect how Caliper isolates fee-basis, offset, and step-down breaks.</p>
+              <div id="benchmarkStack" class="benchmark-stack"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Adaptive LPA Terms, Partners & Multi-Deal Schedule -->
+      <div id="step2Panel" class="step-panel">
+        <div class="bezel-shell">
+          <div class="bezel-core">
+            <div class="pane-head">
+              <div>
+                <h2 class="pane-title">LPA Fee Terms, Side Letters &amp; Deal Schedule</h2>
+                <p class="pane-sub">Configure terms once and save to My Funds for automatic quarter-over-quarter carryforward tracking.</p>
+              </div>
+              <div class="dossier-actions">
+                <button id="saveFundBtn" class="btn btn-secondary btn-sm" type="button">Save to My Funds</button>
+                <button id="verifyStep2Btn" class="btn btn-primary btn-sm" type="button">Run Pure-Decimal Verification</button>
+              </div>
+            </div>
+
+            <form id="lpaForm" class="term-form">
+              <div class="form-grid-4">
+                <div class="field">
+                  <label for="fFundId">Fund ID</label>
+                  <input id="fFundId" type="text" class="mono" />
+                </div>
+                <div class="field">
+                  <label for="fFundName">Fund Name</label>
+                  <input id="fFundName" type="text" />
+                </div>
+                <div class="field">
+                  <label for="fPeriod">Period Label</label>
+                  <input id="fPeriod" type="text" />
+                </div>
+                <div class="field">
+                  <label for="fCurrency">Currency</label>
+                  <select id="fCurrency">
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fPerspective">Perspective</label>
+                  <select id="fPerspective">
+                    <option value="GP_PRE_RELEASE">GP Pre-Release Check</option>
+                    <option value="LP_ONLY">LP-Only Verification</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fDayCount">Day Count Convention</label>
+                  <select id="fDayCount">
+                    <option value="QUARTERLY_1_4">Quarterly (1/4)</option>
+                    <option value="ACT/365">ACT/365</option>
+                    <option value="ACT/360">ACT/360</option>
+                    <option value="30/360">30/360</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fRatePre">Pre-Step-Down Rate (%)</label>
+                  <input id="fRatePre" type="text" class="mono" placeholder="2.00%" />
+                </div>
+                <div class="field">
+                  <label for="fRatePost">Post-Step-Down Rate (%)</label>
+                  <input id="fRatePost" type="text" class="mono" placeholder="1.50%" />
+                </div>
+                <div class="field">
+                  <label for="fStepTrigger">Step-Down Trigger</label>
+                  <select id="fStepTrigger">
+                    <option value="NONE">None</option>
+                    <option value="INVESTMENT_PERIOD_END">Investment Period End</option>
+                    <option value="COMMITMENT_EXPIRY_DATE">Commitment Expiry Date</option>
+                    <option value="SUCCESSOR_FUND_CLOSE">Successor Fund Close</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fStepDate">Step-Down Date</label>
+                  <input id="fStepDate" type="date" />
+                </div>
+                <div class="field">
+                  <label for="fBasisLevel">Basis Level</label>
+                  <select id="fBasisLevel">
+                    <option value="PORTFOLIO_COMPANY_LEVEL">Portfolio Company</option>
+                    <option value="SECURITY_LEVEL">Security Level</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fBillingTiming">Billing Timing</label>
+                  <select id="fBillingTiming">
+                    <option value="IN_ARREARS">In Arrears</option>
+                    <option value="IN_ADVANCE">In Advance</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fOffsetPct">Offset Share (%)</label>
+                  <input id="fOffsetPct" type="text" class="mono" placeholder="100%" />
+                </div>
+                <div class="field">
+                  <label for="fTolerancePreset">Tolerance Preset</label>
+                  <select id="fTolerancePreset">
+                    <option value="ADMIN">Admin Rounding ($0.05/LP)</option>
+                    <option value="STRICT">Strict Penny ($0.00)</option>
+                    <option value="MATERIAL">LP Materiality ($100.00)</option>
+                  </select>
+                </div>
+                <div class="field gp-only-field">
+                  <label for="fTrueUp">Prior-Period True-Up</label>
+                  <input id="fTrueUp" type="text" class="mono" value="0.00" />
+                </div>
+                <div class="field gp-only-field">
+                  <label for="fFeeWaiver">GP Fee Waiver</label>
+                  <input id="fFeeWaiver" type="text" class="mono" value="0.00" />
+                </div>
+              </div>
+
+              <div class="toggle-row gp-only-field">
+                <label class="toggle">
+                  <input id="fIncludeDefInt" type="checkbox" checked />
+                  <span>Include interest on deferred transaction fees in offset pool</span>
+                </label>
+                <label class="toggle">
+                  <input id="fExcludeGp" type="checkbox" checked />
+                  <span>Exclude GP commitment from fee-paying base</span>
+                </label>
+              </div>
+
+              <div id="lpModeCallout" class="info-callout hidden">
+                <strong>LP-Only Perspective Active:</strong> GP-internal offset interest and fee-waiver fields are hidden. Unverifiable offsets will generate an ILPA v2.0 Missing Disclosures Request List.
+              </div>
+
+              <div class="two-col-detail top-gap">
+                <div>
+                  <div class="sub-block-head">
+                    <h3 class="sub-title">Partner &amp; Side-Letter Matrix</h3>
+                    <button id="addPartnerBtn" class="mini-action" type="button">+ Add Partner</button>
+                  </div>
+                  <div id="partnerMatrixWrap" class="table-wrap"></div>
+                </div>
+                <div>
+                  <div class="sub-block-head">
+                    <h3 class="sub-title">Portfolio Basis &amp; ILPA v2.0 Offset Schedule</h3>
+                    <button id="addPortCoBtn" class="mini-action" type="button">+ Add Deal/Fee</button>
+                  </div>
+                  <div id="portCoMatrixWrap" class="table-wrap"></div>
+                </div>
+              </div>
+
+              <div class="sub-block top-gap">
+                <div class="sub-block-head">
+                  <h3 class="sub-title">Notice Line Items (<span id="lineCount">0</span>)</h3>
+                  <span class="section-hint">Edit reported figures or upload a notice in Step 1</span>
+                </div>
+                <div id="editableLinesWrap" class="editable-lines"></div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Click-to-Prove Audit Dossier -->
+      <div id="step3Panel" class="step-panel">
+        <div id="dossierEmpty" class="bezel-shell">
+          <div class="bezel-core empty-state">
+            <div class="empty-icon" data-icon="calculator"></div>
+            <h3>No verification run executed yet</h3>
+            <p>Select a benchmark in Step 1 or run your custom notice in Step 2 to generate an auditor-ready dossier.</p>
+          </div>
+        </div>
+
+        <div id="dossierContent" class="hidden">
+          <!-- Executive Summary & Actions -->
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <div class="dossier-header">
+                <div>
+                  <div class="dossier-title-row">
+                    <h2 id="dossierTitle" class="dossier-title">Audit Dossier</h2>
+                    <span id="dossierAmendBadge" class="pill pill-neutral">GP Pre-Release</span>
+                  </div>
+                  <div class="manifest-row">
+                    <span id="dossierRunMeta" class="mono muted-text"></span>
+                    <button id="copyManifestBtn" class="mini-action no-print" type="button">Copy SHA-256</button>
+                  </div>
+                </div>
+                <div class="dossier-actions no-print">
+                  <button id="printDossierBtn" class="btn btn-secondary btn-sm" type="button">Print 1-Pager</button>
+                  <a id="dossierExcelLink" class="btn btn-secondary btn-sm" href="#">Export Excel</a>
+                  <a id="dossierPdfLink" class="btn btn-secondary btn-sm" href="#">Export PDF</a>
+                </div>
+              </div>
+
+              <div class="exec-summary-box">
+                <span class="section-eyebrow">IC / LPAC Executive Summary</span>
+                <ul id="execSummaryList" class="exec-list"></ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Asymmetric Bento Row: Variance Spotlight + Audit Coverage & Root Cause -->
+          <div class="bento-row-asymmetric top-gap">
             <div class="bezel-shell">
               <div class="bezel-core spotlight-core">
                 <div class="spotlight-top">
@@ -157,31 +384,25 @@
                     <div id="spotlightVariance" class="spotlight-number">$0.00</div>
                     <p id="spotlightSub" class="muted-text"></p>
                   </div>
-                  <div class="spotlight-meta">
-                    <span id="secAmendBadge" class="pill pill-neutral">GP Pre-Release</span>
-                    <button id="copyManifestBtn" class="mini-action" type="button">Copy SHA-256</button>
-                  </div>
                 </div>
-
                 <div class="spotlight-stats">
                   <div class="mini-stat">
                     <span class="metric-label">Items Checked</span>
                     <span id="statChecked" class="metric-value">0</span>
                   </div>
                   <div class="mini-stat">
-                    <span class="metric-label">Reported Notice</span>
+                    <span class="metric-label">Notice Reported</span>
                     <span id="statReported" class="metric-value">$0.00</span>
                   </div>
                   <div class="mini-stat">
-                    <span class="metric-label">Expected (LPA)</span>
+                    <span class="metric-label">LPA Expected</span>
                     <span id="statExpected" class="metric-value">$0.00</span>
                   </div>
                 </div>
-
                 <div class="viz-inner">
                   <div class="viz-title-row">
                     <span class="panel-label">Partner Reported vs. Expected</span>
-                    <span class="mono muted-text">USD</span>
+                    <span id="chartCurrLabel" class="mono muted-text">USD</span>
                   </div>
                   <div id="partnerChart" class="comparison-chart"></div>
                 </div>
@@ -191,7 +412,7 @@
             <div class="bezel-shell">
               <div class="bezel-core">
                 <div class="viz-title-row">
-                  <span class="panel-label">Epistemic Coverage</span>
+                  <span class="panel-label">Audit Coverage</span>
                   <span id="coverageLegendText" class="mono muted-text"></span>
                 </div>
                 <div id="coverageBar" class="segmented-bar"></div>
@@ -199,39 +420,45 @@
 
                 <div class="sub-block">
                   <div class="sub-block-head">
-                    <span class="panel-label">BreakDetective Verdict</span>
-                    <span class="mono muted-text">Counterfactual Sweep</span>
+                    <span class="panel-label">Root-Cause Analysis</span>
+                    <span class="mono muted-text">Sensitivity Isolation</span>
                   </div>
                   <div id="secHypotheses" class="hypothesis-stack"></div>
+                </div>
+
+                <div id="disclosureRequestsBox" class="sub-block hidden">
+                  <div class="sub-block-head">
+                    <span class="panel-label">GP Disclosure Request List (ILPA v2.0)</span>
+                  </div>
+                  <div id="disclosureRequestsList" class="hypothesis-stack"></div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Bento Row 2: Exception Schedule + Inquiry Memoranda + Inline Copilot -->
-          <div id="bentoDetails" class="bezel-shell hidden">
+          <!-- Click-to-Prove Exception Schedule + Diplomatic Memoranda -->
+          <div class="bezel-shell top-gap">
             <div class="bezel-core">
               <div class="sub-block-head">
                 <div>
-                  <h3 class="sub-title">Line-Item Exception Schedule</h3>
-                  <span class="section-hint">Native Decimal tie-out with exact source cell provenance</span>
+                  <h3 class="sub-title">Line-Item Verification Schedule</h3>
+                  <span class="section-hint">Click any row to inspect step-by-step math lineage &amp; source cell provenance</span>
                 </div>
-                <span id="secRunMeta" class="mono muted-text"></span>
               </div>
               <div class="table-wrap" id="secItemsTable"></div>
 
               <div class="two-col-detail top-gap">
                 <div>
                   <div class="sub-block-head">
-                    <h3 class="sub-title">LP-to-GP Audit Inquiry Memoranda</h3>
-                    <button id="copyInquiryBtn" class="mini-action" type="button">Copy All</button>
+                    <h3 class="sub-title">Diplomatic GP Inquiry Drafts</h3>
+                    <button id="copyInquiryBtn" class="mini-action no-print" type="button">Copy All</button>
                   </div>
                   <div id="secInquiryCards" class="inquiry-stack"></div>
                 </div>
-                <div>
+                <div class="no-print">
                   <div class="sub-block-head">
-                    <h3 class="sub-title">Inline Verification Copilot</h3>
-                    <span class="section-hint">Zero LLM math · Read-only ledger</span>
+                    <h3 class="sub-title">Verification Q&amp;A</h3>
+                    <span class="section-hint">Read-only deterministic answers</span>
                   </div>
                   <div class="inline-copilot-box">
                     <div class="prompt-chips">
@@ -253,146 +480,16 @@
       </div>
     </section>
 
-    <!-- VIEW 2: Live Fee Verifier -->
-    <section id="verifierView" class="view">
-      <div class="verifier-layout">
-        <div class="bezel-shell">
-          <div class="bezel-core">
-            <div class="pane-head">
-              <div>
-                <h2 class="pane-title">Fee-Term Sheet &amp; Notice Input</h2>
-                <p class="pane-sub">Drop any ILPA v2.0, v1.0, or CSV notice or edit LPA terms to verify live.</p>
-              </div>
-              <div class="preset-pills">
-                <button class="pill-btn" data-load-preset="TZP_2025" type="button">TZP 2025</button>
-                <button class="pill-btn" data-load-preset="INSIGHT_2023" type="button">Insight 2023</button>
-                <button class="pill-btn" data-load-preset="EIC_2022" type="button">EIC 2022</button>
-              </div>
-            </div>
-
-            <div id="uploadZone" class="dropzone" tabindex="0" role="button" aria-label="Upload Excel or CSV notice">
-              <input id="fileInput" type="file" accept=".xlsx,.xlsm,.csv" class="hidden" />
-              <div class="dropzone-icon" data-icon="upload"></div>
-              <div class="dropzone-title">Drop an ILPA v2.0, v1.0, or CSV notice here</div>
-              <div class="dropzone-sub">Processed locally in memory (max 10 MB) — temp file deleted immediately</div>
-              <div id="uploadStatus" class="upload-status hidden"></div>
-            </div>
-
-            <form id="verifierForm" class="term-form">
-              <div class="form-grid">
-                <div class="field">
-                  <label for="fFundName">Fund Name</label>
-                  <input id="fFundName" type="text" />
-                </div>
-                <div class="field">
-                  <label for="fPeriod">Period Label</label>
-                  <input id="fPeriod" type="text" />
-                </div>
-                <div class="field">
-                  <label for="fPerspective">Perspective</label>
-                  <select id="fPerspective">
-                    <option value="GP_PRE_RELEASE">GP Pre-Release Check</option>
-                    <option value="LP_ONLY">LP-Only Verification</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="fDayCount">Day Count</label>
-                  <select id="fDayCount">
-                    <option value="QUARTERLY_1_4">Quarterly (1/4)</option>
-                    <option value="ACT/365">ACT/365</option>
-                    <option value="ACT/360">ACT/360</option>
-                    <option value="30/360">30/360</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="fRatePre">Pre-Step-Down Rate (dec)</label>
-                  <input id="fRatePre" type="text" class="mono" />
-                </div>
-                <div class="field">
-                  <label for="fRatePost">Post-Step-Down Rate (dec)</label>
-                  <input id="fRatePost" type="text" class="mono" />
-                </div>
-                <div class="field">
-                  <label for="fStepTrigger">Step-Down Trigger</label>
-                  <select id="fStepTrigger">
-                    <option value="NONE">None</option>
-                    <option value="INVESTMENT_PERIOD_END">Investment Period End</option>
-                    <option value="COMMITMENT_EXPIRY_DATE">Commitment Expiry Date</option>
-                    <option value="SUCCESSOR_FUND_CLOSE">Successor Fund Close</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="fBasisLevel">Basis Level</label>
-                  <select id="fBasisLevel">
-                    <option value="PORTFOLIO_COMPANY_LEVEL">Portfolio Company</option>
-                    <option value="SECURITY_LEVEL">Security Level</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="fOffsetPct">Offset Share (0–1)</label>
-                  <input id="fOffsetPct" type="text" class="mono" />
-                </div>
-                <div class="field">
-                  <label for="fDefInterest">Deferred Fee Interest ($)</label>
-                  <input id="fDefInterest" type="text" class="mono" />
-                </div>
-                <div class="field">
-                  <label for="fWriteDown">Security Write-Down ($)</label>
-                  <input id="fWriteDown" type="text" class="mono" />
-                </div>
-                <div class="field">
-                  <label for="fStepDate">Step-Down Date</label>
-                  <input id="fStepDate" type="date" />
-                </div>
-              </div>
-
-              <div class="toggle-row">
-                <label class="toggle">
-                  <input id="fIncludeDefInt" type="checkbox" checked />
-                  <span>Include deferred fee interest in offset pool</span>
-                </label>
-                <label class="toggle">
-                  <input id="fExcludeGp" type="checkbox" checked />
-                  <span>Exclude GP commitment from fee base</span>
-                </label>
-              </div>
-
-              <div class="form-sub-head">
-                <span>Notice Line Items (<span id="lineCount">0</span>)</span>
-                <span class="section-hint">Edit reported figures to test variance detection</span>
-              </div>
-              <div id="editableLinesWrap" class="editable-lines"></div>
-
-              <div class="form-footer">
-                <button id="recalcCustomBtn" class="btn btn-primary btn-lg" type="submit">
-                  Recalculate in Pure Decimal
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <div class="bezel-shell sticky-pane">
-          <div class="bezel-core" id="customResultPane">
-            <div class="empty-state">
-              <div class="empty-icon" data-icon="calculator"></div>
-              <h3>Ready to verify custom fee terms</h3>
-              <p>Load an SEC preset or drop an Excel/CSV notice, adjust any LPA parameter, and run pure-Decimal recalculation.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 3: Rule Studio -->
+    <!-- VIEW 2: Rule Studio -->
     <section id="ruleView" class="view">
       <div class="bezel-shell">
         <div class="bezel-core">
           <div class="pane-head">
             <div>
               <h2 class="pane-title">Zero-Numbers LPA Rule Synthesizer</h2>
-              <p class="pane-sub">Every digit and dollar figure is redacted before synthesis. Rules execute in a closed tree-walking Decimal AST (max depth 12, zero eval/exec).</p>
+              <p class="pane-sub">Every digit is redacted before AST compilation. Attach verified rules directly to your active fund's Fee-Term Sheet.</p>
             </div>
+            <button id="attachRuleBtn" class="btn btn-primary btn-sm hidden" type="button">Attach Rule to Active Fund</button>
           </div>
 
           <div class="preset-pills rule-presets">
@@ -428,7 +525,7 @@
       </div>
     </section>
 
-    <!-- VIEW 4: Close & Waterfall -->
+    <!-- VIEW 3: Close & Waterfall -->
     <section id="closeView" class="view">
       <div class="bezel-shell">
         <div class="bezel-core">
@@ -438,7 +535,7 @@
                 <h2 class="dossier-title">Meridian Buyout Fund IV, L.P. — Q3 2026 Close</h2>
                 <span id="closeStatusBadge" class="pill pill-warn">Pending Review</span>
               </div>
-              <p class="pane-sub">ASC 946 cash roll-forward (zero plugs), 4-tier European waterfall, HLBV carry, and 3-way reconciliation</p>
+              <p class="pane-sub">ASC 946 cash roll-forward (zero plugs), 4-tier European waterfall, HLBV carry, and Four-Eyes Maker-Checker queue</p>
             </div>
             <div class="dossier-actions">
               <button id="runCloseBtn" class="btn btn-primary btn-sm" type="button">Run Q3 Close</button>
@@ -476,11 +573,14 @@
 
           <div class="sub-block">
             <div class="sub-block-head">
-              <h3 class="sub-title">3-Way Reconciliation Maker-Checker Queue</h3>
-              <div class="filter-pills" id="reconFilters">
-                <button class="pill-btn active" data-filter="ALL" type="button">All</button>
-                <button class="pill-btn" data-filter="OPEN" type="button">Action Required</button>
-                <button class="pill-btn" data-filter="CLEARED" type="button">Cleared</button>
+              <h3 class="sub-title">3-Way Reconciliation Four-Eyes Queue</h3>
+              <div class="reviewer-bar">
+                <input id="reviewerNameInput" type="text" value="Ratin Sharma (Senior Fund Controller)" placeholder="Reviewer name (Maker != Checker)" />
+                <div class="filter-pills" id="reconFilters">
+                  <button class="pill-btn active" data-filter="ALL" type="button">All</button>
+                  <button class="pill-btn" data-filter="OPEN" type="button">Action Required</button>
+                  <button class="pill-btn" data-filter="CLEARED" type="button">Cleared</button>
+                </div>
               </div>
             </div>
             <div class="table-wrap" id="reconTable"></div>
@@ -489,19 +589,24 @@
       </div>
     </section>
 
-    <!-- VIEW 5: Audit Ledger -->
+    <!-- VIEW 4: Audit Ledger -->
     <section id="ledgerView" class="view">
       <div class="bezel-shell">
         <div class="bezel-core">
           <div class="dossier-header">
             <div>
               <h2 class="dossier-title">Immutable Verification &amp; Audit Ledger</h2>
-              <p class="pane-sub">Multi-quarter SQLite (.pecheck) TEXT-only Decimal runs and SHA-256 SOC-1 event stream</p>
+              <p class="pane-sub">Click any run to reopen its Audit Dossier, verify SHA-256 tamper integrity, or inspect QoQ carryforwards</p>
             </div>
             <div class="dossier-actions">
-              <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Download Procurement Pack (.zip)</a>
+              <button id="exportWorkspaceBtn" class="btn btn-secondary btn-sm" type="button">Export Workspace (.json)</button>
+              <label class="btn btn-secondary btn-sm" for="importWorkspaceInput">Import Workspace</label>
+              <input id="importWorkspaceInput" type="file" accept=".json" class="hidden" />
+              <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Procurement Pack (.zip)</a>
             </div>
           </div>
+
+          <div id="qoqSummaryBox" class="qoq-box hidden"></div>
 
           <div class="sub-block">
             <h3 class="sub-title">Stored Fee Verification Runs (.pecheck)</h3>
@@ -515,18 +620,53 @@
         </div>
       </div>
     </section>
+
+    <footer class="workspace-footer">
+      <span><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.</span>
+      <span class="mono muted-text">Caliper v0.3.0 · 28-Digit Decimal · MIT Open Core</span>
+    </footer>
   </main>
 
+  <!-- Slide-Over Click-to-Prove Calculation & Source Drawer -->
+  <div id="proofBackdrop" class="drawer-backdrop hidden no-print"></div>
+  <aside id="proofDrawer" class="drawer hidden no-print" aria-label="Calculation Proof and Source Cell">
+    <div class="drawer-head">
+      <div>
+        <h3 class="drawer-title" id="proofDrawerTitle">Calculation Proof</h3>
+        <p class="drawer-sub" id="proofDrawerSub">Step-by-step Decimal lineage</p>
+      </div>
+      <button id="proofCloseBtn" class="icon-btn" type="button" aria-label="Close proof drawer">
+        <span data-icon="close"></span>
+      </button>
+    </div>
+    <div class="drawer-body" id="proofDrawerBody"></div>
+  </aside>
+
+  <!-- Offline / Zero-Egress Proof Modal -->
+  <div id="offlineModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-label="Local-Only Architecture Proof">
+    <div class="cmd-card offline-card">
+      <div class="drawer-head">
+        <div>
+          <h3 class="drawer-title">Local-Only &amp; Zero-Egress Verification</h3>
+          <p class="drawer-sub">Live runtime telemetry from this instance</p>
+        </div>
+        <button id="offlineCloseBtn" class="icon-btn" type="button" aria-label="Close modal">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div id="offlineProofBody" class="offline-body"></div>
+    </div>
+  </div>
+
   <!-- Command Palette (Ctrl+K) -->
-  <div id="cmdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command palette">
+  <div id="cmdModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="cmd-card">
-      <input id="cmdSearchInput" type="text" placeholder="Jump to workspace, launch agent mission, or toggle theme..." autocomplete="off" />
+      <input id="cmdSearchInput" type="text" placeholder="Jump to workspace, run SEC benchmark, or toggle theme..." autocomplete="off" />
       <div id="cmdResults" class="cmd-list"></div>
     </div>
   </div>
 
-  <!-- Toast Stack -->
-  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+  <div id="toastStack" class="toast-stack no-print" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>

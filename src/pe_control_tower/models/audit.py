@@ -54,6 +54,7 @@ class NumberGroundingResult(BaseModel):
 class SignOffAction(BaseModel):
     action: Literal["APPROVE_AJE", "MARK_TIMING_CLEARED", "ESCALATE", "RESET"]
     reviewer: str = "Ratin Sharma (Senior Fund Controller)"
+    preparer: str = "pe-control-tower-pipeline"
     note: str = ""
 
 

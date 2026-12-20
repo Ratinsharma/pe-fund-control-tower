@@ -11,6 +11,7 @@ from pe_control_tower.agents.break_detective import investigate_fee_breaks
 from pe_control_tower.agents.workbook_explorer import explore_workbook
 from pe_control_tower.config import get_settings
 from pe_control_tower.core.fee_verifier import verify_fee_notice
+from pe_control_tower.core.manifest import verify_report_manifest
 from pe_control_tower.core.pecheck_store import PeCheckStore
 from pe_control_tower.fixtures.sec_cases import SEC_CASE_IDS, get_sec_fixture, list_sec_fixtures
 from pe_control_tower.importers.excel_csv_importer import import_notice_file
@@ -91,6 +92,10 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     proc_p = sub.add_parser("procurement-pack", help="Generate Procurement-in-a-Box security ZIP")
     proc_p.add_argument("--out", default=None, help="Output ZIP path")
 
+    man_p = sub.add_parser("verify-manifest", help="Verify RunManifest SHA-256 integrity against saved JSON")
+    man_p.add_argument("--terms", required=True, help="Path to FeeTermSheet JSON")
+    man_p.add_argument("--report", required=True, help="Path to FeeVerificationReport JSON")
+
     args = parser.parse_args(argv)
     settings = get_settings()
     settings.ensure_dirs()
@@ -149,6 +154,13 @@ def fee_check_main(argv: list[str] | None = None) -> int:
         build_procurement_zip(out)
         print(f"Procurement-in-a-Box ZIP written to: {out}")
         return 0
+
+    if args.command == "verify-manifest":
+        terms_payload = json.loads(Path(args.terms).read_text(encoding="utf-8"))
+        report_payload = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        res = verify_report_manifest(terms_payload, report_payload)
+        print(json.dumps(res, indent=2))
+        return 0 if res["intact"] else 2
 
     return 1
 
