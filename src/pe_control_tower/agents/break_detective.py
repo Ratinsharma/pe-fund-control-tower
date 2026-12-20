@@ -7,7 +7,7 @@ from decimal import Decimal
 from itertools import combinations
 from typing import Callable
 
-from pe_control_tower.core.fee_verifier import verify_fee_notice
+from pe_control_tower.core.fee_verifier import currency_symbol, verify_fee_notice
 from pe_control_tower.core.money import ZERO, q_cents
 from pe_control_tower.core.shapley import ShapleyAttribution, compute_shapley_attribution
 from pe_control_tower.schemas.fee_terms import (
@@ -215,6 +215,7 @@ def investigate_fee_breaks(
 
     target_var = baseline_report.total_material_variance
     baseline_exp = baseline_report.total_expected
+    csym = currency_symbol(terms.currency)
     eval_cache: dict[frozenset[str], FeeVerificationReport] = {}
     exact_matches: list[CounterfactualHypothesis] = []
     near_single: list[CounterfactualHypothesis] = []
@@ -237,17 +238,17 @@ def investigate_fee_breaks(
                 if k == 1:
                     h_id = subset[0].pattern_id
                     title = subset[0].title
-                    ev = subset[0].evidence
+                    ev = subset[0].evidence.replace("$0.00", f"{csym}0.00")
                 else:
                     h_id = " + ".join(p.pattern_id for p in subset)
                     title = "Compound: " + " + ".join(p.title for p in subset)
                     parts = [
-                        f"{fid}: {shapley.shapley_shares[fid]:+,.2f}"
+                        f"{fid}: {csym}{shapley.shapley_shares[fid]:+,.2f}"
                         for fid in shapley.factors
                     ]
                     ev = (
                         f"Combined {k}-factor Shapley attribution: {', '.join(parts)} "
-                        f"(interaction: {shapley.interaction_effect:+,.2f}; residual: {shapley.residual:,.2f})."
+                        f"(interaction: {csym}{shapley.interaction_effect:+,.2f}; residual: {csym}{shapley.residual:,.2f})."
                     )
                 exact_matches.append(
                     CounterfactualHypothesis(
@@ -266,9 +267,13 @@ def investigate_fee_breaks(
                     CounterfactualHypothesis(
                         hypothesis_id=subset[0].pattern_id,
                         title=subset[0].title,
-                        explained_variance=ZERO,
+                        explained_variance=q_cents(target_var - cf_report.total_material_variance),
                         exact_match=False,
-                        evidence=subset[0].evidence,
+                        evidence=(
+                            f"Candidate only (not an exact match): applying this scenario still leaves "
+                            f"{csym}{cf_report.total_material_variance:,.2f} material variance "
+                            f"({cf_report.disagreement_count} open break(s))."
+                        ),
                         factor_count=1,
                         factor_ids=[subset[0].pattern_id],
                     )

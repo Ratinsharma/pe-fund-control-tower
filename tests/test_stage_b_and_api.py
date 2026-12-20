@@ -153,7 +153,22 @@ def test_stage_b_fee_api_endpoints(tmp_path: Path):
 
         r_ledger = client.get("/api/audit-ledger")
         assert r_ledger.status_code == 200
-        assert len(r_ledger.json()["runs"]) >= 2
+        assert len(r_ledger.json()["runs"]) == 1
+        assert cust_body["deduplicated"] is True
+
+        mod_items = list(fx_body["notice_items"])
+        mod_items[0] = {**mod_items[0], "reported_amount": "12345.00"}
+        r_cust2 = client.post(
+            "/api/fees/verify-custom",
+            json={
+                "term_sheet": fx_body["term_sheet"],
+                "notice_items": mod_items,
+                "save_to_ledger": True,
+            },
+        )
+        assert r_cust2.status_code == 200
+        assert r_cust2.json()["deduplicated"] is False
+        assert len(client.get("/api/audit-ledger").json()["runs"]) == 2
         assert "font-src 'self'" in r_ledger.headers.get("Content-Security-Policy", "")
 
         r_orch = client.post("/api/orchestrate/run", json={"case_id": "TZP_2025", "prompt": "Why did it break?"})

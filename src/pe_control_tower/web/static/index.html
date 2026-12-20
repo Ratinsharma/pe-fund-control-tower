@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caliper · PE Fund Control Tower</title>
+  <title>Caliper · Private Fund Fee &amp; Offset Workbench</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
           </div>
           <div class="brand-text">
             <span class="brand-title">Caliper</span>
-            <span class="brand-sub">PE Fund Control Tower</span>
+            <span class="brand-sub">Fee &amp; Offset Workbench</span>
           </div>
         </div>
         <button id="cmdBtn" class="rail-cmd-btn" type="button" aria-label="Command palette">
@@ -31,44 +31,28 @@
 
       <nav class="rail-nav" id="railNav">
         <div class="rail-group">
-          <span class="rail-label">Operations</span>
+          <span class="rail-label">Verification</span>
           <button class="rail-item active" data-view="homeView" type="button">
             <span class="tab-icon" data-icon="home"></span>
-            <span>Home</span>
+            <span>Overview</span>
           </button>
           <button class="rail-item" data-view="inboxView" type="button">
             <span class="tab-icon" data-icon="upload"></span>
-            <span>Inbox</span>
+            <span>Notice Intake</span>
             <span id="railInboxBadge" class="rail-badge hidden">0</span>
           </button>
           <button class="rail-item" data-view="exceptionsView" type="button">
             <span class="tab-icon" data-icon="alert"></span>
-            <span>Exceptions</span>
+            <span>Exception Triage</span>
             <span id="railExcBadge" class="rail-badge badge-danger hidden">0</span>
           </button>
         </div>
 
         <div class="rail-group">
-          <span class="rail-label">Portfolio</span>
+          <span class="rail-label">Workspace</span>
           <button class="rail-item" data-view="fundsView" type="button">
             <span class="tab-icon" data-icon="layers"></span>
-            <span>Funds</span>
-          </button>
-          <button class="rail-item" data-view="liquidityView" type="button">
-            <span class="tab-icon" data-icon="chart"></span>
-            <span>Liquidity &amp; Pacing</span>
-          </button>
-        </div>
-
-        <div class="rail-group">
-          <span class="rail-label">Governance</span>
-          <button class="rail-item" data-view="auditView" type="button">
-            <span class="tab-icon" data-icon="journal"></span>
-            <span>Audit &amp; Controls</span>
-          </button>
-          <button class="rail-item" data-view="settingsView" type="button">
-            <span class="tab-icon" data-icon="shield"></span>
-            <span>Settings &amp; Storage</span>
+            <span>Funds &amp; Audit Ledger</span>
           </button>
         </div>
       </nav>
@@ -78,7 +62,7 @@
           <span class="pulse-ring"></span>
           <span>100% Local · 0 LLM Math</span>
         </button>
-        <div class="rail-version mono muted-text">v0.5.0 · MIT Open Core</div>
+        <div class="rail-version mono muted-text">v0.6.0 · MIT Open Core</div>
       </div>
     </aside>
 
@@ -90,7 +74,7 @@
           <button id="mobileRailBtn" class="icon-btn mobile-only" type="button" aria-label="Toggle sidebar">
             <span data-icon="menu"></span>
           </button>
-          <div id="topBreadcrumb" class="breadcrumb">Operations / Home</div>
+          <div id="topBreadcrumb" class="breadcrumb">Verification / Overview</div>
         </div>
 
         <div class="topbar-right">
@@ -108,12 +92,12 @@
       <main class="os-canvas">
         <div id="globalErrorBanner" class="error-banner hidden no-print" role="alert"></div>
 
-        <!-- VIEW 1: HOME — 3-Second Portfolio Verdict & Action Queue -->
+        <!-- VIEW 1: OVERVIEW — Currency-Safe Portfolio Verdict & Open Action Queue -->
         <section id="homeView" class="view active">
           <div class="page-head">
             <div>
-              <h1 class="page-title">Portfolio Verdict</h1>
-              <p class="page-sub">Fee exceptions, Next-4Q liquidity runway, and items requiring sign-off across your local workspace.</p>
+              <h1 class="page-title">Fee &amp; Offset Overview</h1>
+              <p class="page-sub">Latest-run open fee disagreements grouped by currency, saved funds, and items awaiting sign-off.</p>
             </div>
             <div class="inline-controls">
               <button id="homeRefreshBtn" class="btn btn-secondary btn-sm" type="button">Refresh Verdict</button>
@@ -127,7 +111,7 @@
               <div class="panel-head">
                 <div>
                   <h2 class="panel-title">Action Required Queue</h2>
-                  <p class="panel-sub">Click any material disagreement to open the synchronized split-screen triage workbench.</p>
+                  <p class="panel-sub">Unsigned material disagreements from the latest run per fund &amp; period.</p>
                 </div>
                 <button id="homeGoExceptionsBtn" class="mini-action" type="button">Open Triage</button>
               </div>
@@ -137,26 +121,21 @@
             <div class="panel-card">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">Next-4Q Liquidity Runway</h2>
-                  <p class="panel-sub">Available cash buffer vs. Base &amp; High-Stress calls</p>
+                  <h2 class="panel-title">SEC Enforcement Benchmarks</h2>
+                  <p class="panel-sub">Run public SEC fee-and-offset cases to inspect pure-Decimal recalculation &amp; Excel workpapers.</p>
                 </div>
-                <button id="homeGoLiquidityBtn" class="mini-action" type="button">Full Forecast</button>
               </div>
-              <div id="homeRunwaySvgWrap" class="svg-host top-gap"></div>
-              <div class="sub-block top-gap">
-                <span class="section-eyebrow">Instant SEC Enforcement Fixtures</span>
-                <div id="benchmarkStack" class="benchmark-stack top-gap"></div>
-              </div>
+              <div id="benchmarkStack" class="benchmark-stack top-gap"></div>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 2: INBOX — Dropzone, PDF Quote Staging, Mapper & Batch Deduplication -->
+        <!-- VIEW 2: NOTICE INTAKE — Dropzone, PDF Quote Staging, Mapper & Batch Deduplication -->
         <section id="inboxView" class="view">
           <div class="page-head">
             <div>
-              <h1 class="page-title">Notice Inbox &amp; Staging</h1>
-              <p class="page-sub">Drop any PDF, Excel (.xlsx), or CSV notice anywhere on screen. Duplicates are skipped automatically by SHA-256 hash.</p>
+              <h1 class="page-title">Notice Intake &amp; Staging</h1>
+              <p class="page-sub">Drop any PDF, Excel (.xlsx), or CSV notice anywhere on screen. Identical file hashes are skipped automatically.</p>
             </div>
             <div class="inline-controls">
               <a class="btn btn-secondary btn-sm" href="/api/samples/ilpa-v2-notice.xlsx">Sample ILPA v2.0 (.xlsx)</a>
@@ -242,7 +221,8 @@
             <div>
               <h1 id="dossierTitle" class="page-title">Exception Triage</h1>
               <div class="manifest-row">
-                <span id="dossierAmendBadge" class="pill pill-neutral">GP Pre-Release</span>
+                <span id="dossierStatusBadge" class="pill pill-neutral">Pending</span>
+                <span id="dossierAmendBadge" class="pill pill-neutral">Amendments: N/A</span>
                 <span id="dossierRunMeta" class="mono muted-text"></span>
                 <button id="copyManifestBtn" class="mini-action" type="button">Copy SHA-256</button>
               </div>
@@ -250,14 +230,17 @@
             <div class="inline-controls">
               <span class="kbd-hint muted-text">Keys: <kbd>J</kbd>/<kbd>K</kbd> navigate · <kbd>E</kbd> copy GP letter</span>
               <button id="printDossierBtn" class="btn btn-secondary btn-sm" type="button">Print 1-Pager</button>
-              <a id="dossierExcelLink" class="btn btn-secondary btn-sm" href="#">Export Excel</a>
+              <a id="dossierExcelLink" class="btn btn-secondary btn-sm" href="#">Export Live-Formula Excel</a>
               <a id="dossierPdfLink" class="btn btn-secondary btn-sm" href="#">Export PDF</a>
             </div>
           </div>
 
+          <div id="missingPartnersBanner" class="error-banner hidden no-print" role="alert"></div>
+          <div id="reportWarningsBanner" class="info-callout hidden no-print"></div>
+
           <div id="dossierEmpty" class="panel-card empty-state">
             <h3>No verification run active</h3>
-            <p>Select a benchmark from the top bar or drop a notice into Inbox to open the synchronized triage workbench.</p>
+            <p>Select a benchmark from the top bar or drop a notice into Notice Intake to open the synchronized triage workbench.</p>
           </div>
 
           <div id="dossierContent" class="triage-grid hidden">
@@ -287,7 +270,7 @@
 
               <div class="panel-sub-card top-gap">
                 <div class="panel-head">
-                  <span class="section-eyebrow">175-Combo Root Cause &amp; Order-Invariant Shapley Attribution</span>
+                  <span class="section-eyebrow">175-Combo Counterfactual Attribution</span>
                   <span id="coverageLegendText" class="mono muted-text"></span>
                 </div>
                 <div id="coverageBar" class="segmented-bar top-gap"></div>
@@ -303,7 +286,8 @@
                 <div class="panel-head">
                   <span class="section-eyebrow">Step-by-Step Pure-Decimal Lineage &amp; Day-Count What-If</span>
                   <div class="inline-controls no-print">
-                    <input id="ctrlReviewerInput" type="text" value="LP_Analyst_2" placeholder="Reviewer ID" />
+                    <input id="ctrlPreparerInput" type="text" value="Analyst_1" placeholder="Preparer ID" aria-label="Preparer ID" />
+                    <input id="ctrlReviewerInput" type="text" value="LP_Analyst_2" placeholder="Reviewer ID" aria-label="Reviewer ID" />
                     <button id="signoffActiveBreakBtn" class="btn btn-primary btn-sm" type="button">Sign Off (4-Eyes)</button>
                   </div>
                 </div>
@@ -354,15 +338,15 @@
           </div>
         </section>
 
-        <!-- VIEW 4: FUNDS — Entity Directory + Fund Detail Workspace -->
+        <!-- VIEW 4: FUNDS & AUDIT LEDGER — Entity Directory, LPA Terms, Runs & Backup -->
         <section id="fundsView" class="view">
           <div class="page-head">
             <div>
-              <h1 class="page-title">Funds Directory &amp; Entity Workspace</h1>
-              <p class="page-sub">Manage saved funds, edit LPA terms &amp; side letters, run ASC 946 quarter-end close, and attach custom clause presets.</p>
+              <h1 class="page-title">Funds &amp; Audit Ledger</h1>
+              <p class="page-sub">Manage saved funds, edit LPA terms &amp; partner rosters, and inspect tamper-evident verification runs.</p>
             </div>
             <div class="inline-controls">
-              <button id="fundsOpenNewBtn" class="btn btn-primary btn-sm" type="button">+ New Fund (3-Way Setup)</button>
+              <button id="fundsOpenNewBtn" class="btn btn-primary btn-sm" type="button">+ New Fund (Guided Setup)</button>
               <button id="saveFundBtn" class="btn btn-secondary btn-sm" type="button">Save Active Fund</button>
               <button id="verifyStep2Btn" class="btn btn-secondary btn-sm" type="button">Verify Active Fund</button>
             </div>
@@ -376,8 +360,7 @@
           <div class="panel-card top-gap">
             <div class="subtabs-bar" id="fundDetailTabs">
               <button class="pill-btn active" data-ftab="terms" type="button">LPA Terms &amp; Partners</button>
-              <button class="pill-btn" data-ftab="close" type="button">Quarter-End Close &amp; Waterfall</button>
-              <button class="pill-btn" data-ftab="rules" type="button">Clause Presets</button>
+              <button class="pill-btn" data-ftab="ledger" type="button">Verification Ledger &amp; Backup</button>
             </div>
 
             <!-- Sub-tab 1: LPA Terms & Partners -->
@@ -407,8 +390,24 @@
                   </div>
                   <div class="field"><label for="fStepDate">Step-Down Date</label><input id="fStepDate" type="date" /></div>
                   <div class="field">
+                    <label for="fBasisPost">Post-Step-Down Fee Basis</label>
+                    <select id="fBasisPost">
+                      <option value="INVESTED_CAPITAL">Invested Capital</option>
+                      <option value="NET_INVESTED_CAPITAL">Net Invested Capital</option>
+                      <option value="COMMITTED_CAPITAL">Committed Capital</option>
+                      <option value="NAV">NAV</option>
+                    </select>
+                  </div>
+                  <div class="field">
                     <label for="fBasisLevel">Basis Level</label>
                     <select id="fBasisLevel"><option value="PORTFOLIO_COMPANY_LEVEL">Portfolio Company</option><option value="SECURITY_LEVEL">Security Level</option></select>
+                  </div>
+                  <div class="field">
+                    <label for="fExcuseMode">Excuse Allocation Mode</label>
+                    <select id="fExcuseMode">
+                      <option value="REDUCE_DEAL_BASIS">Reduce Deal Basis (Default)</option>
+                      <option value="REALLOCATE_PARTICIPATING">Step-Up Participating LPs</option>
+                    </select>
                   </div>
                   <div class="field">
                     <label for="fBillingTiming">Billing Timing</label>
@@ -444,195 +443,40 @@
                 </div>
 
                 <div class="sub-block top-gap">
-                  <div class="panel-head"><h3 class="panel-title">Notice Line Items (<span id="lineCount">0</span>)</h3></div>
+                  <div class="panel-head">
+                    <h3 class="panel-title">Notice Line Items (<span id="lineCount">0</span>)</h3>
+                    <button id="addNoticeLineBtn" class="mini-action" type="button">+ Add Notice Line</button>
+                  </div>
                   <div id="editableLinesWrap" class="editable-lines top-gap"></div>
                 </div>
               </form>
             </div>
 
-            <!-- Sub-tab 2: Quarter-End Close & Waterfall -->
-            <div id="ftab-close" class="fund-subtab top-gap">
+            <!-- Sub-tab 2: Verification Ledger, Sign-Off Register & Workspace Backup -->
+            <div id="ftab-ledger" class="fund-subtab top-gap">
               <div class="panel-head">
                 <div>
-                  <h3 class="panel-title" id="closeHeaderTitle">Meridian Buyout Fund IV, L.P. — Q3 2026 Close</h3>
-                  <span id="closeStatusPill" class="pill pill-warn">Pending Review</span>
+                  <h3 class="panel-title">Stored Fee Verification Runs (.pecheck)</h3>
+                  <p class="panel-sub">Tamper-evident SHA-256 run manifests, maker-checker exception sign-offs, and portable `.pecheck` backup.</p>
                 </div>
                 <div class="inline-controls">
-                  <a class="btn btn-secondary btn-sm" href="/api/downloads/workpaper">Excel Workpaper</a>
-                  <a class="btn btn-secondary btn-sm" href="/api/downloads/ilpa/LP-01">ILPA PDF (LP-01)</a>
-                  <button id="runCloseBtn" class="btn btn-primary btn-sm" type="button">Execute Close</button>
+                  <input id="ledgerSearchInput" type="text" placeholder="Filter by Run ID, Fund, or Period..." aria-label="Filter runs" />
+                  <button id="exportWorkspaceBtn" class="btn btn-secondary btn-sm" type="button">Export Workspace (.json)</button>
+                  <label class="btn btn-secondary btn-sm" for="importWorkspaceInput">Import Workspace</label>
+                  <input id="importWorkspaceInput" type="file" accept=".json" class="hidden" />
+                  <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Procurement Pack (.zip)</a>
                 </div>
               </div>
-              <div class="kpi-grid-4 top-gap" id="closeKpiGrid"></div>
-              <div class="two-col-detail top-gap">
-                <div class="panel-sub-card">
-                  <div class="panel-head">
-                    <span class="section-eyebrow">4-Tier European Waterfall &amp; Clawback</span>
-                    <span id="stressReadout" class="mono">100% NAV</span>
-                  </div>
-                  <input id="stressSlider" type="range" min="60" max="140" value="100" class="top-gap" />
-                  <div id="stressMetrics" class="stress-metrics top-gap"></div>
-                  <div id="waterfallBars" class="wf-bars top-gap"></div>
-                </div>
-                <div class="panel-sub-card">
-                  <div class="panel-head">
-                    <span class="section-eyebrow">Control Gate Scorecard</span>
-                    <button id="testHallucinationBtn" class="mini-action" type="button">Test Guardrail</button>
-                  </div>
-                  <div id="hallucinationBanner" class="error-banner hidden top-gap"></div>
-                  <div id="controlGrid" class="control-grid top-gap"></div>
-                </div>
-              </div>
+              <div id="ledgerRunsTable" class="table-wrap top-gap"></div>
+
               <div class="sub-block top-gap">
-                <div class="panel-head">
-                  <h3 class="panel-title">3-Way Reconciliation Queue</h3>
-                  <div class="inline-controls">
-                    <input id="reviewerNameInput" type="text" value="Controller_Admin" placeholder="Reviewer" />
-                    <div id="reconFilters" class="inline-controls">
-                      <button class="pill-btn active" data-filter="ALL" type="button">All</button>
-                      <button class="pill-btn" data-filter="OPEN" type="button">Open</button>
-                      <button class="pill-btn" data-filter="CLEARED" type="button">Cleared</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="table-wrap top-gap" id="reconTable"></div>
+                <h3 class="panel-title">Four-Eyes Exception Sign-Off Register</h3>
+                <div id="controlSignoffsTable" class="table-wrap top-gap"></div>
               </div>
-            </div>
 
-            <!-- Sub-tab 3: Parameterized Clause Presets (Zero eval/exec) -->
-            <div id="ftab-rules" class="fund-subtab top-gap">
-              <div class="two-col-detail">
-                <div>
-                  <h3 class="panel-title">Parameterized LPA Clause Compiler</h3>
-                  <p class="page-sub">Compiles into closed AST nodes (MAX_DEPTH=12, zero eval/exec) with mandatory boundary tests.</p>
-                  <div class="prompt-chips top-gap">
-                    <button class="chip-btn" data-clause="Fee is the lesser of committed capital or net invested capital times 2.0%." type="button">Lesser-of Cap</button>
-                    <button class="chip-btn" data-clause="Apply security-level write-down floor at zero to invested capital." type="button">Write-down Floor</button>
-                  </div>
-                  <textarea id="clauseInput" rows="4" class="top-gap" placeholder="Describe fee clause without dollar figures..."></textarea>
-                  <div class="inline-controls top-gap">
-                    <button id="synthBtn" class="btn btn-primary btn-sm" type="button">Compile &amp; Run Tests</button>
-                    <button id="attachRuleBtn" class="btn btn-secondary btn-sm hidden" type="button">Attach to Active Fund</button>
-                  </div>
-                </div>
-                <div>
-                  <div id="ruleEmpty" class="muted-text">Select a preset or compile a clause to view the closed AST &amp; test suite.</div>
-                  <div id="ruleOutput" class="hidden">
-                    <div class="panel-sub-card"><pre id="astJsonPre" class="ast-pre"></pre></div>
-                    <div id="boundaryTestsTable" class="table-wrap top-gap"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW 5: LIQUIDITY & PACING — Pure-SVG Interactive Charts -->
-        <section id="liquidityView" class="view">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Liquidity &amp; Fee Pacing</h1>
-              <p class="page-sub">Pure-Decimal Takahashi–Alexander (2002) Low / Base / High cash-flow bands and quarterly lifetime fee curve.</p>
-            </div>
-            <div class="inline-controls">
-              <div class="field inline-field">
-                <label for="fcCashBuffer">Cash Buffer</label>
-                <input id="fcCashBuffer" type="text" class="mono" value="15000000.00" />
-              </div>
-              <button id="runForecastBtn" class="btn btn-primary btn-sm" type="button">Run Forecast</button>
-            </div>
-          </div>
-
-          <div class="kpi-grid-4" id="forecastKpis"></div>
-
-          <div class="two-col-detail top-gap">
-            <div class="panel-card">
-              <div class="panel-head">
-                <div>
-                  <h2 class="panel-title">Takahashi–Alexander Call &amp; Distribution Bands (8Q)</h2>
-                  <p class="panel-sub">Shaded Low-to-High call band with Base call &amp; distribution curves</p>
-                </div>
-                <span id="svgHoverReadout" class="mono muted-text">Hover points to inspect</span>
-              </div>
-              <div id="taChartSvgWrap" class="svg-host top-gap"></div>
-            </div>
-            <div class="panel-card">
-              <div class="panel-head">
-                <div>
-                  <h2 class="panel-title">Quarterly Lifetime Fee Step-Down Curve (20Q)</h2>
-                  <p class="panel-sub">Gross vs. Net management fees across investment period and step-down</p>
-                </div>
-              </div>
-              <div id="feeCurveSvgWrap" class="svg-host top-gap"></div>
-            </div>
-          </div>
-
-          <div class="two-col-detail top-gap">
-            <div class="panel-card">
-              <h3 class="panel-title">Cash-Flow Projection (Next 8Q Base)</h3>
-              <div id="fcCashflowTable" class="table-wrap top-gap"></div>
-            </div>
-            <div class="panel-card">
-              <h3 class="panel-title">Quarterly Fee Projection (First 8Q)</h3>
-              <div id="fcFeeTable" class="table-wrap top-gap"></div>
-            </div>
-          </div>
-          <div id="fcAssumptionsBox" class="info-callout top-gap"></div>
-        </section>
-
-        <!-- VIEW 6: AUDIT & CONTROLS — Ledger, Four-Eyes Register & Backup -->
-        <section id="auditView" class="view">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Audit Ledger &amp; Four-Eyes Controls</h1>
-              <p class="page-sub">Tamper-evident SHA-256 run manifests, maker-checker exception sign-offs, and portable `.pecheck` backup.</p>
-            </div>
-            <div class="inline-controls">
-              <button id="exportWorkspaceBtn" class="btn btn-secondary btn-sm" type="button">Export Workspace (.json)</button>
-              <label class="btn btn-secondary btn-sm" for="importWorkspaceInput">Import Workspace</label>
-              <input id="importWorkspaceInput" type="file" accept=".json" class="hidden" />
-              <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Procurement Pack (.zip)</a>
-            </div>
-          </div>
-
-          <div id="qoqSummaryBox" class="qoq-box hidden"></div>
-
-          <div class="panel-card">
-            <h2 class="panel-title">Stored Fee Verification Runs (.pecheck)</h2>
-            <div id="ledgerRunsTable" class="table-wrap top-gap"></div>
-          </div>
-
-          <div class="panel-card top-gap">
-            <h2 class="panel-title">Four-Eyes Exception Sign-Off Register</h2>
-            <div id="controlSignoffsTable" class="table-wrap top-gap"></div>
-          </div>
-
-          <div class="panel-card top-gap">
-            <h2 class="panel-title">Close Pipeline Audit Log (SHA-256)</h2>
-            <div id="ledgerAuditTable" class="table-wrap top-gap"></div>
-          </div>
-        </section>
-
-        <!-- VIEW 7: SETTINGS & STORAGE — Solo Local vs Team VPC & MCP -->
-        <section id="settingsView" class="view">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Settings, Storage &amp; Team Deployment</h1>
-              <p class="page-sub">Dual-mode storage status, workspace-sandboxed 5-tool MCP server, and keyboard shortcuts.</p>
-            </div>
-          </div>
-          <div class="two-col-detail">
-            <div class="panel-card">
-              <h2 class="panel-title">Active Runtime &amp; Storage Mode</h2>
-              <div id="deploymentModeCard" class="top-gap"></div>
-            </div>
-            <div class="panel-card">
-              <h2 class="panel-title">Keyboard Shortcuts &amp; MCP Sandbox</h2>
               <div class="sub-block top-gap">
-                <p class="muted-text"><kbd>Ctrl K</kbd> Open Command Palette</p>
-                <p class="muted-text"><kbd>J</kbd> / <kbd>K</kbd> Next / Previous Exception in Split View</p>
-                <p class="muted-text"><kbd>E</kbd> Copy Diplomatic GP Inquiry Letter</p>
-                <p class="muted-text"><kbd>Esc</kbd> Close active drawer or modal</p>
+                <h3 class="panel-title">Runtime &amp; Storage Mode</h3>
+                <div id="deploymentModeCard" class="top-gap"></div>
               </div>
             </div>
           </div>
@@ -640,7 +484,7 @@
 
         <footer class="workspace-footer">
           <span><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied fee terms. MIT Open Source, provided as is without warranty.</span>
-          <span class="mono muted-text">Caliper v0.5.0 · 28-Digit Decimal · Pure Offline Engine</span>
+          <span class="mono muted-text">Caliper v0.6.0 · 28-Digit Decimal · Pure Offline Engine</span>
         </footer>
       </main>
     </div>
@@ -654,22 +498,34 @@
     </div>
   </div>
 
-  <!-- Slide-Over + New Fund 3-Way Guided Wizard Drawer -->
+  <!-- Slide-Over + New Fund Guided Wizard Drawer -->
   <div id="newFundBackdrop" class="drawer-backdrop hidden no-print"></div>
-  <aside id="newFundDrawer" class="drawer hidden no-print" aria-label="New Fund 3-Way Setup">
+  <aside id="newFundDrawer" class="drawer hidden no-print" aria-label="New Fund Guided Setup">
     <div class="drawer-head">
       <div>
-        <h3 class="drawer-title">Add Fund (&lt; 30m Guided Setup)</h3>
-        <p class="drawer-sub">Pick an ILPA template, infer from 4 notices, or extract verified LPA quotes</p>
+        <h3 class="drawer-title">Add Fund (Guided Setup)</h3>
+        <p class="drawer-sub">Create a blank fund, pick an ILPA template, infer from 4 notices, or extract verified LPA quotes</p>
       </div>
       <button id="newFundCloseBtn" class="icon-btn" type="button" aria-label="Close setup drawer"><span data-icon="close"></span></button>
     </div>
     <div class="drawer-body">
       <div class="panel-sub-card">
+        <span class="section-eyebrow">Path 0 · Blank Custom Fund</span>
+        <div class="form-grid top-gap">
+          <div class="field"><label for="blankFundId">Fund ID</label><input id="blankFundId" type="text" class="mono" placeholder="FUND-2026-I" /></div>
+          <div class="field"><label for="blankFundName">Fund Name</label><input id="blankFundName" type="text" placeholder="Alpha Buyout Fund I, L.P." /></div>
+          <div class="field">
+            <label for="blankCurrency">Currency</label>
+            <select id="blankCurrency"><option value="USD">USD ($)</option><option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option></select>
+          </div>
+        </div>
+        <button id="createBlankFundBtn" class="btn btn-primary btn-sm top-gap" type="button">Create Blank Fund</button>
+      </div>
+      <div class="panel-sub-card">
         <span class="section-eyebrow">Path 1 · ILPA Model LPA Templates</span>
         <div class="inline-controls top-gap">
           <select id="ilpaTemplateSelect"></select>
-          <button id="applyTemplateBtn" class="btn btn-primary btn-sm" type="button">Load Template</button>
+          <button id="applyTemplateBtn" class="btn btn-secondary btn-sm" type="button">Load Template</button>
         </div>
       </div>
       <div class="panel-sub-card">
@@ -711,7 +567,7 @@
   <!-- Command Palette (Ctrl+K) -->
   <div id="cmdModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="cmd-card">
-      <input id="cmdSearchInput" type="text" placeholder="Jump to view, run SEC benchmark, or toggle theme..." autocomplete="off" />
+      <input id="cmdSearchInput" type="text" placeholder="Jump to view, saved fund, SEC benchmark, or toggle theme..." autocomplete="off" />
       <div id="cmdResults" class="cmd-list"></div>
     </div>
   </div>

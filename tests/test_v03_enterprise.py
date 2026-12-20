@@ -27,6 +27,7 @@ from pe_control_tower.importers.excel_csv_importer import (
 from pe_control_tower.models.audit import SignOffAction
 from pe_control_tower.pipeline import apply_break_signoff, run_quarter_end_close
 from pe_control_tower.schemas.fee_terms import (
+    ExcuseAllocationMode,
     FeeBasisType,
     FeeTermSheet,
     PartnerFeeOverride,
@@ -93,7 +94,7 @@ def test_excused_partner_post_step_down_fee_basis():
     lp03_per_comm = lp03.fee_base_amount / Decimal("35000000")
     assert lp02_per_comm < lp03_per_comm
 
-    # Also verify in fee_verifier
+    # Also verify in fee_verifier (step-up mode where LP-01 absorbs full $20M deal basis)
     terms = FeeTermSheet(
         fund_id="EXC-TEST",
         fund_name="Excuse Test",
@@ -104,6 +105,7 @@ def test_excused_partner_post_step_down_fee_basis():
         step_down_trigger=StepDownTrigger.INVESTMENT_PERIOD_END,
         step_down_date=date(2026, 6, 30),
         day_count="QUARTERLY_1_4",
+        excuse_allocation_mode=ExcuseAllocationMode.REALLOCATE_PARTICIPATING,
         partners=[
             PartnerFeeOverride(partner_id="LP-01", commitment_usd=Decimal("50000000.00")),
             PartnerFeeOverride(partner_id="LP-02", commitment_usd=Decimal("50000000.00"), excused_deal_ids=["INV-04"]),

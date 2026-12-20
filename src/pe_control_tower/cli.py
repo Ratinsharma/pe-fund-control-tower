@@ -108,6 +108,23 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     bat_p.add_argument("--outbox", required=True, help="Path to outbox directory")
     bat_p.add_argument("--force", action="store_true", help="Reprocess duplicate SHA-256 files")
 
+    wild_p = sub.add_parser(
+        "validate-wild",
+        help="Validate wild-format Citco, SS&C EU, Alter Domus GBP & Juniper PDF notices end-to-end",
+    )
+    wild_p.add_argument("--out-dir", default=None, help="Output directory for generated notices and live-formula workpapers")
+
+    tie_p = sub.add_parser(
+        "pilot-tieout",
+        help="Verify a real admin notice and tie live-formula .xlsx against a controller sign-off sheet",
+    )
+    tie_p.add_argument("--terms", required=True, help="Path to FeeTermSheet JSON")
+    tie_p.add_argument("--notice", required=True, help="Path to admin notice (.xlsx/.csv/.pdf)")
+    tie_p.add_argument("--signoff", required=True, help="Path to controller sign-off schedule (.xlsx/.csv)")
+    tie_p.add_argument("--out-dir", default=None, help="Output directory for live-formula workpaper")
+    tie_p.add_argument("--locale", default=None, help="Optional US or EU decimal locale")
+    tie_p.add_argument("--anonymize", action="store_true", help="Mask fund and partner identifiers in exports")
+
     args = parser.parse_args(argv)
     settings = get_settings()
     settings.ensure_dirs()
@@ -229,6 +246,106 @@ def fee_check_main(argv: list[str] | None = None) -> int:
         res = run_inbox_batch(files, store, Path(args.outbox), force=args.force)
         print(json.dumps(res, indent=2))
         return 0
+
+    if args.command == "validate-wild":
+        from pe_control_tower.core.notice_parser import extract_staged_pdf_notice
+        from pe_control_tower.fixtures.wild_admin_cases import generate_wild_admin_cases
+        from pe_control_tower.schemas.verification import ItemCategory, NoticeLineItem
+
+        out_dir = Path(args.out_dir) if args.out_dir else settings.artifacts_dir / "wild_validation"
+        notices_dir = out_dir / "notices"
+        reports_dir = out_dir / "workpapers"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        cases = generate_wild_admin_cases(notices_dir)
+
+        all_ok = True
+        print("=" * 78)
+        print("CALIPER v0.6.0 — WILD-FORMAT ADMIN NOTICE VALIDATION")
+        print("=" * 78)
+        for case, fpath in cases:
+            if fpath.suffix.lower() == ".pdf":
+                staged = extract_staged_pdf_notice(fpath)
+                items = [
+                    NoticeLineItem(
+                        item_id=row["item_id"],
+                        partner_id=row["partner_id"],
+                        category=ItemCategory(row["category"]),
+                        reported_amount=row["reported_amount"],
+                    )
+                    for row in staged["staged_items"]
+                ]
+            else:
+                imp = import_notice_file(fpath)
+                items = imp.items
+            rep = verify_fee_notice(case.term_sheet, items, input_files=[fpath])
+            wp_path = reports_dir / f"{case.case_id}_workpaper.xlsx"
+            build_fee_exception_excel(rep, wp_path)
+
+            ok = (
+                rep.verification_status == case.expected_status
+                and rep.disagreement_count == case.expected_disagreements
+                and rep.total_material_variance == case.expected_variance
+                and rep.total_abs_material_variance == case.expected_abs_variance
+            )
+            all_ok = all_ok and ok
+            tag = "PASS" if ok else "FAIL"
+            print(
+                f"[{tag}] {case.case_id} ({case.administrator}) | "
+                f"status={rep.verification_status.value} | "
+                f"breaks={rep.disagreement_count} | "
+                f"gross={rep.currency} {rep.total_abs_material_variance:,.2f} | "
+                f"net={rep.currency} {rep.total_material_variance:,.2f} | "
+                f"workpaper={wp_path}"
+            )
+        print("=" * 78)
+        print(f"Summary: {'ALL 4/4 PASSED' if all_ok else 'FAILURES DETECTED'}")
+        return 0 if all_ok else 1
+
+    if args.command == "pilot-tieout":
+        from pe_control_tower.core.controller_tieout import reconcile_against_controller_signoff
+        from pe_control_tower.core.notice_parser import extract_staged_pdf_notice
+        from pe_control_tower.schemas.verification import ItemCategory, NoticeLineItem
+
+        terms = FeeTermSheet.model_validate_json(Path(args.terms).read_text(encoding="utf-8"))
+        notice_path = Path(args.notice)
+        signoff_path = Path(args.signoff)
+        if notice_path.suffix.lower() == ".pdf":
+            staged = extract_staged_pdf_notice(notice_path)
+            items = [
+                NoticeLineItem(
+                    item_id=row["item_id"],
+                    partner_id=row["partner_id"],
+                    category=ItemCategory(row["category"]),
+                    reported_amount=row["reported_amount"],
+                )
+                for row in staged["staged_items"]
+            ]
+        else:
+            imp = import_notice_file(notice_path, locale=args.locale)
+            items = imp.items
+
+        rep = verify_fee_notice(terms, items, input_files=[notice_path])
+        out_dir = Path(args.out_dir) if args.out_dir else settings.artifacts_dir / "pilot_tieouts"
+        wp_path = out_dir / f"{rep.run_id}_workpaper.xlsx"
+        pdf_path = out_dir / f"{rep.run_id}_report.pdf"
+        build_fee_exception_excel(rep, wp_path, anonymize=args.anonymize)
+        build_fee_exception_pdf(rep, pdf_path, anonymize=args.anonymize)
+
+        tieout = reconcile_against_controller_signoff(
+            terms, rep, signoff_path, wp_path, locale=args.locale
+        )
+        print(json.dumps({
+            "verification_status": rep.verification_status.value,
+            "disagreement_count": rep.disagreement_count,
+            "total_material_variance": str(rep.total_material_variance),
+            "total_abs_material_variance": str(rep.total_abs_material_variance),
+            "material_variance_by_category": {
+                k: str(v) for k, v in rep.material_variance_by_category.items()
+            },
+            "pdf_path": str(pdf_path),
+            "tieout": tieout.to_dict(),
+        }, indent=2))
+        return 0 if tieout.status == "TIED_TO_PENNY" else 2
 
     return 1
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -54,25 +55,29 @@ def build_fee_exception_excel(
     )
 
     fund_label = "Confidential Private Fund (Anonymized)" if anonymize else report.fund_name
+    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     ws1["A1"] = safe_excel_text(f"{fund_label} — Fee Verification Exception Report ({report.period_label})")
     ws1["A1"].font = title_font
     ws1["A2"] = safe_excel_text(report.non_reliance_notice)
     ws1["A3"] = safe_excel_text(
-        f"Run ID: {report.run_id} | Currency: {report.currency} | Perspective: {report.perspective} | Amendment Status: {report.amendment_status.value}"
+        f"Run ID: {report.run_id} | Currency: {report.currency} | Perspective: {report.perspective} | "
+        f"Status: {report.verification_status.value} | Amendments: {report.amendment_status.value}"
     )
-    ws1["A4"] = safe_excel_text(f"Manifest SHA-256: {report.manifest_sha256}")
+    ws1["A4"] = safe_excel_text(f"Generated: {generated_at} | Manifest SHA-256: {report.manifest_sha256}")
 
+    last_item_row = max(len(report.items) + 1, 2)
     summary_rows = [
-        ("Items Checked", report.items_checked),
-        ("VERIFIED_FULL", report.verified_full_count),
-        ("ROUNDING_CONVENTION_DELTA", report.rounding_delta_count),
-        ("DISAGREEMENT (Material)", report.disagreement_count),
-        ("PARTIAL", report.partial_count),
-        ("NOT_EVALUATED", report.not_evaluated_count),
-        (f"Total Reported ({report.currency})", report.total_reported),
-        (f"Total Expected ({report.currency})", report.total_expected),
+        ("Items Checked", f"=COUNTA('2_Item_Exceptions'!A2:A{last_item_row})" if report.items else 0),
+        ("VERIFIED_FULL", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"VERIFIED_FULL\")" if report.items else 0),
+        ("ROUNDING_CONVENTION_DELTA", f"=COUNTIF('2_Item_Exceptions'!H2:H{last_item_row},\"ROUNDING_CONVENTION_DELTA\")" if report.items else 0),
+        ("DISAGREEMENT (Material)", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"DISAGREEMENT\")" if report.items else 0),
+        ("PARTIAL", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"PARTIAL\")" if report.items else 0),
+        ("NOT_EVALUATED", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"NOT_EVALUATED\")" if report.items else 0),
+        (f"Total Reported ({report.currency})", f"=SUM('2_Item_Exceptions'!D2:D{last_item_row})" if report.items else report.total_reported),
+        (f"Total Expected ({report.currency})", f"=SUM('2_Item_Exceptions'!E2:E{last_item_row})" if report.items else report.total_expected),
         (f"Total Material Variance ({report.currency})", report.total_material_variance),
         (f"Total Rounding Delta ({report.currency})", report.total_rounding_delta),
+        (f"Gross Material Variance - Abs ({report.currency})", report.total_abs_material_variance),
     ]
     for r_idx, (label, val) in enumerate(summary_rows, start=6):
         c1 = ws1.cell(row=r_idx, column=1, value=safe_excel_text(label))
@@ -95,7 +100,7 @@ def build_fee_exception_excel(
         "Bucket",
         "Blocking Flags",
         "LPA Clause",
-        "Internal Pattern Tag",
+        "Formula Tie-Out",
         "Source Cell",
         "Explanation",
     ]
@@ -108,18 +113,20 @@ def build_fee_exception_excel(
 
     for r_idx, it in enumerate(report.items, start=2):
         pid_disp = _mask_partner(it.partner_id, anonymize)
+        var_formula = f"=ROUND(D{r_idx}-E{r_idx},2)" if it.expected_amount is not None else None
+        tie_formula = f'=IF(E{r_idx}="","N/A",ROUND(D{r_idx}-E{r_idx}-F{r_idx},2))'
         vals = [
             safe_excel_text(it.item_id),
             safe_excel_text(pid_disp),
             safe_excel_text(it.category.value),
             it.reported_amount,
             it.expected_amount,
-            it.variance,
+            var_formula,
             safe_excel_text(it.coverage_status.value),
             safe_excel_text(it.variance_bucket.value),
             safe_excel_text(", ".join(f.value for f in it.blocking_flags)),
             safe_excel_text(it.lpa_clause_ref),
-            safe_excel_text(it.sec_pattern_tag or ""),
+            tie_formula,
             safe_excel_text(
                 f"{it.source_ref.file_name}:{it.source_ref.sheet_name}!{it.source_ref.cell_ref}"
                 if it.source_ref
@@ -130,22 +137,36 @@ def build_fee_exception_excel(
         for col_idx, v in enumerate(vals, start=1):
             c = ws2.cell(row=r_idx, column=col_idx, value=v)
             c.border = thin
-            if col_idx in (4, 5, 6) and v is not None:
+            if col_idx in (4, 5, 6, 11) and v is not None:
                 c.number_format = fmt_curr
 
-    # Tab 3: ILPA v2.0 Aligned Fee & Offset Schedule
+    if report.items:
+        tot_r = len(report.items) + 2
+        ws2.cell(row=tot_r, column=1, value="TOTAL").font = Font(name="Calibri", size=10, bold=True)
+        for col_idx, col_let in ((4, "D"), (5, "E"), (6, "F")):
+            tc = ws2.cell(row=tot_r, column=col_idx, value=f"=SUM({col_let}2:{col_let}{tot_r - 1})")
+            tc.font = Font(name="Calibri", size=10, bold=True)
+            tc.number_format = fmt_curr
+            tc.border = thin
+
+    # Tab 3: ILPA v2.0 Aligned Live-Formula Fee & Offset Schedule
     ws3 = wb.create_sheet("3_ILPA_v2_Fee_Schedule")
     ilpa_headers = [
         "Partner ID",
         "Fee Basis Type",
         f"Fee Base ({report.currency})",
-        "Annual Rate",
+        "Effective Annual Rate",
         "Day Fraction",
         f"Gross Fee ({report.currency})",
+        f"Current Offset Share ({report.currency})",
         f"Prior Offset CF ({report.currency})",
         f"Applied Offset ({report.currency})",
         f"Ending Offset CF ({report.currency})",
+        f"Waiver ({report.currency})",
+        f"True-Up ({report.currency})",
         f"Net Expected Fee ({report.currency})",
+        f"Decimal Engine Expected ({report.currency})",
+        f"Excel vs Engine Diff ({report.currency})",
     ]
     for col_idx, h in enumerate(ilpa_headers, start=1):
         c = ws3.cell(row=1, column=col_idx, value=safe_excel_text(h))
@@ -154,26 +175,55 @@ def build_fee_exception_excel(
         c.border = thin
 
     r3 = 2
+    seen_fee_partners: set[str] = set()
     for it in report.items:
         if it.calculation_proof is None:
             continue
+        if it.category.value == "FEE_OFFSET" and (
+            it.partner_id in seen_fee_partners
+            or any(
+                o.partner_id == it.partner_id and o.category.value == "MANAGEMENT_FEE"
+                for o in report.items
+            )
+        ):
+            continue
+        if it.category.value == "MANAGEMENT_FEE":
+            seen_fee_partners.add(it.partner_id)
         p = it.calculation_proof
+        is_split = p.fee_basis_type.startswith("SPLIT")
+        gross_cell = p.gross_fee if is_split else f"=ROUND(C{r3}*D{r3}*E{r3},2)"
+        applied_cell = f"=MIN(F{r3},ROUND(G{r3}+H{r3},2))"
+        ending_cf_cell = f"=MAX(0,ROUND(G{r3}+H{r3}-I{r3},2))"
+        net_cell = f"=MAX(0,ROUND(F{r3}-I{r3}-K{r3}+L{r3},2))"
+        engine_val = (
+            p.applied_offset if it.category.value == "FEE_OFFSET" else it.expected_amount
+        )
+        diff_cell = (
+            f"=ROUND(I{r3}-N{r3},2)"
+            if it.category.value == "FEE_OFFSET"
+            else f"=ROUND(M{r3}-N{r3},2)"
+        )
         row_vals = [
             safe_excel_text(_mask_partner(it.partner_id, anonymize)),
             safe_excel_text(p.fee_basis_type),
             p.fee_base_amount,
             p.annual_rate,
             p.day_fraction,
-            p.gross_fee,
+            gross_cell,
+            p.current_offset_share,
             p.prior_carryforward_in,
-            p.applied_offset,
-            p.carryforward_out,
-            it.expected_amount,
+            applied_cell,
+            ending_cf_cell,
+            p.fee_waiver_applied,
+            p.true_up_adjustment,
+            net_cell,
+            engine_val,
+            diff_cell,
         ]
         for col_idx, v in enumerate(row_vals, start=1):
             c = ws3.cell(row=r3, column=col_idx, value=v)
             c.border = thin
-            if col_idx in (3, 6, 7, 8, 9, 10) and v is not None:
+            if col_idx in (3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15) and v is not None:
                 c.number_format = fmt_curr
         r3 += 1
 
@@ -218,6 +268,11 @@ def build_fee_exception_pdf(
     csym = currency_symbol(report.currency)
     fund_label = "Confidential Private Fund (Anonymized)" if anonymize else report.fund_name
 
+    var_summary = (
+        f"gross {csym}{report.total_abs_material_variance:,.2f} / net {csym}{report.total_material_variance:,.2f}"
+        if report.total_abs_material_variance != abs(report.total_material_variance)
+        else f"{csym}{report.total_material_variance:,.2f}"
+    )
     story = [
         Paragraph(f"Fee Verification Exception Report — {fund_label} ({report.period_label})", h1),
         Paragraph(
@@ -230,7 +285,7 @@ def build_fee_exception_pdf(
             f"<b>Summary:</b> Checked {report.items_checked} items — "
             f"VERIFIED_FULL={report.verified_full_count}, "
             f"ROUNDING_DELTA={report.rounding_delta_count} ({csym}{report.total_rounding_delta:,.2f}), "
-            f"DISAGREEMENT={report.disagreement_count} ({csym}{report.total_material_variance:,.2f}), "
+            f"DISAGREEMENT={report.disagreement_count} ({var_summary}), "
             f"NOT_EVALUATED={report.not_evaluated_count}.",
             body,
         ),

@@ -1,4 +1,4 @@
-# Caliper — PE Fund Control Tower (`v0.5.0`)
+# Caliper — Private Fund Fee & Offset Workbench (`v0.6.0`)
 
 [![CI](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml)
 
@@ -60,7 +60,7 @@ pe-fee-check batch --inbox ./workspace/inbox --outbox ./workspace/outbox
 # Run 22-case Accounting & Control Eval Scorecard (22/22)
 pe-close eval
 
-# Run full pytest suite (40/40 tests)
+# Run full pytest suite (49/49 tests)
 pytest -v
 
 # Start workspace-sandboxed 5-tool MCP server over stdio

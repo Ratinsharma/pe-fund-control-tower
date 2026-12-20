@@ -20,15 +20,37 @@ _HEADER_HINTS = {
     "partner",
     "investor",
     "lp",
+    "entity",
+    "account",
     "fee",
     "offset",
+    "credit",
+    "reduction",
     "call",
+    "drawdown",
+    "due",
+    "payable",
+    "wire",
     "amount",
     "commitment",
     "gross",
     "net",
     "category",
 }
+_TOTAL_ROW_RE = re.compile(r"^(?:GRAND\s+|FUND\s+)?(?:SUB)?TOTAL(?:\b|$)")
+_AMOUNT_EXCLUDES = (
+    "commitment",
+    "unfunded",
+    "nav",
+    "balance",
+    "gross",
+    "capital account",
+    "ownership",
+    "share",
+    "%",
+)
+_ACCOUNTING_DASHES = {"-", "—", "–", "$-", "€-", "£-", "$ -", "€ -", "£ -"}
+_FOOTNOTE_PREFIXES = ("note", "footnote", "prepared by", "confidential", "wire ")
 _EU_COMMA_RE = re.compile(r"^\s*[-+(€£$]?\s*\d{1,3}(?:\.\d{3})*,\d{1,2}\s*\)?\s*$")
 _EU_SIMPLE_RE = re.compile(r"^\s*[-+(€£$]?\s*\d+,\d{1,2}\s*\)?\s*$")
 
@@ -64,7 +86,9 @@ def parse_money_decimal(raw: object, locale: str = "US") -> Decimal:
         return q_cents(Decimal(str(raw)))
 
     s = str(raw).strip()
-    if not s or s in ("-", "—", "N/A"):
+    if s in _ACCOUNTING_DASHES:
+        return ZERO
+    if not s or s.upper() == "N/A":
         raise ValueError(f"Non-numeric monetary cell: {raw!r}")
 
     negative = False
@@ -154,21 +178,103 @@ def _suggest_column_mapping(headers: list[str]) -> dict[str, str]:
     lower_map = {h.lower(): h for h in headers if h}
     mapping: dict[str, str] = {}
 
-    def _find(*candidates: str) -> str | None:
+    def _find(*candidates: str, excludes: tuple[str, ...] = ()) -> str | None:
         for cand in candidates:
-            if cand in lower_map:
+            if cand in lower_map and not any(ex in cand for ex in excludes):
                 return lower_map[cand]
-        for h_low, h_orig in lower_map.items():
-            if any(cand in h_low for cand in candidates):
-                return h_orig
+        for cand in candidates:
+            for h_low, h_orig in lower_map.items():
+                if any(ex in h_low for ex in excludes):
+                    continue
+                if cand in h_low:
+                    return h_orig
         return None
 
-    pid = _find("partner_id", "lp_id", "investor_id", "partner", "investor")
-    pname = _find("partner_name", "lp_name", "investor_name", "name")
-    amt = _find("reported_amount", "amount", "fee_amount", "call_amount")
-    net_fee = _find("net_fee", "net_management_fee", "management_fee")
-    offset = _find("fee_offset", "offset", "fee_offset_applied", "monitoring_offset")
-    call_amt = _find("capital_call", "call_due", "total_call")
+    pid = _find(
+        "partner_id",
+        "lp_id",
+        "investor_id",
+        "account_id",
+        "account_number",
+        "account_no",
+        "partner",
+        "limited partner",
+        "investor",
+        "entity",
+    )
+    pname = _find(
+        "partner_name",
+        "lp_name",
+        "investor_name",
+        "limited partner",
+        "entity_name",
+        "investor",
+        "name",
+    )
+    amt = _find(
+        "reported_amount",
+        "reported amount",
+        "expected_amount",
+        "expected amount",
+        "fee_amount",
+        "fee amount",
+        "call_amount",
+        "call amount",
+        "amount",
+        excludes=_AMOUNT_EXCLUDES,
+    )
+    # Only allow exact single-amount labels (avoid unrelated columns like Commitment Amount)
+    if amt is not None:
+        amt_low = amt.lower().strip()
+        if amt_low not in (
+            "reported_amount",
+            "reported amount",
+            "expected_amount",
+            "expected amount",
+            "fee_amount",
+            "fee amount",
+            "call_amount",
+            "call amount",
+            "amount",
+        ):
+            amt = None
+    net_fee = _find(
+        "net_fee",
+        "net_management_fee",
+        "net management fee",
+        "management_fee_due",
+        "management fee due",
+        "quarterly management fee",
+        "management_fee",
+        "management fee",
+        "mgmt fee",
+        "fee payable",
+        "net fee due",
+    )
+    offset = _find(
+        "fee_offset",
+        "fee offset",
+        "fee_offset_applied",
+        "fee offset credit",
+        "monitoring_offset",
+        "monitoring fee offset",
+        "transaction fee offset",
+        "offset_applied",
+        "offset credit",
+        "offset",
+        "fee reduction",
+    )
+    call_amt = _find(
+        "capital_call",
+        "capital call",
+        "call_due",
+        "total_call",
+        "total call due",
+        "capital contribution",
+        "drawdown",
+        "drawdown amount",
+        "net wire due",
+    )
     cat = _find("category", "item_type", "type")
     item_id = _find("item_id", "line_id")
     deal_id = _find("deal_id", "investment_id")
@@ -218,12 +324,19 @@ def _load_raw_grid(
         wb = openpyxl.load_workbook(p, data_only=True, read_only=True)
         try:
             sheet_names = list(wb.sheetnames)
-            # Prefer a sheet with fee/notice/ilpa in name if sheet_name not explicitly passed
+            # Prefer a data/template sheet over guidance/revision/definition tabs
+            _skip_sheets = ("suggested guidance", "summary of revisions", "definitions", "trans. types")
             active = sheet_name
             if not active:
-                for s in sheet_names:
-                    if any(k in s.lower() for k in ("fee", "notice", "ilpa", "call")):
-                        active = s
+                for kw in ("reporting template", "call & distribution", "fee", "notice", "ilpa", "call"):
+                    for s in sheet_names:
+                        sl = s.lower()
+                        if any(sk in sl for sk in _skip_sheets):
+                            continue
+                        if kw in sl:
+                            active = s
+                            break
+                    if active:
                         break
                 if not active:
                     active = sheet_names[0]
@@ -240,6 +353,345 @@ def _load_raw_grid(
             wb.close()
 
     raise ValueError(f"Unsupported notice file format: {p.suffix}")
+
+
+def _norm_label(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("\u2013", "-").replace("\u2014", "-")).strip().lower()
+
+
+def _map_ilpa_transaction_type(tx_type: str) -> ItemCategory:
+    t = _norm_label(tx_type)
+    if "management fee" in t:
+        return ItemCategory.MANAGEMENT_FEE
+    if "offset" in t or "rebate" in t:
+        return ItemCategory.FEE_OFFSET
+    if "recallable" in t:
+        return ItemCategory.RECALLABLE_DISTRIBUTION
+    if "distribution" in t:
+        return ItemCategory.DISTRIBUTION
+    if "interest" in t:
+        return ItemCategory.EQUALIZATION_INTEREST
+    return ItemCategory.CAPITAL_CALL
+
+
+def _find_ilpa_v2_reporting_column(rows: list[list[str]], lp_id: str) -> int | None:
+    lp_low = lp_id.lower().strip()
+    alloc_row_idx: int | None = None
+    alloc_col_idx: int | None = None
+    for r_idx, row in enumerate(rows[:20]):
+        for c_idx, cell in enumerate(row):
+            cl = _norm_label(cell)
+            if not cl:
+                continue
+            if (lp_low and f"{lp_low}'s allocation" in cl) or (
+                "allocation of total fund" in cl
+                and "total fund (incl" not in cl
+                and "gp's allocation" not in cl
+                and "gp allocation" not in cl
+            ):
+                alloc_row_idx = r_idx
+                alloc_col_idx = c_idx
+                break
+        if alloc_col_idx is not None:
+            break
+    if alloc_col_idx is None:
+        return None
+    # Verify QTD period column at or just right of alloc_col_idx in rows above
+    for r_idx in range(0, alloc_row_idx or 0):
+        row = rows[r_idx]
+        if alloc_col_idx < len(row) and _norm_label(row[alloc_col_idx]) == "qtd":
+            return alloc_col_idx
+        for c_idx in range(alloc_col_idx, min(len(row), alloc_col_idx + 3)):
+            if _norm_label(row[c_idx]) == "qtd":
+                return c_idx
+    return alloc_col_idx
+
+
+def _try_parse_ilpa_v2_reporting_template(
+    p: Path,
+    active_sheet: str,
+    rows: list[list[str]],
+    locale: str,
+    enforce_subtotal_gate: bool,
+) -> ImportResult | None:
+    """Parse official ILPA Reporting Template v2.0 layout (Section A.1 vertical NAV/fee statement)."""
+    sheet_low = _norm_label(active_sheet)
+    top_text = " ".join(_norm_label(c) for row in rows[:20] for c in row if c)
+    is_reporting_sheet = "reporting template" in sheet_low or (
+        "a.1 nav reconciliation" in top_text or "capital account statement for" in top_text
+    )
+    if not is_reporting_sheet:
+        return None
+
+    has_net_mgmt_row = any(
+        any("management fees" in _norm_label(c) and "net of offsets" in _norm_label(c) for c in row[:4])
+        for row in rows[:60]
+    )
+    if not has_net_mgmt_row:
+        return None
+
+    lp_id = "LP-UNKNOWN"
+    for row in rows[:20]:
+        for cell in row:
+            m = re.search(r"capital account statement for\s+(.+)$", cell.strip(), flags=re.IGNORECASE)
+            if m:
+                lp_id = m.group(1).strip()
+                break
+            m2 = re.search(r"^(LP\s*#?\s*\w+)'s allocation", cell.strip(), flags=re.IGNORECASE)
+            if m2:
+                lp_id = m2.group(1).strip()
+                break
+        if lp_id != "LP-UNKNOWN":
+            break
+
+    qtd_col = _find_ilpa_v2_reporting_column(rows, lp_id)
+    if qtd_col is None:
+        return None
+
+    gross_val: Decimal | None = None
+    rebate_val: Decimal = ZERO
+    waiver_val: Decimal = ZERO
+    offset_row: tuple[int, str, Decimal] | None = None
+    net_row: tuple[int, str, Decimal] | None = None
+
+    for r_num, row in enumerate(rows[:80], start=1):
+        label = next((_norm_label(c) for c in row[:4] if _norm_label(c)), "")
+        if not label or qtd_col >= len(row):
+            continue
+        raw_cell = row[qtd_col].strip()
+        if not raw_cell:
+            continue
+        if "management fees" in label and "gross of offsets" in label:
+            try:
+                gross_val = parse_money_decimal(raw_cell, locale)
+            except ValueError:
+                pass
+        elif "less management fee rebate" in label:
+            try:
+                rebate_val = parse_money_decimal(raw_cell, locale)
+            except ValueError:
+                pass
+        elif "less fee waivers" in label:
+            try:
+                waiver_val = parse_money_decimal(raw_cell, locale)
+            except ValueError:
+                pass
+        elif "less offsets to management fees" in label:
+            try:
+                offset_row = (r_num, raw_cell, parse_money_decimal(raw_cell, locale))
+            except ValueError:
+                pass
+        elif "management fees" in label and "net of offsets" in label:
+            try:
+                net_row = (r_num, raw_cell, parse_money_decimal(raw_cell, locale))
+            except ValueError:
+                pass
+
+    if net_row is None:
+        return None
+
+    items: list[NoticeLineItem] = []
+    warnings: list[str] = []
+    net_r_num, net_raw, net_signed = net_row
+    net_abs = q_cents(abs(net_signed))
+    col_letter = get_column_letter(qtd_col + 1)
+
+    items.append(
+        NoticeLineItem(
+            item_id="ILPA-RPT-MF-001",
+            partner_id=lp_id,
+            partner_name=lp_id,
+            category=ItemCategory.MANAGEMENT_FEE,
+            reported_amount=net_abs,
+            description="ILPA v2.0 Management Fees (Net of Offsets, Waivers & Rebates)",
+            source_ref=SourceCellRef(
+                file_name=p.name,
+                sheet_name=active_sheet,
+                cell_ref=f"{col_letter}{net_r_num}",
+                raw_value=net_raw,
+            ),
+        )
+    )
+
+    if offset_row is not None and abs(offset_row[2]) > ZERO:
+        off_r_num, off_raw, off_signed = offset_row
+        items.append(
+            NoticeLineItem(
+                item_id="ILPA-RPT-OFF-001",
+                partner_id=lp_id,
+                partner_name=lp_id,
+                category=ItemCategory.FEE_OFFSET,
+                reported_amount=q_cents(abs(off_signed)),
+                description="ILPA v2.0 Offsets to Management Fees (Applied During Period)",
+                source_ref=SourceCellRef(
+                    file_name=p.name,
+                    sheet_name=active_sheet,
+                    cell_ref=f"{col_letter}{off_r_num}",
+                    raw_value=off_raw,
+                ),
+            )
+        )
+
+    computed_subtotal = net_abs
+    subtotal_tied = True
+    if gross_val is not None:
+        off_signed_val = offset_row[2] if offset_row is not None else ZERO
+        comp_net = q_cents(gross_val + rebate_val + waiver_val + off_signed_val)
+        computed_subtotal = q_cents(abs(comp_net))
+        subtotal_tied = comp_net == net_signed
+        if not subtotal_tied:
+            warnings.append(
+                f"ILPA A.1 management fee roll-forward mismatch: components={comp_net}, reported_net={net_signed}."
+            )
+            if enforce_subtotal_gate:
+                raise ValueError(
+                    f"ILPA v2.0 Reporting Template tie-out failed in {p.name}: "
+                    f"stated_net={net_abs}, computed_net={computed_subtotal}"
+                )
+
+    return ImportResult(
+        detected_format="ILPA_V2_REPORTING_TEMPLATE",
+        items=items,
+        stated_subtotal=net_abs,
+        computed_subtotal=computed_subtotal,
+        subtotal_tied=subtotal_tied,
+        warnings=warnings,
+        detected_locale=locale,
+        header_row_used=net_r_num,
+        sheet_used=active_sheet,
+    )
+
+
+def _try_parse_ilpa_v2_capital_call_template(
+    p: Path,
+    active_sheet: str,
+    rows: list[list[str]],
+    locale: str,
+    enforce_subtotal_gate: bool,
+) -> ImportResult | None:
+    """Parse official ILPA Capital Call & Distribution Template v2.0 layout."""
+    sheet_low = _norm_label(active_sheet)
+    top_text = " ".join(_norm_label(c) for row in rows[:8] for c in row if c)
+    if "call & distribution" not in sheet_low and "ilpa capital call & distribution template" not in top_text:
+        return None
+
+    tx_hdr_idx: int | None = None
+    desc_col: int | None = None
+    type_col: int | None = None
+    lp_amt_col: int | None = None
+    net_amt_col: int | None = None
+    for r_idx, row in enumerate(rows[:40]):
+        normed = [_norm_label(c) for c in row]
+        if any("transaction description" in c for c in normed) and any("transaction type" in c for c in normed):
+            tx_hdr_idx = r_idx
+            for c_idx, cell in enumerate(normed):
+                if "transaction description" in cell and desc_col is None:
+                    desc_col = c_idx
+                elif "transaction type" in cell and type_col is None:
+                    type_col = c_idx
+                elif "lp amount" in cell and lp_amt_col is None:
+                    lp_amt_col = c_idx
+                elif "net amount" in cell and net_amt_col is None:
+                    net_amt_col = c_idx
+            break
+
+    if tx_hdr_idx is None or desc_col is None or type_col is None or (lp_amt_col is None and net_amt_col is None):
+        return None
+
+    lp_id = "LP-UNKNOWN"
+    stated_total: Decimal | None = None
+    for row in rows[:tx_hdr_idx]:
+        for c_idx, cell in enumerate(row):
+            cl = _norm_label(cell)
+            if "lp / id number" in cl or cl == "lp / id":
+                for nxt in row[c_idx + 1 : c_idx + 3]:
+                    if nxt.strip():
+                        lp_id = nxt.strip()
+                        break
+            elif "lp total net amount called" in cl:
+                for nxt in row[c_idx + 1 : c_idx + 3]:
+                    if nxt.strip():
+                        try:
+                            stated_total = parse_money_decimal(nxt.strip(), locale)
+                        except ValueError:
+                            pass
+                        break
+
+    items: list[NoticeLineItem] = []
+    net_sum = ZERO
+    warnings: list[str] = []
+    amt_primary_col = lp_amt_col if lp_amt_col is not None else net_amt_col
+    assert amt_primary_col is not None
+
+    for r_num, row in enumerate(rows[tx_hdr_idx + 1 :], start=tx_hdr_idx + 2):
+        desc = row[desc_col].strip() if desc_col < len(row) else ""
+        tx_type = row[type_col].strip() if type_col < len(row) else ""
+        if not desc and not tx_type:
+            continue
+        desc_low = _norm_label(desc)
+        if desc_low.startswith(("supplemental calculations", "waterfall/carry calculation")):
+            break
+        if _TOTAL_ROW_RE.match(desc.upper()) or _TOTAL_ROW_RE.match(tx_type.upper()):
+            break
+        raw_val = row[amt_primary_col].strip() if amt_primary_col < len(row) else ""
+        if not raw_val and net_amt_col is not None and net_amt_col < len(row):
+            raw_val = row[net_amt_col].strip()
+            used_col = net_amt_col
+        else:
+            used_col = amt_primary_col
+        if not raw_val:
+            continue
+        try:
+            amt = parse_money_decimal(raw_val, locale)
+        except ValueError:
+            warnings.append(f"Skipped non-numeric ILPA call row {r_num}: {raw_val!r}")
+            continue
+        cat = _map_ilpa_transaction_type(tx_type)
+        items.append(
+            NoticeLineItem(
+                item_id=f"ILPA-CC-{len(items) + 1:03d}",
+                partner_id=lp_id,
+                partner_name=lp_id,
+                category=cat,
+                reported_amount=q_cents(abs(amt)),
+                description=desc or tx_type,
+                source_ref=SourceCellRef(
+                    file_name=p.name,
+                    sheet_name=active_sheet,
+                    cell_ref=f"{get_column_letter(used_col + 1)}{r_num}",
+                    raw_value=raw_val,
+                ),
+            )
+        )
+        if net_amt_col is not None and net_amt_col < len(row) and row[net_amt_col].strip():
+            try:
+                net_sum = q_cents(net_sum + parse_money_decimal(row[net_amt_col].strip(), locale))
+            except ValueError:
+                net_sum = q_cents(net_sum + amt)
+        else:
+            net_sum = q_cents(net_sum + amt)
+
+    if not items:
+        return None
+
+    subtotal_tied = stated_total is None or net_sum == stated_total
+    if enforce_subtotal_gate and not subtotal_tied:
+        raise ValueError(
+            f"ILPA v2.0 Capital Call & Distribution tie-out failed in {p.name}: "
+            f"stated={stated_total}, computed={net_sum}"
+        )
+
+    return ImportResult(
+        detected_format="ILPA_V2_CAPITAL_CALL_TEMPLATE",
+        items=items,
+        stated_subtotal=stated_total,
+        computed_subtotal=net_sum,
+        subtotal_tied=subtotal_tied,
+        warnings=warnings,
+        detected_locale=locale,
+        header_row_used=tx_hdr_idx + 1,
+        sheet_used=active_sheet,
+    )
 
 
 def inspect_raw_workbook(
@@ -279,9 +731,35 @@ def inspect_raw_workbook(
     if not non_empty_rows:
         raise ValueError(f"Workbook {p.name} contains no data")
 
+    locale = _suggest_locale(rows)
+    for ilpa_parser in (_try_parse_ilpa_v2_reporting_template, _try_parse_ilpa_v2_capital_call_template):
+        ilpa_res = ilpa_parser(p, active_sheet, rows, locale, False)
+        if ilpa_res is not None:
+            preview = [["partner_id", "category", "reported_amount", "source_cell", "description"]]
+            for it in ilpa_res.items:
+                cell_ref = it.source_ref.cell_ref if it.source_ref else ""
+                preview.append([it.partner_id, it.category.value, str(it.reported_amount), cell_ref, it.description])
+            return {
+                "file_name": p.name,
+                "file_type": ftype,
+                "sheet_names": sheet_names,
+                "active_sheet": active_sheet,
+                "detected_delimiter": delim,
+                "suggested_header_row": ilpa_res.header_row_used,
+                "suggested_locale": ilpa_res.detected_locale,
+                "headers": preview[0],
+                "raw_rows": preview[:max_rows],
+                "suggested_mapping": {
+                    "partner_id": "partner_id",
+                    "category": "category",
+                    "reported_amount": "reported_amount",
+                },
+                "detected_format": ilpa_res.detected_format,
+                "confidence": "HIGH",
+            }
+
     hdr_row_idx = _suggest_header_row(rows)
     headers = [c.strip() for c in rows[hdr_row_idx - 1]] if hdr_row_idx - 1 < len(rows) else []
-    locale = _suggest_locale(rows)
     mapping = _suggest_column_mapping(headers)
     fmt = detect_workbook_format(headers, sheet_names)
     has_partner = "partner_id" in mapping or "partner_name" in mapping
@@ -367,12 +845,18 @@ def import_notice_file(
     if not rows:
         raise ValueError(f"Workbook {p.name} is empty")
 
+    loc = (locale or _suggest_locale(rows)).strip().upper()
+    if column_mapping is None and header_row is None:
+        for ilpa_parser in (_try_parse_ilpa_v2_reporting_template, _try_parse_ilpa_v2_capital_call_template):
+            ilpa_res = ilpa_parser(p, active_sheet, rows, loc, enforce_subtotal_gate)
+            if ilpa_res is not None:
+                return ilpa_res
+
     hdr_idx = header_row if header_row is not None else _suggest_header_row(rows)
     if hdr_idx < 1 or hdr_idx > len(rows):
         raise ValueError(f"Invalid header_row={hdr_idx} for {p.name}")
 
     headers = [c.strip() for c in rows[hdr_idx - 1]]
-    loc = (locale or _suggest_locale(rows)).strip().upper()
     fmt = detect_workbook_format(headers, sheet_names)
     col_map = {h.lower(): idx for idx, h in enumerate(headers) if h}
     mapping = dict(_suggest_column_mapping(headers))
@@ -425,13 +909,31 @@ def import_notice_file(
         if not pid_raw:
             continue
 
-        if pid_raw.upper() in ("TOTAL", "SUBTOTAL", "FUND TOTAL", "GRAND TOTAL"):
+        if _TOTAL_ROW_RE.match(pid_raw.upper()):
             target_idx = amt_idx if amt_idx is not None else wide_columns[0][0]
             try:
                 stated_subtotal = parse_money_decimal(padded[target_idx], loc)
             except ValueError:
                 pass
-            continue
+            break
+
+        if pid_raw.lower().startswith(_FOOTNOTE_PREFIXES):
+            check_cols = [amt_idx] if amt_idx is not None else [wc[0] for wc in wide_columns]
+            has_num = False
+            for c_idx in check_cols:
+                if c_idx is None:
+                    continue
+                val_s = padded[c_idx].strip()
+                if not val_s:
+                    continue
+                try:
+                    parse_money_decimal(val_s, loc)
+                    has_num = True
+                    break
+                except ValueError:
+                    continue
+            if not has_num:
+                continue
 
         deal_id = padded[deal_idx].strip() if deal_idx is not None else ""
         desc = padded[desc_idx].strip() if desc_idx is not None else ""
@@ -472,7 +974,13 @@ def import_notice_file(
                 raw_val = padded[w_idx]
                 if not raw_val.strip():
                     continue
-                amount = parse_money_decimal(raw_val, loc)
+                try:
+                    amount = parse_money_decimal(raw_val, loc)
+                except ValueError:
+                    warnings.append(
+                        f"Skipped non-numeric optional cell {get_column_letter(w_idx + 1)}{r_offset} ({raw_val!r}) for {pid_raw}."
+                    )
+                    continue
                 cell_ref = f"{get_column_letter(w_idx + 1)}{r_offset}"
                 items.append(
                     NoticeLineItem(

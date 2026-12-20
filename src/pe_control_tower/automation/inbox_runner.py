@@ -24,16 +24,34 @@ from pe_control_tower.schemas.fee_terms import FeeTermSheet
 from pe_control_tower.schemas.verification import NoticeLineItem
 
 
+_STOP_TOKENS = {"SYNTH", "FUND", "LP", "GP", "LLC", "INC", "NOTICE", "TEST", "Q1", "Q2", "Q3", "Q4"}
+
+
 def _resolve_fund_for_notice(
     file_path: Path,
     items: list[NoticeLineItem],
     candidates: Sequence[FeeTermSheet],
 ) -> FeeTermSheet | None:
-    """Match a notice file to a FeeTermSheet by fund_id, name, or partner Jaccard overlap."""
+    """Match a notice file to a FeeTermSheet by fund_id, distinctive token, or partner overlap."""
     fname = file_path.stem.upper()
     for ts in candidates:
-        if ts.fund_id.upper() in fname or any(tok in fname for tok in ts.fund_id.upper().split("-") if len(tok) >= 3):
+        if ts.fund_id.upper() in fname:
             return ts
+
+    best_tok_ts: FeeTermSheet | None = None
+    best_tok_score = 0
+    for ts in candidates:
+        tokens = [
+            tok
+            for tok in ts.fund_id.upper().replace("_", "-").split("-")
+            if len(tok) >= 3 and tok not in _STOP_TOKENS and not tok.isdigit()
+        ]
+        hits = sum(1 for tok in tokens if tok in fname)
+        if hits > best_tok_score:
+            best_tok_score = hits
+            best_tok_ts = ts
+    if best_tok_ts is not None and best_tok_score > 0:
+        return best_tok_ts
 
     notice_pids = {it.partner_id for it in items if it.partner_id}
     if not notice_pids:

@@ -1,4 +1,4 @@
-"""Workspace-Sandboxed 5-Tool MCP Server for Caliper (Private Fund Fee & Liquidity)."""
+"""Workspace-Sandboxed 7-Tool MCP Server for Caliper (Private Fund Fee & Offset Workbench)."""
 
 from __future__ import annotations
 
@@ -24,9 +24,13 @@ from pe_control_tower.core.forecast import (
 from pe_control_tower.core.micro_tools import validate_ilpa_v1_to_v2
 from pe_control_tower.core.money import ZERO, D, q_cents
 from pe_control_tower.core.notice_parser import extract_staged_pdf_notice
-from pe_control_tower.core.pecheck_store import PeCheckStore
+from pe_control_tower.core.pecheck_store import PeCheckStore, compute_content_sha256
 from pe_control_tower.fixtures.sec_cases import get_sec_fixture, SEC_CASE_IDS
 from pe_control_tower.importers.excel_csv_importer import import_notice_file, inspect_raw_workbook
+from pe_control_tower.reporting.exception_report import (
+    build_fee_exception_excel,
+    build_fee_exception_pdf,
+)
 from pe_control_tower.schemas.fee_terms import FeeTermSheet
 
 mcp = MCPServer("caliper-pe-verifier")
@@ -70,11 +74,33 @@ def inspect_notice_intake(relative_path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def register_fund_terms(term_sheet: dict[str, Any]) -> dict[str, Any]:
+    """Job 1b (Setup): Validate and persist a FeeTermSheet inside the local .pecheck store."""
+    settings = get_settings()
+    store = PeCheckStore(settings.pecheck_db_path)
+    terms = FeeTermSheet.model_validate(term_sheet)
+    store.save_fund(terms)
+    return {
+        "saved": True,
+        "fund_id": terms.fund_id,
+        "fund_name": terms.fund_name,
+        "currency": terms.currency,
+        "partner_count": len(terms.partners),
+    }
+
+
+@mcp.tool()
 def verify_fund_notice(
     fund_id_or_sec_case: str,
     relative_notice_path: str | None = None,
+    sheet_name: str | None = None,
+    header_row: int | None = None,
+    locale: str | None = None,
+    column_mapping: dict[str, str] | None = None,
+    export_workpaper: bool = True,
+    anonymize: bool = False,
 ) -> dict[str, Any]:
-    """Job 2 (Verify): Run pure-Decimal fee, offset, call & equalization verification."""
+    """Job 2 (Verify): Run pure-Decimal verification with idempotency & live-formula Excel export."""
     settings = get_settings()
     store = PeCheckStore(settings.pecheck_db_path)
     terms, default_items = _resolve_terms(fund_id_or_sec_case, store)
@@ -82,7 +108,13 @@ def verify_fund_notice(
     input_files: list[Path] = []
     if relative_notice_path:
         target = resolve_sandboxed_path(relative_notice_path)
-        imp = import_notice_file(target)
+        imp = import_notice_file(
+            target,
+            sheet_name=sheet_name,
+            header_row=header_row,
+            locale=locale,
+            column_mapping=column_mapping,
+        )
         items = imp.items
         input_files.append(target)
     elif default_items is not None:
@@ -90,10 +122,31 @@ def verify_fund_notice(
     else:
         raise ValueError("Provide relative_notice_path when verifying a saved fund.")
 
-    report = verify_fee_notice(terms, items, input_files=input_files)
-    store.save_fund(terms)
-    store.save_report(report, term_sheet=terms)
-    return report.model_dump(mode="json")
+    content_hash = compute_content_sha256(terms, items)
+    existing = store.find_run_by_content_hash(content_hash)
+    deduplicated = existing is not None
+    if existing is not None:
+        report, _ = existing
+    else:
+        report = verify_fee_notice(terms, items, input_files=input_files)
+        store.save_fund(terms)
+        store.save_report(report, term_sheet=terms, content_sha256=content_hash)
+
+    out = report.model_dump(mode="json")
+    out["deduplicated"] = deduplicated
+
+    if export_workpaper:
+        xlsx_rel = f"outbox/{report.run_id}_workpaper.xlsx"
+        pdf_rel = f"outbox/{report.run_id}_report.pdf"
+        xlsx_path = resolve_sandboxed_path(xlsx_rel)
+        pdf_path = resolve_sandboxed_path(pdf_rel)
+        xlsx_path.parent.mkdir(parents=True, exist_ok=True)
+        build_fee_exception_excel(report, xlsx_path, anonymize=anonymize)
+        build_fee_exception_pdf(report, pdf_path, anonymize=anonymize)
+        out["workpaper_relative_path"] = xlsx_rel
+        out["pdf_relative_path"] = pdf_rel
+
+    return out
 
 
 @mcp.tool()
@@ -212,6 +265,57 @@ def portfolio_control_summary(
 
     rollup = store.get_portfolio_rollup(available_cash=q_cents(D(available_cash)))
     return {"batch_result": batch_res, "portfolio_rollup": rollup}
+
+
+@mcp.tool()
+def tieout_against_controller_sheet(
+    fund_id_or_sec_case: str,
+    relative_notice_path: str,
+    relative_signoff_path: str,
+    locale: str | None = None,
+    anonymize: bool = False,
+) -> dict[str, Any]:
+    """Job 2b (Pilot Acceptance): Verify notice, export live-formula .xlsx, and tie to controller sign-off."""
+    from pe_control_tower.core.controller_tieout import reconcile_against_controller_signoff
+    from pe_control_tower.schemas.verification import ItemCategory, NoticeLineItem
+
+    settings = get_settings()
+    store = PeCheckStore(settings.pecheck_db_path)
+    terms, _ = _resolve_terms(fund_id_or_sec_case, store)
+
+    notice_path = resolve_sandboxed_path(relative_notice_path)
+    signoff_path = resolve_sandboxed_path(relative_signoff_path)
+
+    if notice_path.suffix.lower() == ".pdf":
+        staged = extract_staged_pdf_notice(notice_path)
+        items = [
+            NoticeLineItem(
+                item_id=row["item_id"],
+                partner_id=row["partner_id"],
+                category=ItemCategory(row["category"]),
+                reported_amount=row["reported_amount"],
+            )
+            for row in staged["staged_items"]
+        ]
+    else:
+        imp = import_notice_file(notice_path, locale=locale)
+        items = imp.items
+
+    report = verify_fee_notice(terms, items, input_files=[notice_path])
+    xlsx_rel = f"outbox/{report.run_id}_workpaper.xlsx"
+    xlsx_path = resolve_sandboxed_path(xlsx_rel)
+    xlsx_path.parent.mkdir(parents=True, exist_ok=True)
+    build_fee_exception_excel(report, xlsx_path, anonymize=anonymize)
+
+    tieout = reconcile_against_controller_signoff(
+        terms, report, signoff_path, xlsx_path, locale=locale
+    )
+    out = tieout.to_dict()
+    out["workpaper_relative_path"] = xlsx_rel
+    out["verification_status"] = report.verification_status.value
+    out["total_material_variance"] = str(report.total_material_variance)
+    out["total_abs_material_variance"] = str(report.total_abs_material_variance)
+    return out
 
 
 def main() -> None:

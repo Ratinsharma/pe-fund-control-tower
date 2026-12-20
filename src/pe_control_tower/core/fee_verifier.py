@@ -28,6 +28,7 @@ from pe_control_tower.core.rule_interpreter import (
 )
 from pe_control_tower.schemas.fee_terms import (
     BasisLevel,
+    ExcuseAllocationMode,
     FeeBasisType,
     FeeTermSheet,
     OffsetDuplicationRule,
@@ -49,6 +50,7 @@ from pe_control_tower.schemas.verification import (
     NoticeLineItem,
     RuleShapeRequest,
     VarianceBucket,
+    VerificationStatus,
 )
 
 _CURR_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
@@ -163,6 +165,7 @@ def _compute_partner_fee_and_offset_pool(
     ]
 
     # Compute each partner's deal-by-deal invested basis (excluding excused deals + mid-quarter dates)
+    total_fee_paying_comm = sum((p.commitment_usd for p in fee_paying_partners), ZERO)
     partner_invested_map: dict[str, Decimal] = {p.partner_id: ZERO for p in terms.partners}
     for item in terms.portfolio_fee_items:
         deal_basis = _effective_deal_basis(item, terms.period_start, terms.period_end)
@@ -174,11 +177,14 @@ def _compute_partner_fee_and_offset_pool(
             for p in fee_paying_partners
             if deal_key not in p.excused_deal_ids and item.portfolio_company not in p.excused_deal_ids
         ]
-        part_comm = sum((p.commitment_usd for p in participating), ZERO)
-        if part_comm > ZERO:
+        if terms.excuse_allocation_mode == ExcuseAllocationMode.REDUCE_DEAL_BASIS:
+            denom = total_fee_paying_comm
+        else:
+            denom = sum((p.commitment_usd for p in participating), ZERO)
+        if denom > ZERO:
             for p in participating:
                 partner_invested_map[p.partner_id] += q_cents(
-                    deal_basis * (p.commitment_usd / part_comm)
+                    deal_basis * (p.commitment_usd / denom)
                 )
 
     # Eligible offset pool (ILPA v2.0 sources + deferred interest + org expense cap excess)
@@ -254,8 +260,11 @@ def _compute_partner_fee_and_offset_pool(
             continue
 
         partner_invested = q_cents(partner_invested_map[p.partner_id])
-        rate_pre = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_pre
-        rate_post = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_post
+        base_pre = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_pre
+        base_post = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_post
+        discount_mult = Decimal("1") - p.fee_discount_pct
+        rate_pre = base_pre * discount_mult
+        rate_post = base_post * discount_mult
 
         if is_split_quarter and terms.step_down_date is not None:
             f1 = _compute_period_fraction(terms.period_start, terms.step_down_date, terms.day_count.value)
@@ -323,6 +332,10 @@ def _compute_partner_fee_and_offset_pool(
             f"Gross Fee: {csym}{basis_used:,.2f} × {(rate_used * 100):.4f}% × {full_fraction:.6f} ({terms.day_count.value}) = {csym}{gross:,.2f}",
             f"Offset Pool Share: {csym}{curr_share:,.2f} + Prior Carryforward {csym}{p.prior_offset_carryforward:,.2f} = {csym}{avail_offset:,.2f} (Applied: {csym}{applied_offset:,.2f}, Carryforward Out: {csym}{carry_out:,.2f})",
         ]
+        if p.fee_rate_override is not None:
+            steps.insert(1, f"Partner Flat Rate Override Applied: {(p.fee_rate_override * 100):.4f}%")
+        if p.fee_discount_pct > ZERO:
+            steps.insert(1, f"Side-Letter Fee Discount Applied: {(p.fee_discount_pct * 100):.2f}% off governing rate")
         if waiver > ZERO:
             steps.append(f"GP Fee Waiver Applied: -{csym}{waiver:,.2f}")
         if true_up != ZERO:
@@ -375,6 +388,44 @@ def _classify_sec_pattern(
     return None
 
 
+def _norm_partner_key(value: str) -> str:
+    return " ".join(value.strip().lower().split())
+
+
+def _build_unique_partner_lookup(terms: FeeTermSheet) -> dict[str, str | None]:
+    """Map normalized partner_id and unique partner_name to canonical partner_id (None on collision)."""
+    lookup: dict[str, str | None] = {}
+    for p in terms.partners:
+        id_key = _norm_partner_key(p.partner_id)
+        if id_key:
+            lookup[id_key] = p.partner_id
+    for p in terms.partners:
+        name_key = _norm_partner_key(p.partner_name)
+        if not name_key:
+            continue
+        if name_key in lookup and lookup[name_key] != p.partner_id:
+            lookup[name_key] = None
+        else:
+            lookup[name_key] = p.partner_id
+    return lookup
+
+
+def _resolve_partner_id(
+    raw_pid: str,
+    raw_name: str,
+    partner_map: dict[str, PartnerFeeOverride],
+    lookup: dict[str, str | None],
+) -> str | None:
+    """Resolve raw partner ID or legal name unambiguously to canonical partner_id."""
+    if raw_pid in partner_map:
+        return raw_pid
+    for candidate in (raw_pid, raw_name):
+        key = _norm_partner_key(candidate)
+        if key and key in lookup:
+            return lookup[key]
+    return None
+
+
 def verify_fee_notice(
     terms: FeeTermSheet,
     notice_items: list[NoticeLineItem],
@@ -393,10 +444,15 @@ def verify_fee_notice(
     csym = currency_symbol(terms.currency)
 
     partner_map: dict[str, PartnerFeeOverride] = {p.partner_id: p for p in terms.partners}
+    partner_lookup = _build_unique_partner_lookup(terms)
+    resolved_pids: list[str | None] = [
+        _resolve_partner_id(it.partner_id, it.partner_name, partner_map, partner_lookup)
+        for it in notice_items
+    ]
 
     seen_keys: dict[tuple[str, ItemCategory, str], int] = {}
-    for it in notice_items:
-        key = (it.partner_id, it.category, it.deal_id)
+    for it, rpid in zip(notice_items, resolved_pids):
+        key = (rpid or it.partner_id, it.category, it.deal_id)
         seen_keys[key] = seen_keys.get(key, 0) + 1
 
     event_totals: dict[tuple[ItemCategory, str], Decimal] = {}
@@ -492,6 +548,16 @@ def verify_fee_notice(
     prelim_items: list[FeeVerificationItem] = []
     rounding_candidate_sum = ZERO
     disclosure_requests: list[DisclosureRequestItem] = []
+    report_warnings: list[str] = []
+    missing_partner_ids: list[str] = []
+
+    for it in notice_items:
+        raw_amt = D(it.reported_amount)
+        rounded_amt = q_cents(raw_amt)
+        if raw_amt != rounded_amt:
+            report_warnings.append(
+                f"Sub-cent precision: item {it.item_id} ({it.partner_id}) reported {raw_amt} rounded to {rounded_amt}."
+            )
 
     if terms.perspective == VerificationPerspective.LP_ONLY:
         if not terms.portfolio_fee_items:
@@ -511,10 +577,11 @@ def verify_fee_notice(
                 )
             )
 
-    for it in notice_items:
-        key = (it.partner_id, it.category, it.deal_id)
+    for it, rpid in zip(notice_items, resolved_pids):
+        canon_pid = rpid or it.partner_id
+        key = (canon_pid, it.category, it.deal_id)
         flags = list(global_flags)
-        if seen_keys[key] > 1 or it.partner_id not in partner_map:
+        if seen_keys[key] > 1 or rpid is None:
             flags.append(BlockingFlag.AMBIGUOUS_MATCH)
 
         if (
@@ -525,7 +592,7 @@ def verify_fee_notice(
             prelim_items.append(
                 FeeVerificationItem(
                     item_id=it.item_id,
-                    partner_id=it.partner_id,
+                    partner_id=canon_pid,
                     category=it.category,
                     reported_amount=q_cents(it.reported_amount),
                     expected_amount=None,
@@ -545,7 +612,7 @@ def verify_fee_notice(
             prelim_items.append(
                 FeeVerificationItem(
                     item_id=it.item_id,
-                    partner_id=it.partner_id,
+                    partner_id=canon_pid,
                     category=it.category,
                     reported_amount=q_cents(it.reported_amount),
                     expected_amount=None,
@@ -554,7 +621,7 @@ def verify_fee_notice(
                     coverage_status=CoverageStatus.NOT_EVALUATED,
                     variance_bucket=VarianceBucket.UNVERIFIED,
                     blocking_flags=flags,
-                    lpa_clause_ref=clause_refs.get(it.partner_id, terms.lpa_version),
+                    lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
                     explanation="Unknown partner ID or duplicate line item requires human disambiguation.",
                     source_ref=it.source_ref,
                 )
@@ -562,20 +629,20 @@ def verify_fee_notice(
             continue
 
         if it.category == ItemCategory.MANAGEMENT_FEE:
-            expected = expected_fees[it.partner_id]
-            calc_proof = proofs.get(it.partner_id)
+            expected = expected_fees[canon_pid]
+            calc_proof = proofs.get(canon_pid)
         elif it.category == ItemCategory.FEE_OFFSET:
-            expected = expected_offsets[it.partner_id]
-            calc_proof = proofs.get(it.partner_id)
+            expected = expected_offsets[canon_pid]
+            calc_proof = proofs.get(canon_pid)
         elif it.category in (
             ItemCategory.EQUALIZATION_PRINCIPAL,
             ItemCategory.EQUALIZATION_INTEREST,
         ):
-            expected = eq_expected_map.get((it.category, it.partner_id), ZERO)
-            calc_proof = eq_proof_map.get((it.category, it.partner_id)) or proofs.get(it.partner_id)
+            expected = eq_expected_map.get((it.category, canon_pid), ZERO)
+            calc_proof = eq_proof_map.get((it.category, canon_pid)) or proofs.get(canon_pid)
         else:
-            expected = event_expected_map.get((it.category, it.deal_id, it.partner_id), ZERO)
-            calc_proof = event_proof_map.get((it.category, it.deal_id, it.partner_id)) or proofs.get(it.partner_id)
+            expected = event_expected_map.get((it.category, it.deal_id, canon_pid), ZERO)
+            calc_proof = event_proof_map.get((it.category, it.deal_id, canon_pid)) or proofs.get(canon_pid)
 
         reported = q_cents(it.reported_amount)
         variance = q_cents(reported - expected)
@@ -606,13 +673,13 @@ def verify_fee_notice(
             sec_tag = _classify_sec_pattern(terms, it, variance)
             expl = (
                 f"Material variance of {csym}{variance:,.2f} (reported {csym}{reported:,.2f} vs. "
-                f"expected {csym}{expected:,.2f}) under {clause_refs.get(it.partner_id, terms.lpa_version)}."
+                f"expected {csym}{expected:,.2f}) under {clause_refs.get(canon_pid, terms.lpa_version)}."
             )
 
         prelim_items.append(
             FeeVerificationItem(
                 item_id=it.item_id,
-                partner_id=it.partner_id,
+                partner_id=canon_pid,
                 category=it.category,
                 reported_amount=reported,
                 expected_amount=expected,
@@ -621,7 +688,7 @@ def verify_fee_notice(
                 coverage_status=cov,
                 variance_bucket=bucket,
                 blocking_flags=flags,
-                lpa_clause_ref=clause_refs.get(it.partner_id, terms.lpa_version),
+                lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
                 explanation=expl,
                 source_ref=it.source_ref,
                 sec_pattern_tag=sec_tag,
@@ -641,6 +708,39 @@ def verify_fee_notice(
                             f"cap ({csym}{terms.rounding_tolerance_fund:,.2f}); promoted to MATERIAL_DISAGREEMENT."
                         ),
                     }
+                )
+
+    has_mgmt_fee_lines = any(it.category == ItemCategory.MANAGEMENT_FEE for it in notice_items)
+    if has_mgmt_fee_lines:
+        resolved_mgmt_pids = {
+            rpid
+            for it, rpid in zip(notice_items, resolved_pids)
+            if it.category == ItemCategory.MANAGEMENT_FEE and rpid is not None
+        }
+        for p in terms.partners:
+            exempt = p.fee_exempt or (terms.traps.exclude_gp_commitment_from_fee_base and p.is_gp)
+            exp_fee = expected_fees.get(p.partner_id, ZERO)
+            if not exempt and exp_fee > ZERO and p.partner_id not in resolved_mgmt_pids:
+                missing_partner_ids.append(p.partner_id)
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=f"MISSING-{p.partner_id}",
+                        partner_id=p.partner_id,
+                        category=ItemCategory.MANAGEMENT_FEE,
+                        reported_amount=ZERO,
+                        expected_amount=exp_fee,
+                        variance=q_cents(ZERO - exp_fee),
+                        abs_variance=exp_fee,
+                        coverage_status=CoverageStatus.NOT_EVALUATED,
+                        variance_bucket=VarianceBucket.UNVERIFIED,
+                        blocking_flags=list(global_flags) + [BlockingFlag.MISSING_PARTNER_NOTICE],
+                        lpa_clause_ref=clause_refs.get(p.partner_id, terms.lpa_version),
+                        explanation=(
+                            f"Completeness error: partner {p.partner_id} has expected fee "
+                            f"{csym}{exp_fee:,.2f} but no management fee notice line was provided."
+                        ),
+                        calculation_proof=proofs.get(p.partner_id),
+                    )
                 )
 
     # Diplomatic, relationship-safe LP-to-GP Audit Inquiry Memoranda (NEVER include internal SEC_* tags)
@@ -694,6 +794,22 @@ def verify_fee_notice(
             ZERO,
         )
     )
+    total_abs_mat_var = q_cents(
+        sum(
+            (
+                i.abs_variance
+                for i in prelim_items
+                if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT
+                and i.abs_variance is not None
+            ),
+            ZERO,
+        )
+    )
+    mat_var_by_cat: dict[str, Decimal] = {}
+    for i in prelim_items:
+        if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT and i.variance is not None:
+            ck = i.category.value
+            mat_var_by_cat[ck] = q_cents(mat_var_by_cat.get(ck, ZERO) + i.variance)
     total_round_delta = q_cents(
         sum(
             (
@@ -712,15 +828,49 @@ def verify_fee_notice(
     verified_cnt = sum(
         1 for i in prelim_items if i.coverage_status == CoverageStatus.VERIFIED_FULL
     )
+    partial_cnt = sum(
+        1 for i in prelim_items if i.coverage_status == CoverageStatus.PARTIAL
+    )
+    not_eval_cnt = sum(
+        1 for i in prelim_items if i.coverage_status == CoverageStatus.NOT_EVALUATED
+    )
+
+    if missing_partner_ids:
+        ver_status = VerificationStatus.INCOMPLETE_MISSING_PARTNERS
+    elif disagreement_cnt > 0:
+        ver_status = VerificationStatus.DISAGREEMENTS_FOUND
+    elif not_eval_cnt > 0 or partial_cnt > 0:
+        ver_status = VerificationStatus.NOT_EVALUATED
+    else:
+        ver_status = VerificationStatus.VERIFIED
+
+    if disagreement_cnt > 0 and total_abs_mat_var != abs(total_mat_var):
+        cat_parts = ", ".join(
+            f"{k} {csym}{v:+,.2f}" for k, v in sorted(mat_var_by_cat.items())
+        )
+        var_line = (
+            f"Identified {disagreement_cnt} material disagreement(s) with gross exposure "
+            f"{csym}{total_abs_mat_var:,.2f} (net {csym}{total_mat_var:,.2f}: {cat_parts})."
+        )
+    elif disagreement_cnt > 0:
+        var_line = (
+            f"Identified {disagreement_cnt} material disagreement(s) totaling {csym}{total_mat_var:,.2f} "
+            f"(reported {csym}{total_reported:,.2f} vs. expected {csym}{total_expected:,.2f})."
+        )
+    else:
+        var_line = (
+            f"All {verified_cnt} evaluated line(s) tied cleanly ({csym}{total_reported:,.2f}; "
+            f"rounding delta {csym}{total_round_delta:,.2f})."
+        )
 
     exec_summary = [
         f"Recalculated {len(prelim_items)} notice line(s) for {terms.fund_name} ({terms.period_label}, {terms.currency}) using {terms.day_count.value}.",
         (
-            f"Identified {disagreement_cnt} material disagreement(s) totaling {csym}{total_mat_var:,.2f} (reported {csym}{total_reported:,.2f} vs. expected {csym}{total_expected:,.2f})."
-            if disagreement_cnt > 0
-            else f"All {verified_cnt} evaluated line(s) tied cleanly ({csym}{total_reported:,.2f}; rounding delta {csym}{total_round_delta:,.2f})."
+            f"Incomplete notice: missing line item(s) for partner(s) {', '.join(missing_partner_ids)}."
+            if missing_partner_ids
+            else var_line
         ),
-        f"Amendment status: {amendment_status.value}. Non-Reliance Oversight Evidence.",
+        f"Verification status: {ver_status.value} | Amendment status: {amendment_status.value}. Non-Reliance Oversight Evidence.",
     ]
 
     summary_payload = {
@@ -747,7 +897,10 @@ def verify_fee_notice(
         period_label=terms.period_label,
         currency=terms.currency,
         perspective=terms.perspective.value,
+        verification_status=ver_status,
         amendment_status=amendment_status,
+        missing_partner_ids=missing_partner_ids,
+        warnings=report_warnings,
         executive_summary=exec_summary,
         disclosure_requests=disclosure_requests,
         items_checked=len(prelim_items),
@@ -758,16 +911,14 @@ def verify_fee_notice(
             if i.variance_bucket == VarianceBucket.ROUNDING_CONVENTION_DELTA
         ),
         disagreement_count=disagreement_cnt,
-        partial_count=sum(
-            1 for i in prelim_items if i.coverage_status == CoverageStatus.PARTIAL
-        ),
-        not_evaluated_count=sum(
-            1 for i in prelim_items if i.coverage_status == CoverageStatus.NOT_EVALUATED
-        ),
+        partial_count=partial_cnt,
+        not_evaluated_count=not_eval_cnt,
         blocking_flag_count=sum(1 for i in prelim_items if i.blocking_flags),
         total_reported=total_reported,
         total_expected=total_expected,
         total_material_variance=total_mat_var,
+        total_abs_material_variance=total_abs_mat_var,
+        material_variance_by_category=mat_var_by_cat,
         total_rounding_delta=total_round_delta,
         items=prelim_items,
         audit_inquiry_letters=letters,

@@ -31,7 +31,7 @@ def test_fastapi_workpaper_and_ilpa_end_to_end(tmp_path: Path):
 
         r_home = client.get("/")
         assert r_home.status_code == 200
-        assert "PE Fund Control Tower" in r_home.text
+        assert "Private Fund Fee &amp; Offset Workbench" in r_home.text
 
         r_run = client.post("/api/close/run")
         assert r_run.status_code == 200

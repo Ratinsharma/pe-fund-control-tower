@@ -65,14 +65,27 @@ def extract_staged_pdf_notice(pdf_path: Path) -> dict[str, object]:
 
     curr_map = {"$": "USD", "€": "EUR", "£": "GBP"}
     idx_counter = 1
+    inferred_investor_id = "INVESTOR-01"
+    for _, _, line in full_lines:
+        m_inv = re.search(r"(?:Limited Partner|Investor|Partner)\s*:\s*([A-Za-z0-9 .,&'_-]{2,60})", line, re.I)
+        if m_inv:
+            inferred_investor_id = m_inv.group(1).strip()
+            break
+
     for page_idx, line_idx, line in full_lines:
         m_pid = _PARTNER_ID_RE.search(line)
-        if not m_pid:
-            continue
-        pid = m_pid.group(1)
+        pid = m_pid.group(1) if m_pid else None
         matches = _MULTI_MONEY_RE.findall(line)
         if not matches:
             continue
+        if pid is None:
+            upper_l = line.upper()
+            if "TOTAL" in upper_l or not any(
+                kw in upper_l
+                for kw in ("FEE", "OFFSET", "CALL", "DISTRIBUTION", "EQUALIZATION")
+            ):
+                continue
+            pid = inferred_investor_id
         sym, raw_num = matches[-1]
         norm_num = raw_num.replace(",", "")
         amt = q_cents(Decimal(norm_num))

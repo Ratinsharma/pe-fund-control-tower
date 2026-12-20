@@ -1,0 +1,35 @@
+{
+  "fund_id": "PILOT-FUND-I",
+  "fund_name": "Anonymized Pilot Fund I, L.P.",
+  "currency": "USD",
+  "perspective": "GP_PRE_RELEASE",
+  "period_label": "Q3 2026",
+  "period_start": "2026-07-01",
+  "period_end": "2026-09-30",
+  "day_count": "QUARTERLY_1_4",
+  "fee_basis_pre_step_down": "COMMITTED_CAPITAL",
+  "fee_basis_post_step_down": "INVESTED_CAPITAL",
+  "annual_fee_rate_pre": "0.0200",
+  "annual_fee_rate_post": "0.0150",
+  "step_down_trigger": "NONE",
+  "step_down_date": null,
+  "excuse_allocation_mode": "REDUCE_DEAL_BASIS",
+  "offset_percentage": "1.00",
+  "partners": [
+    {
+      "partner_id": "ACCT-GP",
+      "partner_name": "Pilot General Partner LLC",
+      "commitment_usd": "2000000.00",
+      "is_gp": true,
+      "fee_exempt": true
+    },
+    {
+      "partner_id": "ACCT-LP1",
+      "partner_name": "Institutional Investor A",
+      "commitment_usd": "50000000.00",
+      "fee_discount_pct": "0.00",
+      "excused_deal_ids": []
+    }
+  ],
+  "portfolio_fee_items": []
+}

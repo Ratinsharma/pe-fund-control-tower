@@ -1,3 +1,3 @@
-"""Caliper — PE Fund Control Tower (2026 Financial OS)."""
+"""Caliper — Private Fund Fee & Offset Workbench."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

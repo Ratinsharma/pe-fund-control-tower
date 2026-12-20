@@ -179,38 +179,83 @@ def extract_lpa_terms(source: str | Path) -> LpaExtractionDraft:
         if sub_ok and val_ok:
             proposed[field] = val
 
-    # 1. Pre-step-down fee rate
-    m_pre = re.search(r"(?:Investment Period|Prior to Step-Down).*?(\d+(?:\.\d+)?)%", text, re.I | re.S)
+    # 1. Pre-step-down fee rate (never cross past a step-down clause; allow line-wrapped PDF prose)
+    pre_region = re.split(r"\b(?:post[- ]?commitment|step[- ]?down)\b", text, maxsplit=1, flags=re.I)[0]
+    m_pre = re.search(
+        r"(?:Investment Period|Prior to Step-Down|management fees?\s+equal\s+to)[\s\S]{0,160}?(\d+(?:\.\d+)?)%",
+        pre_region,
+        re.I,
+    ) or re.search(
+        r"(\d+(?:\.\d+)?)%\)?\s*(?:p\.a\.|per\s+annum)?[\s\S]{0,40}?(?:of\s+)?(?:Aggregate\s+|total\s+)?Commit(?:ted|ments)",
+        pre_region,
+        re.I,
+    )
     if m_pre:
         rate_dec = f"{float(m_pre.group(1)) / 100:.4f}"
-        m_line = re.search(rf".*{re.escape(m_pre.group(1))}%.*", text)
-        _add_match("annual_fee_rate_pre", rate_dec, "LPA §Investment Period Fee", m_line)
+        m_line = re.search(rf".*{re.escape(m_pre.group(1))}%.*", pre_region)
+        _add_match("annual_fee_rate_pre", rate_dec, "LPA §Investment Period Fee", m_line or m_pre)
 
     # 2. Post-step-down fee rate
-    m_post = re.search(r"(?:Post-Step-Down|step down to|Following the Step-Down).*?(\d+(?:\.\d+)?)%", text, re.I | re.S)
+    m_post = re.search(
+        r"(?:Post-Step-Down|step[- ]?down\s+to|Following the Step-Down)[^\n]*?(\d+(?:\.\d+)?)%",
+        text,
+        re.I,
+    )
     if m_post:
         rate_dec = f"{float(m_post.group(1)) / 100:.4f}"
         m_line = re.search(rf".*{re.escape(m_post.group(1))}%.*", text)
-        _add_match("annual_fee_rate_post", rate_dec, "LPA §Post-Step-Down Fee", m_line)
+        _add_match("annual_fee_rate_post", rate_dec, "LPA §Post-Step-Down Fee", m_line or m_post)
 
-    # 3. Step-down date (ISO YYYY-MM-DD)
+    # 3. Step-down date (ISO YYYY-MM-DD, "after 31 Dec 2028", or "Commitment Period (... – Month DD, YYYY)")
     m_sd = re.search(r"Step-Down Date[^\n]*?(\d{4}-\d{2}-\d{2})", text, re.I)
     if m_sd:
         _add_match("step_down_date", m_sd.group(1), "LPA §Step-Down Date", m_sd)
+    else:
+        m_sd_nat = re.search(
+            r"(?:step[- ]?down[^\n]*?after|after)\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})",
+            text,
+            re.I,
+        ) or re.search(
+            r"Commitment Period.{0,40}?[–\-—]\s*([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})",
+            text,
+            re.I | re.S,
+        )
+        if m_sd_nat:
+            from datetime import datetime as _dt
+
+            raw_d = " ".join(m_sd_nat.group(1).strip().split())
+            iso_d = None
+            for fmt in ("%d %b %Y", "%d %B %Y", "%B %d, %Y", "%b %d, %Y"):
+                try:
+                    iso_d = _dt.strptime(raw_d, fmt).strftime("%Y-%m-%d")
+                    break
+                except ValueError:
+                    continue
+            if iso_d:
+                _add_match("step_down_date", iso_d, "LPA §Step-Down Date", m_sd_nat)
+                if citations and citations[-1].field_name == "step_down_date" and raw_d.lower() in " ".join(citations[-1].verbatim_quote.lower().split()):
+                    citations[-1] = citations[-1].model_copy(
+                        update={"value_in_quote_verified": True, "confidence": "HIGH"}
+                    )
+                    proposed["step_down_date"] = iso_d
 
     # 4. Day count convention
     m_dc = re.search(r"\b(QUARTERLY_1_4|ACT/365|ACT/360|30/360|ACT/ACT)\b", text)
     if m_dc:
         _add_match("day_count", m_dc.group(1), "LPA §Day-Count Convention", m_dc)
 
-    # 5. Offset percentage
-    m_off = re.search(r"(\d+(?:\.\d+)?)%\s+of\s+(?:all\s+)?(?:Transaction|portfolio|monitoring)", text, re.I)
+    # 5. Offset percentage (handles "100% of the Transaction Fees", "80% monitoring-fee offset")
+    m_off = re.search(
+        r"(\d+(?:\.\d+)?)%\s*(?:of\s+(?:all\s+|the\s+)?)?(?:Transaction|portfolio|monitoring)[-\s]*(?:fee)?s?\s*(?:offset)?",
+        text,
+        re.I,
+    )
     if m_off:
         off_dec = f"{float(m_off.group(1)) / 100:.2f}"
         _add_match("offset_percentage", off_dec, "LPA §Fee Offsets", m_off)
 
     # 6. Security-level vs Portfolio-company level
-    m_sec = re.search(r"(security-by-security|individual security)", text, re.I)
+    m_sec = re.search(r"(security[- ]by[- ]security|individual security|each (?:portfolio )?security)", text, re.I)
     if m_sec:
         _add_match("basis_level", "SECURITY_LEVEL", "LPA §Impairment Basis", m_sec)
         # Note: SECURITY_LEVEL is semantic enum; mark value_in_quote_verified if phrase matches

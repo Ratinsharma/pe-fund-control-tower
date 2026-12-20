@@ -52,6 +52,11 @@ class VerificationPerspective(str, Enum):
     LP_ONLY = "LP_ONLY"
 
 
+class ExcuseAllocationMode(str, Enum):
+    REDUCE_DEAL_BASIS = "REDUCE_DEAL_BASIS"
+    REALLOCATE_PARTICIPATING = "REALLOCATE_PARTICIPATING"
+
+
 class CustomRuleOp(str, Enum):
     LITERAL = "literal"
     VAR = "var"
@@ -115,6 +120,7 @@ class PartnerFeeOverride(BaseModel):
     commitment_usd: Decimal
     is_gp: bool = False
     fee_exempt: bool = False
+    fee_discount_pct: Decimal = Decimal("0.00")
     fee_rate_override: Decimal | None = None
     excused_deal_ids: list[str] = Field(default_factory=list)
     prior_offset_carryforward: Decimal = Decimal("0.00")
@@ -122,6 +128,20 @@ class PartnerFeeOverride(BaseModel):
     itd_recallable_distributions: Decimal = Decimal("0.00")
     close_round: int = 1
     close_date: date | None = None
+
+    @model_validator(mode="after")
+    def _validate_partner_fields(self) -> "PartnerFeeOverride":
+        if not self.partner_id.strip():
+            raise ValueError("partner_id must be non-empty")
+        if self.commitment_usd < Decimal("0"):
+            raise ValueError("commitment_usd must be non-negative")
+        if not (Decimal("0") <= self.fee_discount_pct <= Decimal("1")):
+            raise ValueError("fee_discount_pct must be between 0 and 1")
+        if self.fee_rate_override is not None and not (Decimal("0") <= self.fee_rate_override <= Decimal("1")):
+            raise ValueError("fee_rate_override must be between 0 and 1")
+        if self.prior_offset_carryforward < Decimal("0"):
+            raise ValueError("prior_offset_carryforward must be non-negative")
+        return self
 
 
 class PortfolioCompanyFeeInput(BaseModel):
@@ -152,6 +172,20 @@ class PortfolioCompanyFeeInput(BaseModel):
     lpa_basis_amount: Decimal = Decimal("0.00")
     effective_date: date | None = None
     event_type: Literal["ACQUISITION", "REALIZATION", "WRITEDOWN"] | None = None
+
+    @model_validator(mode="after")
+    def _validate_portfolio_item(self) -> "PortfolioCompanyFeeInput":
+        if self.gross_amount < Decimal("0"):
+            raise ValueError("gross_amount must be non-negative")
+        if self.lpa_basis_amount < Decimal("0"):
+            raise ValueError("lpa_basis_amount must be non-negative")
+        if self.write_down_amount < Decimal("0"):
+            raise ValueError("write_down_amount must be non-negative")
+        if self.deferred_interest_amount < Decimal("0"):
+            raise ValueError("deferred_interest_amount must be non-negative")
+        if not (Decimal("0") <= self.fund_ownership_share <= Decimal("1")):
+            raise ValueError("fund_ownership_share must be between 0 and 1")
+        return self
 
 
 class AdversarialTrapChecks(BaseModel):
@@ -191,6 +225,7 @@ class FeeTermSheet(BaseModel):
     step_down_date: date | None = None
     day_count: DayCountConvention = DayCountConvention.ACT_365
     basis_level: BasisLevel = BasisLevel.PORTFOLIO_COMPANY_LEVEL
+    excuse_allocation_mode: ExcuseAllocationMode = ExcuseAllocationMode.REDUCE_DEAL_BASIS
 
     # Offset & rounding fields
     offset_percentage: Decimal = Decimal("1.00")
@@ -233,10 +268,24 @@ class FeeTermSheet(BaseModel):
 
     @model_validator(mode="after")
     def _validate_dates_and_rates(self) -> "FeeTermSheet":
+        if not self.fund_id.strip():
+            raise ValueError("fund_id must be non-empty")
+        if not self.fund_name.strip():
+            raise ValueError("fund_name must be non-empty")
+        if not self.period_label.strip():
+            raise ValueError("period_label must be non-empty")
         if self.period_end < self.period_start:
             raise ValueError("period_end must be >= period_start")
-        if self.annual_fee_rate_pre < Decimal("0") or self.annual_fee_rate_post < Decimal("0"):
-            raise ValueError("Annual fee rates must be non-negative")
+        if not (Decimal("0") <= self.annual_fee_rate_pre <= Decimal("1")) or not (
+            Decimal("0") <= self.annual_fee_rate_post <= Decimal("1")
+        ):
+            raise ValueError("Annual fee rates must be between 0 and 1")
         if not (Decimal("0") <= self.offset_percentage <= Decimal("1")):
             raise ValueError("offset_percentage must be between 0 and 1")
+        if self.fee_waiver_amount < Decimal("0"):
+            raise ValueError("fee_waiver_amount must be non-negative")
+        if self.org_expense_cap < Decimal("0") or self.org_expenses_itd < Decimal("0"):
+            raise ValueError("org_expense_cap and org_expenses_itd must be non-negative")
+        if self.rounding_tolerance_per_lp < Decimal("0") or self.rounding_tolerance_fund < Decimal("0"):
+            raise ValueError("rounding tolerances must be non-negative")
         return self

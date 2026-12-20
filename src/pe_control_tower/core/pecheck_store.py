@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from pe_control_tower.core.money import ZERO, q_cents
 from pe_control_tower.schemas.fee_terms import FeeTermSheet
 from pe_control_tower.schemas.verification import FeeVerificationReport
+
+
+def compute_content_sha256(terms: FeeTermSheet, items: Sequence[Any]) -> str:
+    """Deterministic content hash for idempotent verification runs (ignores run_id/timestamps)."""
+    payload = {
+        "term_sheet": terms.model_dump(mode="json"),
+        "notice_items": [
+            it.model_dump(mode="json") if hasattr(it, "model_dump") else dict(it)
+            for it in items
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 class PeCheckStore:
@@ -43,6 +57,7 @@ class PeCheckStore:
                     total_expected TEXT NOT NULL,
                     total_material_variance TEXT NOT NULL,
                     manifest_sha256 TEXT NOT NULL,
+                    content_sha256 TEXT NOT NULL DEFAULT '',
                     report_json TEXT NOT NULL,
                     term_sheet_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -82,6 +97,10 @@ class PeCheckStore:
             if "term_sheet_json" not in existing_cols:
                 conn.execute(
                     "ALTER TABLE fee_runs ADD COLUMN term_sheet_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            if "content_sha256" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE fee_runs ADD COLUMN content_sha256 TEXT NOT NULL DEFAULT ''"
                 )
             conn.execute(
                 """
@@ -185,6 +204,7 @@ class PeCheckStore:
         self,
         report: FeeVerificationReport,
         term_sheet: FeeTermSheet | None = None,
+        content_sha256: str = "",
     ) -> None:
         ts_json = term_sheet.model_dump_json() if term_sheet else "{}"
         with self._connect() as conn:
@@ -193,8 +213,8 @@ class PeCheckStore:
                 INSERT OR REPLACE INTO fee_runs (
                     run_id, fund_id, period_label, currency, perspective, amendment_status,
                     items_checked, disagreement_count, total_reported, total_expected,
-                    total_material_variance, manifest_sha256, report_json, term_sheet_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_material_variance, manifest_sha256, content_sha256, report_json, term_sheet_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report.run_id,
@@ -209,6 +229,7 @@ class PeCheckStore:
                     str(q_cents(report.total_expected)),
                     str(q_cents(report.total_material_variance)),
                     report.manifest_sha256,
+                    content_sha256,
                     report.model_dump_json(),
                     ts_json,
                 ),
@@ -237,6 +258,22 @@ class PeCheckStore:
             row = conn.execute(
                 "SELECT report_json, term_sheet_json FROM fee_runs WHERE run_id = ?",
                 (run_id,),
+            ).fetchone()
+        if not row:
+            return None
+        rep = FeeVerificationReport.model_validate_json(row[0])
+        ts_raw = json.loads(row[1]) if row[1] and row[1] != "{}" else None
+        return rep, ts_raw
+
+    def find_run_by_content_hash(
+        self, content_sha256: str
+    ) -> tuple[FeeVerificationReport, dict[str, Any] | None] | None:
+        if not content_sha256:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT report_json, term_sheet_json FROM fee_runs WHERE content_sha256 = ? ORDER BY rowid DESC LIMIT 1",
+                (content_sha256,),
             ).fetchone()
         if not row:
             return None
@@ -522,9 +559,17 @@ class PeCheckStore:
             )
         sid = f"SIG-{run_id}-{item_id}"
         with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT signoff_id FROM exception_signoffs WHERE run_id = ? AND item_id = ?",
+                (run_id, item_id),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError(
+                    f"Exception {item_id} in run {run_id} is already signed off and locked."
+                )
             conn.execute(
                 """
-                INSERT OR REPLACE INTO exception_signoffs (
+                INSERT INTO exception_signoffs (
                     signoff_id, run_id, item_id, fund_id, status, preparer, reviewer, note
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -583,7 +628,7 @@ class PeCheckStore:
             )
 
     def get_portfolio_rollup(self, available_cash: Decimal = ZERO) -> dict[str, Any]:
-        """Aggregate lifetime fees, open disagreements, and Next-4Q liquidity across saved funds."""
+        """Aggregate latest-run open disagreements & lifetime fees per currency across saved funds."""
         from pe_control_tower.core.forecast import (
             build_portfolio_liquidity_view,
             forecast_lifetime_fees,
@@ -594,41 +639,82 @@ class PeCheckStore:
         runs = self.list_runs()
         signoffs = {(s["run_id"], s["item_id"]): s for s in self.list_exception_signoffs()}
 
-        total_fees_verified = ZERO
-        total_open_variance = ZERO
-        open_exceptions_count = 0
+        # Deduplicate to latest run per (fund_id, period_label) so re-runs never inflate KPIs
+        latest_runs: list[dict[str, Any]] = []
+        seen_fp: set[tuple[str, str]] = set()
         for r in runs:
+            fp = (r["fund_id"], r["period_label"])
+            if fp not in seen_fp:
+                seen_fp.add(fp)
+                latest_runs.append(r)
+
+        fees_by_curr: dict[str, Decimal] = {}
+        open_var_by_curr: dict[str, Decimal] = {}
+        open_cnt_by_curr: dict[str, int] = {}
+
+        for r in latest_runs:
             rec = self.get_report_record(r["run_id"])
-            if rec:
-                rep, _ = rec
-                total_fees_verified = q_cents(total_fees_verified + rep.total_reported)
-                if r["disagreement_count"] > 0:
-                    for it in rep.items:
-                        if it.variance_bucket.value == "MATERIAL_DISAGREEMENT" and (r["run_id"], it.item_id) not in signoffs:
-                            open_exceptions_count += 1
-                            total_open_variance = q_cents(total_open_variance + (it.abs_variance or ZERO))
+            if not rec:
+                continue
+            rep, _ = rec
+            curr = rep.currency or "USD"
+            fees_by_curr[curr] = q_cents(fees_by_curr.get(curr, ZERO) + rep.total_reported)
+            if r["disagreement_count"] > 0:
+                for it in rep.items:
+                    if (
+                        it.variance_bucket.value == "MATERIAL_DISAGREEMENT"
+                        and (r["run_id"], it.item_id) not in signoffs
+                    ):
+                        open_cnt_by_curr[curr] = open_cnt_by_curr.get(curr, 0) + 1
+                        open_var_by_curr[curr] = q_cents(
+                            open_var_by_curr.get(curr, ZERO) + (it.abs_variance or ZERO)
+                        )
 
         cf_forecasts = []
-        projected_remaining_fees = ZERO
+        projected_fees_by_curr: dict[str, Decimal] = {}
         for f in funds:
             ts = FeeTermSheet.model_validate(f["term_sheet"])
             comm = sum((p.commitment_usd for p in ts.partners), ZERO)
             itd_c = sum((p.itd_contributions for p in ts.partners), ZERO)
-            unfunded = q_cents(max(comm - itd_c, q_cents(comm * Decimal("0.45"))))
+            unfunded = (
+                q_cents(comm * Decimal("0.45"))
+                if itd_c == ZERO
+                else q_cents(max(comm - itd_c, ZERO))
+            )
             nav_est = q_cents(comm * Decimal("0.60"))
             fee_fc = forecast_lifetime_fees(ts)
-            projected_remaining_fees = q_cents(projected_remaining_fees + fee_fc.total_net_fees)
+            projected_fees_by_curr[ts.currency] = q_cents(
+                projected_fees_by_curr.get(ts.currency, ZERO) + fee_fc.total_net_fees
+            )
             cf_forecasts.append(
-                forecast_takahashi_alexander(ts, starting_unfunded=unfunded, starting_nav=nav_est)
+                forecast_takahashi_alexander(
+                    ts,
+                    starting_unfunded=unfunded,
+                    starting_nav=nav_est,
+                    current_quarter=5,
+                )
             )
 
         liq = build_portfolio_liquidity_view(cf_forecasts, available_cash=available_cash)
+        primary_curr = (
+            "USD"
+            if "USD" in open_var_by_curr
+            else (next(iter(open_var_by_curr)) if open_var_by_curr else "USD")
+        )
+        all_currencies = sorted(set(fees_by_curr) | set(open_var_by_curr) | set(projected_fees_by_curr))
         return {
             "saved_funds_count": len(funds),
             "stored_runs_count": len(runs),
-            "total_fees_checked": str(total_fees_verified),
-            "projected_remaining_fees": str(projected_remaining_fees),
-            "open_exceptions_count": open_exceptions_count,
-            "open_exceptions_variance": str(total_open_variance),
+            "latest_runs_count": len(latest_runs),
+            "mixed_currencies": len(all_currencies) > 1,
+            "primary_currency": primary_curr,
+            "total_fees_checked": str(fees_by_curr.get(primary_curr, ZERO)),
+            "total_fees_checked_by_currency": {k: str(v) for k, v in fees_by_curr.items()},
+            "projected_remaining_fees": str(projected_fees_by_curr.get(primary_curr, ZERO)),
+            "projected_remaining_fees_by_currency": {k: str(v) for k, v in projected_fees_by_curr.items()},
+            "open_exceptions_count": sum(open_cnt_by_curr.values()),
+            "open_exceptions_by_currency": open_cnt_by_curr,
+            "open_exceptions_variance": str(open_var_by_curr.get(primary_curr, ZERO)),
+            "open_variance_by_currency": {k: str(v) for k, v in open_var_by_curr.items()},
             "liquidity": liq,
         }

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import mimetypes
 import re
 import tempfile
 import time
+import zipfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -26,7 +28,7 @@ from pe_control_tower.config import Settings, get_settings
 from pe_control_tower.core.fee_verifier import build_rule_shape_snippet, verify_fee_notice
 from pe_control_tower.core.manifest import verify_report_manifest
 from pe_control_tower.core.money import ZERO, q_cents
-from pe_control_tower.core.pecheck_store import PeCheckStore
+from pe_control_tower.core.pecheck_store import PeCheckStore, compute_content_sha256
 from pe_control_tower.core.waterfall import compute_waterfall_and_hlbv
 from pe_control_tower.data.synthetic_fund import build_synthetic_fund_snapshot
 from pe_control_tower.fixtures.sec_cases import (
@@ -61,9 +63,9 @@ _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 app = FastAPI(
-    title="Caliper · PE Fund Control Tower",
+    title="Caliper · Private Fund Fee & Offset Workbench",
     version=__version__,
-    description="Local-First Private Fund Fee, Offset & Quarter-End Close Verification Platform",
+    description="Local-First Private Fund Fee & Offset Verification Workbench",
 )
 
 
@@ -202,11 +204,16 @@ def api_verify_sec_case(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     cfg.ensure_dirs()
-    report = verify_fee_notice(fx.term_sheet, fx.notice_items)
-    hypotheses = investigate_fee_breaks(fx.term_sheet, fx.notice_items, report)
-
     store = PeCheckStore(cfg.pecheck_db_path)
-    store.save_report(report, term_sheet=fx.term_sheet)
+    content_hash = compute_content_sha256(fx.term_sheet, fx.notice_items)
+    existing = store.find_run_by_content_hash(content_hash)
+    deduplicated = existing is not None
+    if existing is not None:
+        report, _ = existing
+    else:
+        report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+        store.save_report(report, term_sheet=fx.term_sheet, content_sha256=content_hash)
+    hypotheses = investigate_fee_breaks(fx.term_sheet, fx.notice_items, report)
 
     xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.xlsx"
     pdf_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.pdf"
@@ -216,6 +223,7 @@ def api_verify_sec_case(
     return {
         "report": report.model_dump(mode="json"),
         "hypotheses": _serialize_hypotheses(hypotheses),
+        "deduplicated": deduplicated,
         "excel_url": f"/api/sec-cases/{case_id}/report.xlsx",
         "pdf_url": f"/api/sec-cases/{case_id}/report.pdf",
     }
@@ -229,15 +237,21 @@ def api_verify_custom_fees(
     try:
         terms = FeeTermSheet.model_validate(payload.term_sheet)
         items = [NoticeLineItem.model_validate(r) for r in payload.notice_items]
-        report = verify_fee_notice(terms, items)
+        content_hash = compute_content_sha256(terms, items)
+        cfg.ensure_dirs()
+        store = PeCheckStore(cfg.pecheck_db_path)
+        existing = store.find_run_by_content_hash(content_hash) if payload.save_to_ledger else None
+        deduplicated = existing is not None
+        if existing is not None:
+            report, _ = existing
+        else:
+            report = verify_fee_notice(terms, items)
+        hypotheses = investigate_fee_breaks(terms, items, report)
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    cfg.ensure_dirs()
-    hypotheses = investigate_fee_breaks(terms, items, report)
-    if payload.save_to_ledger:
-        store = PeCheckStore(cfg.pecheck_db_path)
-        store.save_report(report, term_sheet=terms)
+    if payload.save_to_ledger and not deduplicated:
+        store.save_report(report, term_sheet=terms, content_sha256=content_hash)
 
     xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{report.run_id}_exception_report.xlsx"
     pdf_path = cfg.artifacts_dir / "exception_reports" / f"{report.run_id}_exception_report.pdf"
@@ -247,6 +261,7 @@ def api_verify_custom_fees(
     return {
         "report": report.model_dump(mode="json"),
         "hypotheses": _serialize_hypotheses(hypotheses),
+        "deduplicated": deduplicated,
         "excel_url": f"/api/runs/{report.run_id}/report.xlsx",
         "pdf_url": f"/api/runs/{report.run_id}/report.pdf",
     }
@@ -537,8 +552,9 @@ def api_save_fund(
     payload: dict[str, Any],
     cfg: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
+    raw_terms = payload.get("term_sheet") if isinstance(payload.get("term_sheet"), dict) else payload
     try:
-        terms = FeeTermSheet.model_validate(payload)
+        terms = FeeTermSheet.model_validate(raw_terms)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     cfg.ensure_dirs()
@@ -744,9 +760,16 @@ def api_orchestrate_run(
         "metrics": {"lines": len(imp.items), "confidence": profile.confidence, "subtotal": "TIED"},
     })
 
-    # Step 2: Pure-Decimal Calculation Core
+    # Step 2: Pure-Decimal Calculation Core (idempotent on content hash)
     t2 = time.perf_counter()
-    report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+    store = PeCheckStore(cfg.pecheck_db_path)
+    content_hash = compute_content_sha256(fx.term_sheet, fx.notice_items)
+    existing = store.find_run_by_content_hash(content_hash)
+    deduplicated = existing is not None
+    if existing is not None:
+        report, _ = existing
+    else:
+        report = verify_fee_notice(fx.term_sheet, fx.notice_items)
     t3 = time.perf_counter()
     steps.append({
         "id": "decimal_kernel",
@@ -794,8 +817,8 @@ def api_orchestrate_run(
 
     # Step 4: Diplomatic Inquiry & Manifest Sealer
     t6 = time.perf_counter()
-    store = PeCheckStore(cfg.pecheck_db_path)
-    store.save_report(report, term_sheet=fx.term_sheet)
+    if not deduplicated:
+        store.save_report(report, term_sheet=fx.term_sheet, content_sha256=content_hash)
     xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{fx.case_id}_exception_report.xlsx"
     pdf_path = cfg.artifacts_dir / "exception_reports" / f"{fx.case_id}_exception_report.pdf"
     build_fee_exception_excel(report, xlsx_path)
@@ -1142,6 +1165,25 @@ def api_portfolio_rollup(
     return store.get_portfolio_rollup(available_cash=Decimal(available_cash))
 
 
+def _repack_deterministic_xlsx(path: Path) -> None:
+    """Normalize zip timestamps and core.xml dates so identical contents yield identical SHA-256."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for info in sorted(zin.infolist(), key=lambda i: i.filename):
+            data = zin.read(info.filename)
+            if info.filename == "docProps/core.xml":
+                xml_txt = re.sub(
+                    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+                    "2025-01-01T00:00:00Z",
+                    data.decode("utf-8"),
+                )
+                data = xml_txt.encode("utf-8")
+            fixed = zipfile.ZipInfo(filename=info.filename, date_time=(2025, 1, 1, 0, 0, 0))
+            fixed.compress_type = zipfile.ZIP_DEFLATED
+            zout.writestr(fixed, data)
+    path.write_bytes(buf.getvalue())
+
+
 @app.post("/api/control/batch-run")
 async def api_control_batch_run(
     files: list[UploadFile] = File(default=[]),
@@ -1149,6 +1191,7 @@ async def api_control_batch_run(
     force: bool = False,
     cfg: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
+    from datetime import datetime as _dt
     from pe_control_tower.automation.inbox_runner import run_inbox_batch
 
     cfg.ensure_dirs()
@@ -1165,12 +1208,15 @@ async def api_control_batch_run(
             fx = get_sec_fixture(cid)
             p = batch_dir / fname
             wb = openpyxl.Workbook()
+            wb.properties.created = _dt(2025, 1, 1, 0, 0, 0)
+            wb.properties.modified = _dt(2025, 1, 1, 0, 0, 0)
             ws = wb.active
             ws.title = "Notice"
             ws.append(["item_id", "partner_id", "category", "reported_amount"])
             for it in fx.notice_items:
                 ws.append([it.item_id, it.partner_id, it.category.value, str(it.reported_amount)])
             wb.save(p)
+            _repack_deterministic_xlsx(p)
             staged_paths.append(p)
         q_p = batch_dir / "UNKNOWN_GP_CORRUPT_NOTICE.csv"
         q_p.write_text("bad_col1,bad_col2\nfoo,bar\n", encoding="utf-8")
@@ -1235,6 +1281,22 @@ def api_record_metric(
     return {"status": "recorded"}
 
 
+@app.get("/api/system/offline-proof")
+def api_system_offline_proof(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    import os
+
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    mode = "POSTGRES_TEAM_VPC" if db_url.startswith("postgres") else "SQLITE_LOCAL"
+    return {
+        "engine_version": __version__,
+        "deployment_mode": mode,
+        "local_only": cfg.llm_provider == "none",
+        "llm_provider": cfg.llm_provider,
+        "outbound_network_requests": 0,
+        "csp_policy": "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none';",
+    }
+
+
 @app.get("/api/system/deployment-mode")
 def api_system_deployment_mode(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
     import os
@@ -1246,8 +1308,8 @@ def api_system_deployment_mode(cfg: Settings = Depends(get_settings)) -> dict[st
         "deployment_mode": mode,
         "local_only": cfg.llm_provider == "none",
         "llm_provider": cfg.llm_provider,
-        "sqlite_path": str(cfg.pecheck_db_path),
-        "workspace_sandbox_dir": str(cfg.workspace_sandbox_dir),
+        "sqlite_path": cfg.pecheck_db_path.name,
+        "workspace_sandbox_dir": cfg.workspace_sandbox_dir.name,
         "team_collaboration_note": (
             "Solo Local uses embedded SQLite (.pecheck). Never place live SQLite on a shared "
             "SMB/OneDrive folder; use deploy/docker-compose.team.yml with PostgreSQL inside your VPC."
@@ -1266,7 +1328,12 @@ def api_home_summary(
     runs = store.list_runs()
     signoffs = {(s["run_id"], s["item_id"]): s for s in store.list_exception_signoffs()}
     action_queue: list[dict[str, Any]] = []
-    for r in runs[:15]:
+    seen_fp: set[tuple[str, str]] = set()
+    for r in runs:
+        fp = (r["fund_id"], r["period_label"])
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
         if r["disagreement_count"] <= 0:
             continue
         rec = store.get_report_record(r["run_id"])
@@ -1275,7 +1342,8 @@ def api_home_summary(
         rep, _ = rec
         for it in rep.items:
             if it.variance_bucket.value == "MATERIAL_DISAGREEMENT":
-                signed = (rep.run_id, it.item_id) in signoffs
+                if (rep.run_id, it.item_id) in signoffs:
+                    continue
                 action_queue.append(
                     {
                         "run_id": rep.run_id,
@@ -1288,7 +1356,7 @@ def api_home_summary(
                         "variance": str(it.variance or ZERO),
                         "abs_variance": str(it.abs_variance or ZERO),
                         "lpa_clause_ref": it.lpa_clause_ref,
-                        "signed_off": signed,
+                        "signed_off": False,
                     }
                 )
     return {

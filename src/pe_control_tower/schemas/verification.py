@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CoverageStatus(str, Enum):
@@ -19,6 +19,7 @@ class BlockingFlag(str, Enum):
     POLICY_JUDGMENT_REQUIRED = "POLICY_JUDGMENT_REQUIRED"
     AMBIGUOUS_MATCH = "AMBIGUOUS_MATCH"
     MISSING_DISCLOSURE = "MISSING_DISCLOSURE"
+    MISSING_PARTNER_NOTICE = "MISSING_PARTNER_NOTICE"
 
 
 class VarianceBucket(str, Enum):
@@ -32,6 +33,13 @@ class AmendmentStatus(str, Enum):
     NOT_APPLICABLE = "NOT_APPLICABLE"
     COMPLETE_VERIFIED = "COMPLETE_VERIFIED"
     PROVISIONAL_UNCONFIRMED_AMENDMENTS = "PROVISIONAL_UNCONFIRMED_AMENDMENTS"
+
+
+class VerificationStatus(str, Enum):
+    VERIFIED = "VERIFIED"
+    DISAGREEMENTS_FOUND = "DISAGREEMENTS_FOUND"
+    INCOMPLETE_MISSING_PARTNERS = "INCOMPLETE_MISSING_PARTNERS"
+    NOT_EVALUATED = "NOT_EVALUATED"
 
 
 class ItemCategory(str, Enum):
@@ -148,7 +156,10 @@ class FeeVerificationReport(BaseModel):
     period_label: str
     currency: str = "USD"
     perspective: str
+    verification_status: VerificationStatus = VerificationStatus.VERIFIED
     amendment_status: AmendmentStatus
+    missing_partner_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     executive_summary: list[str] = Field(default_factory=list)
     disclosure_requests: list[DisclosureRequestItem] = Field(default_factory=list)
     non_reliance_notice: str = (
@@ -166,11 +177,33 @@ class FeeVerificationReport(BaseModel):
     total_reported: Decimal
     total_expected: Decimal
     total_material_variance: Decimal
+    total_abs_material_variance: Decimal = Decimal("0.00")
+    material_variance_by_category: dict[str, Decimal] = Field(default_factory=dict)
     total_rounding_delta: Decimal
     items: list[FeeVerificationItem] = Field(default_factory=list)
     audit_inquiry_letters: list[AuditInquiryLetter] = Field(default_factory=list)
     manifest_sha256: str = ""
     manifest_summary: dict[str, object] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _backfill_abs_material_variance(self) -> "FeeVerificationReport":
+        if (
+            self.total_abs_material_variance == Decimal("0.00")
+            and self.disagreement_count > 0
+            and self.items
+        ):
+            abs_sum = sum(
+                (
+                    i.abs_variance
+                    for i in self.items
+                    if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT
+                    and i.abs_variance is not None
+                ),
+                Decimal("0.00"),
+            )
+            if abs_sum > Decimal("0.00"):
+                self.total_abs_material_variance = abs_sum
+        return self
 
 
 class RuleShapeRequest(BaseModel):

@@ -48,7 +48,7 @@ def test_v05_home_summary_and_deployment_mode_apis(tmp_path: Path):
         mode_res = client.get("/api/system/deployment-mode")
         assert mode_res.status_code == 200
         mode_json = mode_res.json()
-        assert mode_json["version"] == "0.5.0"
+        assert mode_json["version"] == "0.6.0"
         assert mode_json["deployment_mode"] == "SQLITE_LOCAL"
         assert mode_json["local_only"] is True
 

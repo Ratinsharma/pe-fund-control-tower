@@ -67,21 +67,26 @@ def select_template_and_facts(
         else f"Zero material disagreements (rounding delta {csym}{report.total_rounding_delta:,.2f})."
     )
 
-    hyp_summary = "No exact counterfactual driver matched."
+    hyp_summary = (
+        "UNCLASSIFIED — None of the 175 standard LPA error combinations reproduced this variance "
+        "to 0.00. Manual schedule inspection required."
+    )
     if hypotheses:
         exact = [h for h in hypotheses if h.exact_match]
-        top = exact[0] if exact else hypotheses[0]
-        if top.shapley and len(top.shapley.factors) > 1:
-            shares = ", ".join(
-                f"{fid}={csym}{top.shapley.shapley_shares[fid]:,.2f}"
-                for fid in top.shapley.factors
-            )
-            hyp_summary = (
-                f"{top.title} | Shapley split: {shares} | "
-                f"Cross-factor interaction: {csym}{top.shapley.interaction_effect:,.2f}."
-            )
-        else:
-            hyp_summary = f"{top.title} ({top.evidence})"
+        if exact:
+            top = exact[0]
+            tie_note = " [AMBIGUOUS_MATCH: multiple counterfactuals tie]" if top.ambiguous_tie else ""
+            if top.shapley and len(top.shapley.factors) > 1:
+                shares = ", ".join(
+                    f"{fid}={csym}{top.shapley.shapley_shares[fid]:,.2f}"
+                    for fid in top.shapley.factors
+                )
+                hyp_summary = (
+                    f"{top.title}{tie_note} | Shapley split: {shares} | "
+                    f"Cross-factor interaction: {csym}{top.shapley.interaction_effect:,.2f}."
+                )
+            else:
+                hyp_summary = f"{top.title}{tie_note} ({top.evidence})"
 
     gp_letters = (
         "\n\n---\n\n".join(l.body_markdown for l in report.audit_inquiry_letters)

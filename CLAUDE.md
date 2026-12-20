@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-`pe-fund-control-tower` (**Caliper**, `v0.5.0`) is a free, MIT-licensed, local-first, pure-`Decimal` private fund fee, cash-flow, and liquidity workbench (2026 Left-Rail Financial OS) organized around **Five User Jobs**: Intake, Verify, Explain, Forecast, and Control.
+`pe-fund-control-tower` (**Caliper**, `v0.6.0`) is a free, MIT-licensed, local-first, pure-`Decimal` private fund fee & offset verification workbench organized around **Four Views**: Overview, Notice Intake, Exception Triage, and Funds & Audit Ledger.
 
 ## Non-Negotiable Engineering Rules
 
@@ -20,7 +20,7 @@
 
 ## Key Commands
 
-- `pytest -v` — Run full test suite (40 tests).
+- `pytest -v` — Run full test suite (49 tests).
 - `pe-fee-check benchmark --funds 1000` — 1,000-fund synthetic injected-error & false-alarm benchmark.
 - `pe-fee-check demo-sec` — Execute `TZP_2025`, `INSIGHT_2023`, and `EIC_2022` SEC fixtures.
 - `pe-fee-check forecast --case TZP_2025 --cash 15000000` — Lifetime fees & Takahashi–Alexander Next-4Q liquidity forecast.
