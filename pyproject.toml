@@ -33,7 +33,7 @@ pe-mcp = "pe_control_tower.mcp_server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pe_control_tower = ["web/static/*", "fixtures/*"]
+pe_control_tower = ["web/static/*", "web/static/fonts/*", "fixtures/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

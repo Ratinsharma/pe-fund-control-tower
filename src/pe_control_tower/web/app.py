@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import mimetypes
+import re
+import tempfile
+
+mimetypes.add_type("font/woff2", ".woff2")
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from pe_control_tower import __version__
 from pe_control_tower.agents.break_detective import investigate_fee_breaks
 from pe_control_tower.agents.copilot import answer_verification_question
 from pe_control_tower.agents.rule_synthesizer import synthesize_custom_rule
+from pe_control_tower.agents.workbook_explorer import explore_workbook
 from pe_control_tower.config import Settings, get_settings
 from pe_control_tower.core.fee_verifier import build_rule_shape_snippet, verify_fee_notice
 from pe_control_tower.core.money import ZERO, q_cents
@@ -22,6 +28,7 @@ from pe_control_tower.core.pecheck_store import PeCheckStore
 from pe_control_tower.core.waterfall import compute_waterfall_and_hlbv
 from pe_control_tower.data.synthetic_fund import build_synthetic_fund_snapshot
 from pe_control_tower.fixtures.sec_cases import get_sec_fixture, list_sec_fixtures
+from pe_control_tower.importers.excel_csv_importer import import_notice_file
 from pe_control_tower.models.audit import SignOffAction
 from pe_control_tower.pipeline import (
     apply_break_signoff,
@@ -35,8 +42,12 @@ from pe_control_tower.reporting.exception_report import (
     build_fee_exception_excel,
     build_fee_exception_pdf,
 )
+from pe_control_tower.schemas.fee_terms import FeeTermSheet
+from pe_control_tower.schemas.verification import NoticeLineItem
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 app = FastAPI(
     title="PE Fund Control Tower",
@@ -49,7 +60,7 @@ app = FastAPI(
 async def add_security_headers(request: Request, call_next) -> Response:
     response: Response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
         "img-src 'self' data:; object-src 'none'; frame-ancestors 'none';"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -68,6 +79,12 @@ class RuleSynthPayload(BaseModel):
 class CopilotQuestionPayload(BaseModel):
     case_id: str
     question: str
+
+
+class CustomFeeVerifyPayload(BaseModel):
+    term_sheet: dict[str, Any]
+    notice_items: list[dict[str, Any]]
+    save_to_ledger: bool = True
 
 
 @app.get("/")
@@ -137,6 +154,151 @@ def api_verify_sec_case(
         ],
         "excel_url": f"/api/sec-cases/{case_id}/report.xlsx",
         "pdf_url": f"/api/sec-cases/{case_id}/report.pdf",
+    }
+
+
+@app.get("/api/sec-cases/{case_id}/fixture")
+def api_get_sec_fixture(case_id: str) -> dict[str, Any]:
+    try:
+        fx = get_sec_fixture(case_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "meta": {
+            "case_id": fx.case_id,
+            "title": fx.title,
+            "sec_order_ref": fx.sec_order_ref,
+            "order_date": fx.order_date,
+            "returned_to_lps_usd": fx.returned_to_lps_usd,
+            "penalty_usd": fx.penalty_usd,
+            "error_summary": fx.error_summary,
+        },
+        "term_sheet": fx.term_sheet.model_dump(mode="json"),
+        "notice_items": [i.model_dump(mode="json") for i in fx.notice_items],
+    }
+
+
+@app.post("/api/fees/verify-custom")
+def api_verify_custom_fees(
+    payload: CustomFeeVerifyPayload,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    try:
+        terms = FeeTermSheet.model_validate(payload.term_sheet)
+        items = [NoticeLineItem.model_validate(r) for r in payload.notice_items]
+        report = verify_fee_notice(terms, items)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    cfg.ensure_dirs()
+    hypotheses = investigate_fee_breaks(terms, items, report)
+    if payload.save_to_ledger:
+        store = PeCheckStore(cfg.pecheck_db_path)
+        store.save_report(report)
+
+    xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{report.run_id}_exception_report.xlsx"
+    pdf_path = cfg.artifacts_dir / "exception_reports" / f"{report.run_id}_exception_report.pdf"
+    build_fee_exception_excel(report, xlsx_path)
+    build_fee_exception_pdf(report, pdf_path)
+
+    return {
+        "report": report.model_dump(mode="json"),
+        "hypotheses": [
+            {
+                "hypothesis_id": h.hypothesis_id,
+                "title": h.title,
+                "explained_variance": str(h.explained_variance),
+                "exact_match": h.exact_match,
+                "evidence": h.evidence,
+            }
+            for h in hypotheses
+        ],
+        "excel_url": f"/api/runs/{report.run_id}/report.xlsx",
+        "pdf_url": f"/api/runs/{report.run_id}/report.pdf",
+    }
+
+
+def _safe_run_report_path(cfg: Settings, run_id: str, ext: str) -> Path:
+    if not _RUN_ID_RE.match(run_id):
+        raise HTTPException(status_code=400, detail="Invalid run_id")
+    reports_dir = (cfg.artifacts_dir / "exception_reports").resolve()
+    target = (reports_dir / f"{run_id}_exception_report.{ext}").resolve()
+    if target.parent != reports_dir or not target.exists():
+        raise HTTPException(status_code=404, detail=f"Report not found for run {run_id}")
+    return target
+
+
+@app.get("/api/runs/{run_id}/report.xlsx")
+def api_download_run_excel(run_id: str, cfg: Settings = Depends(get_settings)) -> FileResponse:
+    xlsx_path = _safe_run_report_path(cfg, run_id, "xlsx")
+    return FileResponse(
+        xlsx_path,
+        filename=xlsx_path.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.get("/api/runs/{run_id}/report.pdf")
+def api_download_run_pdf(run_id: str, cfg: Settings = Depends(get_settings)) -> FileResponse:
+    pdf_path = _safe_run_report_path(cfg, run_id, "pdf")
+    return FileResponse(
+        pdf_path,
+        filename=pdf_path.name,
+        media_type="application/pdf",
+    )
+
+
+@app.post("/api/workbook/explore-upload")
+async def api_explore_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw_name = Path(file.filename or "notice.csv").name
+    suffix = Path(raw_name).suffix.lower()
+    if suffix not in (".xlsx", ".xlsm", ".csv"):
+        raise HTTPException(status_code=400, detail="Only .xlsx, .xlsm, or .csv files are supported.")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(data) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 10 MB limit.")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir) / raw_name
+        tmp_path.write_bytes(data)
+        try:
+            profile = explore_workbook(tmp_path)
+            imp = import_notice_file(tmp_path, enforce_subtotal_gate=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "profile": {
+            "file_name": profile.file_name,
+            "file_type": profile.file_type,
+            "sheet_names": profile.sheet_names,
+            "primary_sheet": profile.primary_sheet,
+            "detected_format": profile.detected_format,
+            "headers": profile.headers,
+            "row_count": profile.row_count,
+            "suggested_mapping": profile.suggested_mapping,
+            "confidence": profile.confidence,
+        },
+        "import": {
+            "detected_format": imp.detected_format,
+            "stated_subtotal": str(imp.stated_subtotal) if imp.stated_subtotal is not None else None,
+            "computed_subtotal": str(imp.computed_subtotal),
+            "subtotal_tied": imp.subtotal_tied,
+            "warnings": imp.warnings,
+            "items": [it.model_dump(mode="json") for it in imp.items],
+        },
+    }
+
+
+@app.get("/api/audit-ledger")
+def api_audit_ledger(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    return {
+        "runs": store.list_runs(),
+        "audit_log": [e.model_dump(mode="json") for e in load_audit_log(cfg)],
     }
 
 

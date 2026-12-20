@@ -111,5 +111,47 @@ def test_stage_b_fee_api_endpoints(tmp_path: Path):
         r_ask = client.post("/api/copilot/ask", json={"case_id": "TZP_2025", "question": "Why did it break?"})
         assert r_ask.status_code == 200
         assert "120,000.00" in r_ask.json()["answer"]
+
+        # New interactive workbench endpoints
+        r_fx = client.get("/api/sec-cases/TZP_2025/fixture")
+        assert r_fx.status_code == 200
+        fx_body = r_fx.json()
+        assert fx_body["term_sheet"]["fund_id"] == "TZP-SYNTH-2025"
+
+        r_cust = client.post(
+            "/api/fees/verify-custom",
+            json={
+                "term_sheet": fx_body["term_sheet"],
+                "notice_items": fx_body["notice_items"],
+                "save_to_ledger": True,
+            },
+        )
+        assert r_cust.status_code == 200
+        cust_body = r_cust.json()
+        run_id = cust_body["report"]["run_id"]
+        assert cust_body["report"]["total_material_variance"] == "120000.00"
+        assert client.get(f"/api/runs/{run_id}/report.xlsx").status_code == 200
+        assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+        assert client.get("/api/runs/bad!id/report.xlsx").status_code == 400
+
+        csv_bytes = (
+            "item_id,partner_id,partner_name,category,reported_amount,description\n"
+            "L1,LP-01,Pension A,MANAGEMENT_FEE,400000.00,Q2 fee\n"
+            "TOTAL,TOTAL,All Partners,MANAGEMENT_FEE,400000.00,Subtotal\n"
+        ).encode("utf-8")
+        r_up = client.post(
+            "/api/workbook/explore-upload",
+            files={"file": ("notice.csv", csv_bytes, "text/csv")},
+        )
+        assert r_up.status_code == 200
+        up_body = r_up.json()
+        assert up_body["profile"]["confidence"] == "HIGH"
+        assert up_body["import"]["subtotal_tied"] is True
+        assert len(up_body["import"]["items"]) == 1
+
+        r_ledger = client.get("/api/audit-ledger")
+        assert r_ledger.status_code == 200
+        assert len(r_ledger.json()["runs"]) >= 2
+        assert "font-src 'self'" in r_ledger.headers.get("Content-Security-Policy", "")
     finally:
         app.dependency_overrides.clear()
