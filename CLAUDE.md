@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-`pe-fund-control-tower` (**Caliper**, `v0.4.0`) is a free, MIT-licensed, local-first, pure-`Decimal` private fund fee, cash-flow, and liquidity workbench organized around **Five User Jobs**: Intake, Verify, Explain, Forecast, and Control.
+`pe-fund-control-tower` (**Caliper**, `v0.5.0`) is a free, MIT-licensed, local-first, pure-`Decimal` private fund fee, cash-flow, and liquidity workbench (2026 Left-Rail Financial OS) organized around **Five User Jobs**: Intake, Verify, Explain, Forecast, and Control.
 
 ## Non-Negotiable Engineering Rules
 

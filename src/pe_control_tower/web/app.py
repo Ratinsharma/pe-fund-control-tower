@@ -381,9 +381,24 @@ def api_get_run(run_id: str, cfg: Settings = Depends(get_settings)) -> dict[str,
     if not rec:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     report, ts_raw = rec
+    hyps: list[Any] = []
+    if ts_raw:
+        ts_obj = FeeTermSheet.model_validate(ts_raw)
+        n_items = [
+            NoticeLineItem(
+                item_id=i.item_id,
+                partner_id=i.partner_id,
+                category=i.category,
+                reported_amount=i.reported_amount,
+                source_ref=i.source_ref,
+            )
+            for i in report.items
+        ]
+        hyps = investigate_fee_breaks(ts_obj, n_items, report)
     return {
         "report": report.model_dump(mode="json"),
         "term_sheet": ts_raw,
+        "hypotheses": _serialize_hypotheses(hyps),
         "excel_url": f"/api/runs/{run_id}/report.xlsx",
         "pdf_url": f"/api/runs/{run_id}/report.pdf",
     }
@@ -1218,4 +1233,68 @@ def api_record_metric(
         confirmed_breaks=payload.confirmed_breaks,
     )
     return {"status": "recorded"}
+
+
+@app.get("/api/system/deployment-mode")
+def api_system_deployment_mode(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    import os
+
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    mode = "POSTGRES_TEAM_VPC" if db_url.startswith("postgres") else "SQLITE_LOCAL"
+    return {
+        "version": __version__,
+        "deployment_mode": mode,
+        "local_only": cfg.llm_provider == "none",
+        "llm_provider": cfg.llm_provider,
+        "sqlite_path": str(cfg.pecheck_db_path),
+        "workspace_sandbox_dir": str(cfg.workspace_sandbox_dir),
+        "team_collaboration_note": (
+            "Solo Local uses embedded SQLite (.pecheck). Never place live SQLite on a shared "
+            "SMB/OneDrive folder; use deploy/docker-compose.team.yml with PostgreSQL inside your VPC."
+        ),
+    }
+
+
+@app.get("/api/home/summary")
+def api_home_summary(
+    available_cash: str = "15000000.00",
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    rollup = store.get_portfolio_rollup(available_cash=Decimal(available_cash))
+    runs = store.list_runs()
+    signoffs = {(s["run_id"], s["item_id"]): s for s in store.list_exception_signoffs()}
+    action_queue: list[dict[str, Any]] = []
+    for r in runs[:15]:
+        if r["disagreement_count"] <= 0:
+            continue
+        rec = store.get_report_record(r["run_id"])
+        if not rec:
+            continue
+        rep, _ = rec
+        for it in rep.items:
+            if it.variance_bucket.value == "MATERIAL_DISAGREEMENT":
+                signed = (rep.run_id, it.item_id) in signoffs
+                action_queue.append(
+                    {
+                        "run_id": rep.run_id,
+                        "fund_id": rep.fund_id,
+                        "fund_name": rep.fund_name,
+                        "period_label": rep.period_label,
+                        "currency": rep.currency,
+                        "item_id": it.item_id,
+                        "partner_id": it.partner_id,
+                        "variance": str(it.variance or ZERO),
+                        "abs_variance": str(it.abs_variance or ZERO),
+                        "lpa_clause_ref": it.lpa_clause_ref,
+                        "signed_off": signed,
+                    }
+                )
+    return {
+        "rollup": rollup,
+        "action_queue": action_queue[:25],
+        "recent_jobs": store.list_inbox_jobs(limit=10),
+    }
+
 

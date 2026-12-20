@@ -1,0 +1,42 @@
+services:
+  caliper-app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: "postgresql://caliper:caliper_local_secret@postgres:5432/caliper"
+      LLM_PROVIDER: "none"
+      CALIPER_WORKSPACE_DIR: "/app/workspace"
+    volumes:
+      - ./workspace:/app/workspace
+      - ./artifacts:/app/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - caliper_internal
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: caliper
+      POSTGRES_PASSWORD: caliper_local_secret
+      POSTGRES_DB: caliper
+    volumes:
+      - caliper_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U caliper -d caliper"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - caliper_internal
+
+volumes:
+  caliper_pgdata:
+
+networks:
+  caliper_internal:
+    internal: true

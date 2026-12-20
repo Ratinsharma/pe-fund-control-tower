@@ -1,4 +1,4 @@
-# Caliper — PE Fund Control Tower (`v0.4.0`)
+# Caliper — PE Fund Control Tower (`v0.5.0`)
 
 [![CI](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml)
 
@@ -9,6 +9,11 @@
 > **Non-Reliance Oversight Evidence**: Automated mathematical tie-out against user-supplied fee terms. Provided as is under the MIT License without warranty; not an audit, certification, or legal opinion.
 
 ![Caliper Audit Dossier](docs/assets/caliper_dossier.png)
+
+## 2026 Financial OS & Dual-Mode Storage (`v0.5.0`)
+
+- **Left-Rail + 3-Pane Split-Screen Workstation**: Persistent `232px` Left Rail (`Operations`, `Portfolio`, `Governance`), single `52px` Breadcrumb Topbar, **Home** 3-second portfolio verdict, **Synchronized 3-Pane Exception Triage** (`J`/`K` navigation, `E` copy GP letter, Shapley split + Source Provenance + Zero-Digit Copilot), **Drop-Anywhere Global Intake**, **`+ New Fund` 3-Way Wizard Drawer**, and **Pure-SVG Takahashi–Alexander Liquidity & Step-Down Charts**.
+- **Solo Local vs. Self-Hosted Team VPC**: Runs 100% offline with SQLite (`.pecheck`) for solo users, or deploys inside a firm's own VPC with PostgreSQL (`deploy/docker-compose.team.yml`) for concurrent team Four-Eyes workflows without sharing live SQLite over network drives.
 
 ## Organized Around Five User Jobs
 
