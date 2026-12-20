@@ -153,5 +153,12 @@ def test_stage_b_fee_api_endpoints(tmp_path: Path):
         assert r_ledger.status_code == 200
         assert len(r_ledger.json()["runs"]) >= 2
         assert "font-src 'self'" in r_ledger.headers.get("Content-Security-Policy", "")
+
+        r_orch = client.post("/api/orchestrate/run", json={"case_id": "TZP_2025", "prompt": "Why did it break?"})
+        assert r_orch.status_code == 200
+        orch = r_orch.json()
+        assert len(orch["steps"]) == 4
+        assert orch["report"]["total_material_variance"] == "120000.00"
+        assert orch["report"]["manifest_sha256"]
     finally:
         app.dependency_overrides.clear()
