@@ -14,3 +14,4 @@ venv/
 *.db
 .DS_Store
 Thumbs.db
+council-audit-*.md
