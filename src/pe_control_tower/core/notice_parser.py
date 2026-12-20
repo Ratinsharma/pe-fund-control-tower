@@ -13,10 +13,97 @@ from pe_control_tower.core.money import ZERO, q_cents
 from pe_control_tower.models.events import ExtractedNotice, FieldCitation
 
 _MONEY_RE = re.compile(r"\$([0-9,]+\.[0-9]{2})")
+_MULTI_MONEY_RE = re.compile(r"([$€£])\s*([0-9][0-9,]*(?:[.,][0-9]{2}))")
 _PARTNER_ID_RE = re.compile(r"\b((?:GP|LP)-\d{2})\b")
 _NOTICE_ID_RE = re.compile(r"Notice ID:\s*([A-Za-z0-9_-]+)")
 _DATE_RE = re.compile(r"Notice Date:\s*(\d{4}-\d{2}-\d{2})")
 _DUE_RE = re.compile(r"(?:Due|Value) Date:\s*(\d{4}-\d{2}-\d{2})")
+
+
+def _infer_line_category(line_upper: str, default_cat: str) -> str:
+    if "EQUALIZATION" in line_upper and "INTEREST" in line_upper:
+        return "EQUALIZATION_INTEREST"
+    if "EQUALIZATION" in line_upper:
+        return "EQUALIZATION_PRINCIPAL"
+    if "RECALLABLE" in line_upper:
+        return "RECALLABLE_DISTRIBUTION"
+    if "DISTRIBUTION" in line_upper:
+        return "DISTRIBUTION"
+    if "OFFSET" in line_upper:
+        return "FEE_OFFSET"
+    if "MANAGEMENT FEE" in line_upper or "MGMT FEE" in line_upper:
+        return "MANAGEMENT_FEE"
+    if "CAPITAL CALL" in line_upper or "CALL" in line_upper:
+        return "CAPITAL_CALL"
+    return default_cat
+
+
+def extract_staged_pdf_notice(pdf_path: Path) -> dict[str, object]:
+    """Extract PDF notice lines with page & verbatim quote for mandatory user confirmation."""
+    from pe_control_tower.schemas.verification import ItemCategory, StagedPdfLineItem
+
+    doc = fitz.open(str(pdf_path))
+    staged: list[StagedPdfLineItem] = []
+    warnings: list[str] = []
+    full_lines: list[tuple[int, int, str]] = []
+
+    for page_idx, page in enumerate(doc, start=1):
+        text = page.get_text("text")
+        for line_idx, raw_line in enumerate(text.splitlines(), start=1):
+            line = raw_line.strip()
+            if line:
+                full_lines.append((page_idx, line_idx, line))
+
+    joined_upper = "\n".join(l for _, _, l in full_lines).upper()
+    default_cat = "CAPITAL_CALL"
+    if "MANAGEMENT FEE" in joined_upper:
+        default_cat = "MANAGEMENT_FEE"
+    elif "RECALLABLE" in joined_upper:
+        default_cat = "RECALLABLE_DISTRIBUTION"
+    elif "DISTRIBUTION" in joined_upper:
+        default_cat = "DISTRIBUTION"
+
+    curr_map = {"$": "USD", "€": "EUR", "£": "GBP"}
+    idx_counter = 1
+    for page_idx, line_idx, line in full_lines:
+        m_pid = _PARTNER_ID_RE.search(line)
+        if not m_pid:
+            continue
+        pid = m_pid.group(1)
+        matches = _MULTI_MONEY_RE.findall(line)
+        if not matches:
+            continue
+        sym, raw_num = matches[-1]
+        norm_num = raw_num.replace(",", "")
+        amt = q_cents(Decimal(norm_num))
+        cat_str = _infer_line_category(line.upper(), default_cat)
+        val_in_quote = raw_num in line
+        staged.append(
+            StagedPdfLineItem(
+                item_id=f"PDF-{idx_counter:03d}",
+                partner_id=pid,
+                category=ItemCategory(cat_str),
+                reported_amount=amt,
+                currency=curr_map.get(sym, "USD"),
+                page_number=page_idx,
+                line_number=line_idx,
+                verbatim_quote=line[:220],
+                value_in_quote_verified=val_in_quote,
+                confirmed_by_user=False,
+            )
+        )
+        idx_counter += 1
+
+    if not staged:
+        warnings.append("No partner-level monetary rows matched in PDF; use Excel/CSV fallback.")
+
+    return {
+        "file_name": pdf_path.name,
+        "page_count": len(doc),
+        "staged_items": [s.model_dump(mode="json") for s in staged],
+        "requires_user_confirmation": True,
+        "advisory_warnings": warnings,
+    }
 
 
 def extract_notice_from_pdf(pdf_path: Path) -> ExtractedNotice:

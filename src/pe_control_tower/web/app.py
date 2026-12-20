@@ -15,7 +15,7 @@ import openpyxl
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from pe_control_tower import __version__
 from pe_control_tower.agents.break_detective import investigate_fee_breaks
@@ -165,6 +165,32 @@ def api_get_sec_fixture(case_id: str) -> dict[str, Any]:
     }
 
 
+def _serialize_hypotheses(hypotheses: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "hypothesis_id": h.hypothesis_id,
+            "title": h.title,
+            "explained_variance": str(h.explained_variance),
+            "exact_match": h.exact_match,
+            "evidence": h.evidence,
+            "factor_count": getattr(h, "factor_count", 1),
+            "ambiguous_tie": getattr(h, "ambiguous_tie", False),
+            "shapley": (
+                {
+                    "total": str(h.shapley.total_coalition_effect),
+                    "shares": {k: str(v) for k, v in h.shapley.shapley_shares.items()},
+                    "standalone": {k: str(v) for k, v in h.shapley.standalone_effects.items()},
+                    "interaction_effect": str(h.shapley.interaction_effect),
+                    "residual": str(h.shapley.residual),
+                }
+                if getattr(h, "shapley", None) is not None
+                else None
+            ),
+        }
+        for h in hypotheses
+    ]
+
+
 @app.post("/api/sec-cases/{case_id}/verify")
 def api_verify_sec_case(
     case_id: str,
@@ -189,16 +215,7 @@ def api_verify_sec_case(
 
     return {
         "report": report.model_dump(mode="json"),
-        "hypotheses": [
-            {
-                "hypothesis_id": h.hypothesis_id,
-                "title": h.title,
-                "explained_variance": str(h.explained_variance),
-                "exact_match": h.exact_match,
-                "evidence": h.evidence,
-            }
-            for h in hypotheses
-        ],
+        "hypotheses": _serialize_hypotheses(hypotheses),
         "excel_url": f"/api/sec-cases/{case_id}/report.xlsx",
         "pdf_url": f"/api/sec-cases/{case_id}/report.pdf",
     }
@@ -229,16 +246,7 @@ def api_verify_custom_fees(
 
     return {
         "report": report.model_dump(mode="json"),
-        "hypotheses": [
-            {
-                "hypothesis_id": h.hypothesis_id,
-                "title": h.title,
-                "explained_variance": str(h.explained_variance),
-                "exact_match": h.exact_match,
-                "evidence": h.evidence,
-            }
-            for h in hypotheses
-        ],
+        "hypotheses": _serialize_hypotheses(hypotheses),
         "excel_url": f"/api/runs/{report.run_id}/report.xlsx",
         "pdf_url": f"/api/runs/{report.run_id}/report.pdf",
     }
@@ -575,16 +583,6 @@ def api_synthesize_rule(payload: RuleSynthPayload) -> dict[str, Any]:
     }
 
 
-@app.post("/api/copilot/ask")
-def api_copilot_ask(payload: CopilotQuestionPayload) -> dict[str, str]:
-    try:
-        fx = get_sec_fixture(payload.case_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    report = verify_fee_notice(fx.term_sheet, fx.notice_items)
-    return {"answer": answer_verification_question(report, payload.question)}
-
-
 @app.get("/api/procurement/bundle.zip")
 def api_download_procurement_zip(cfg: Settings = Depends(get_settings)) -> FileResponse:
     cfg.ensure_dirs()
@@ -820,17 +818,404 @@ def api_orchestrate_run(
         "total_duration_ms": round(sum(s["duration_ms"] for s in steps), 2),
         "steps": steps,
         "report": report.model_dump(mode="json"),
-        "hypotheses": [
-            {
-                "hypothesis_id": h.hypothesis_id,
-                "title": h.title,
-                "explained_variance": str(h.explained_variance),
-                "exact_match": h.exact_match,
-                "evidence": h.evidence,
-            }
-            for h in hypotheses
-        ],
+        "hypotheses": _serialize_hypotheses(hypotheses),
         "copilot_summary": copilot_summary,
         "excel_url": f"/api/sec-cases/{fx.case_id}/report.xlsx",
         "pdf_url": f"/api/sec-cases/{fx.case_id}/report.pdf",
     }
+
+
+# =========================================================================
+# Caliper v0.4.0 Five-Job Endpoints (Intake, Explain, Forecast, Control)
+# =========================================================================
+
+
+class TemplateBuildPayload(BaseModel):
+    fund_id: str = "ILPA-FUND-I"
+    fund_name: str = "Sample Buyout Fund I, L.P."
+    currency: str = "USD"
+    total_commitment: str = "100000000.00"
+    perspective: str = "LP_ONLY"
+
+
+class InferTermsPayload(BaseModel):
+    fund_id: str = "INFERRED-FUND"
+    fund_name: str = "Inferred Private Fund, L.P."
+    currency: str = "USD"
+    partners: list[dict[str, Any]] = Field(default_factory=list)
+    historical_notices: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LpaExtractTextPayload(BaseModel):
+    lpa_text: str
+
+
+class CopilotAskPayload(BaseModel):
+    question: str
+    report: dict[str, Any] | None = None
+    term_sheet: dict[str, Any] | None = None
+    case_id: str | None = None
+
+
+class ForecastRunPayload(BaseModel):
+    term_sheet: dict[str, Any]
+    starting_unfunded: str | None = None
+    starting_nav: str | None = None
+    current_quarter: int = 5
+    fund_term_years: int = 10
+    annual_rc: str = "0.28"
+    annual_growth: str = "0.12"
+    annual_yield: str = "0.04"
+    bow_factor: str = "2.5"
+    available_cash: str = "15000000.00"
+    historical_observations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ExceptionSignoffPayload(BaseModel):
+    run_id: str
+    item_id: str
+    fund_id: str
+    status: str = "APPROVED"
+    preparer: str = "caliper-engine"
+    reviewer: str
+    note: str = ""
+
+
+class LocalMetricPayload(BaseModel):
+    event_type: str
+    fund_id: str = ""
+    elapsed_seconds: int = 0
+    manual_baseline_minutes: int = 45
+    confirmed_breaks: int = 0
+
+
+@app.get("/api/templates")
+def api_list_templates() -> dict[str, Any]:
+    from pe_control_tower.core.lpa_templates import list_lpa_templates
+
+    return {"templates": list_lpa_templates()}
+
+
+@app.post("/api/templates/{template_id}/build")
+def api_build_template(template_id: str, payload: TemplateBuildPayload) -> dict[str, Any]:
+    from pe_control_tower.core.lpa_templates import build_term_sheet_from_template
+    from pe_control_tower.schemas.fee_terms import VerificationPerspective
+
+    try:
+        persp = VerificationPerspective(payload.perspective)
+        ts = build_term_sheet_from_template(
+            template_id,
+            fund_id=payload.fund_id,
+            fund_name=payload.fund_name,
+            currency=payload.currency,
+            total_commitment=Decimal(payload.total_commitment),
+            perspective=persp,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"term_sheet": ts.model_dump(mode="json")}
+
+
+@app.post("/api/intake/infer-terms")
+def api_infer_terms(payload: InferTermsPayload) -> dict[str, Any]:
+    from datetime import date as dt_date
+    from pe_control_tower.core.term_inferrer import (
+        HistoricalQuarterNotice,
+        infer_terms_from_past_notices,
+    )
+    from pe_control_tower.schemas.fee_terms import PartnerFeeOverride
+
+    try:
+        partners = [PartnerFeeOverride.model_validate(p) for p in payload.partners]
+        notices = [
+            HistoricalQuarterNotice(
+                period_label=n["period_label"],
+                period_start=dt_date.fromisoformat(n["period_start"]),
+                period_end=dt_date.fromisoformat(n["period_end"]),
+                invested_capital=Decimal(str(n["invested_capital"])),
+                reported_fees_by_partner={
+                    k: Decimal(str(v)) for k, v in n["reported_fees_by_partner"].items()
+                },
+                disclosed_offset_pool=Decimal(str(n.get("disclosed_offset_pool", "0.00"))),
+            )
+            for n in payload.historical_notices
+        ]
+        res = infer_terms_from_past_notices(
+            notices,
+            partners,
+            fund_id=payload.fund_id,
+            fund_name=payload.fund_name,
+            currency=payload.currency,
+        )
+    except (ValueError, KeyError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "term_sheet": res.inferred_term_sheet.model_dump(mode="json"),
+        "blocking_flags": [f.value for f in res.blocking_flags],
+        "ambiguity_note": res.ambiguity_note,
+        "tying_count": len(res.tying_candidates),
+        "quarter_residuals": res.quarter_residuals,
+    }
+
+
+@app.get("/api/lpa/samples/{case_id}")
+def api_sample_lpa(case_id: str) -> dict[str, str]:
+    from pe_control_tower.fixtures.lpa_documents import get_sample_lpa_text
+
+    try:
+        return {"case_id": case_id.upper(), "lpa_text": get_sample_lpa_text(case_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/lpa/extract")
+def api_extract_lpa(payload: LpaExtractTextPayload) -> dict[str, Any]:
+    from pe_control_tower.agents.lpa_extractor import extract_lpa_terms
+
+    draft = extract_lpa_terms(payload.lpa_text)
+    return draft.model_dump(mode="json")
+
+
+@app.post("/api/intake/pdf-stage")
+async def api_stage_pdf_notice(file: UploadFile = File(...)) -> dict[str, Any]:
+    from pe_control_tower.core.notice_parser import extract_staged_pdf_notice
+
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=422, detail="Upload a .pdf notice file.")
+    raw = await file.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / Path(file.filename).name
+        p.write_bytes(raw)
+        return extract_staged_pdf_notice(p)
+
+
+@app.post("/api/copilot/ask")
+def api_copilot_ask(payload: CopilotAskPayload) -> dict[str, Any]:
+    from pe_control_tower.agents.copilot import select_template_and_facts
+    from pe_control_tower.schemas.verification import FeeVerificationReport
+
+    hyps = []
+    if payload.report is not None:
+        rep = FeeVerificationReport.model_validate(payload.report)
+        if payload.term_sheet:
+            ts = FeeTermSheet.model_validate(payload.term_sheet)
+            items = [
+                NoticeLineItem(
+                    item_id=i.item_id,
+                    partner_id=i.partner_id,
+                    category=i.category,
+                    reported_amount=i.reported_amount,
+                    source_ref=i.source_ref,
+                )
+                for i in rep.items
+            ]
+            hyps = investigate_fee_breaks(ts, items, rep)
+    elif payload.case_id:
+        try:
+            fx = get_sec_fixture(payload.case_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        rep = verify_fee_notice(fx.term_sheet, fx.notice_items)
+        hyps = investigate_fee_breaks(fx.term_sheet, fx.notice_items, rep)
+    else:
+        raise HTTPException(status_code=422, detail="Provide either report or case_id.")
+
+    res = select_template_and_facts(rep, payload.question, hypotheses=hyps)
+    return {
+        "template_id": res.template_id,
+        "selected_fact_ids": res.selected_fact_ids,
+        "answer": res.rendered_answer,
+        "zero_digit_template_verified": res.zero_digit_template_verified,
+    }
+
+
+@app.post("/api/forecast/run")
+def api_forecast_run(payload: ForecastRunPayload) -> dict[str, Any]:
+    from pe_control_tower.core.forecast import (
+        HistoricalQuarterObservation,
+        build_portfolio_liquidity_view,
+        forecast_lifetime_fees,
+        forecast_takahashi_alexander,
+    )
+    from pe_control_tower.core.money import ZERO, D, q_cents
+
+    try:
+        ts = FeeTermSheet.model_validate(payload.term_sheet)
+        comm = sum((p.commitment_usd for p in ts.partners), ZERO)
+        unf = q_cents(D(payload.starting_unfunded)) if payload.starting_unfunded else q_cents(comm * Decimal("0.45"))
+        nav = q_cents(D(payload.starting_nav)) if payload.starting_nav else q_cents(comm * Decimal("0.60"))
+        hist = [
+            HistoricalQuarterObservation(
+                quarter_index=int(h["quarter_index"]),
+                quarter_label=str(h["quarter_label"]),
+                starting_unfunded=D(str(h["starting_unfunded"])),
+                starting_nav=D(str(h["starting_nav"])),
+                actual_call=D(str(h["actual_call"])),
+                actual_distribution=D(str(h["actual_distribution"])),
+                actual_ending_nav=D(str(h["actual_ending_nav"])),
+            )
+            for h in payload.historical_observations
+        ]
+        fee_fc = forecast_lifetime_fees(ts, fund_term_years=payload.fund_term_years)
+        cf_fc = forecast_takahashi_alexander(
+            ts,
+            starting_unfunded=unf,
+            starting_nav=nav,
+            current_quarter=payload.current_quarter,
+            fund_term_years=payload.fund_term_years,
+            annual_rc=D(payload.annual_rc),
+            annual_growth=D(payload.annual_growth),
+            annual_yield=D(payload.annual_yield),
+            bow_factor=D(payload.bow_factor),
+            historical_observations=hist,
+        )
+        liq = build_portfolio_liquidity_view([cf_fc], available_cash=q_cents(D(payload.available_cash)))
+    except (ValueError, KeyError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "fee_forecast": {
+            "fund_id": fee_fc.fund_id,
+            "currency": fee_fc.currency,
+            "total_gross_fees": str(fee_fc.total_gross_fees),
+            "total_expected_offsets": str(fee_fc.total_expected_offsets),
+            "total_net_fees": str(fee_fc.total_net_fees),
+            "lp_fee_drag_pct": str(fee_fc.lp_fee_drag_pct),
+            "quarters": [
+                {
+                    "quarter_index": q.quarter_index,
+                    "quarter_label": q.quarter_label,
+                    "phase": q.phase,
+                    "gross_fee": str(q.gross_fee),
+                    "expected_offset": str(q.expected_offset),
+                    "net_fee": str(q.net_fee),
+                    "cumulative_net_fee": str(q.cumulative_net_fee),
+                }
+                for q in fee_fc.quarters
+            ],
+        },
+        "cashflow_forecast": {
+            "next_4q_calls_low": str(cf_fc.next_4q_calls_low),
+            "next_4q_calls_base": str(cf_fc.next_4q_calls_base),
+            "next_4q_calls_high": str(cf_fc.next_4q_calls_high),
+            "next_4q_distributions_base": str(cf_fc.next_4q_distributions_base),
+            "assumptions": cf_fc.assumptions,
+            "backtest_summary": cf_fc.backtest_summary,
+            "base_band": [
+                {
+                    "quarter_label": pt.quarter_label,
+                    "call_amount": str(pt.call_amount),
+                    "distribution_amount": str(pt.distribution_amount),
+                    "management_fee": str(pt.management_fee),
+                    "ending_unfunded": str(pt.ending_unfunded),
+                    "ending_nav": str(pt.ending_nav),
+                }
+                for pt in cf_fc.base_band[:8]
+            ],
+        },
+        "liquidity_view": liq,
+    }
+
+
+@app.get("/api/portfolio/rollup")
+def api_portfolio_rollup(
+    available_cash: str = "15000000.00",
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    return store.get_portfolio_rollup(available_cash=Decimal(available_cash))
+
+
+@app.post("/api/control/batch-run")
+async def api_control_batch_run(
+    files: list[UploadFile] = File(default=[]),
+    demo: bool = False,
+    force: bool = False,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    from pe_control_tower.automation.inbox_runner import run_inbox_batch
+
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    batch_dir = cfg.artifacts_dir / "batch_inbox_staging"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    outbox_dir = cfg.artifacts_dir / "batch_outbox"
+    staged_paths: list[Path] = []
+
+    if demo or not files:
+        import openpyxl
+
+        for cid, fname in [("TZP_2025", "TZP_SYNTH_2025_Q2.xlsx"), ("INSIGHT_2023", "INSIGHT_SYNTH_2023_Q2.xlsx")]:
+            fx = get_sec_fixture(cid)
+            p = batch_dir / fname
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "Notice"
+            ws.append(["item_id", "partner_id", "category", "reported_amount"])
+            for it in fx.notice_items:
+                ws.append([it.item_id, it.partner_id, it.category.value, str(it.reported_amount)])
+            wb.save(p)
+            staged_paths.append(p)
+        q_p = batch_dir / "UNKNOWN_GP_CORRUPT_NOTICE.csv"
+        q_p.write_text("bad_col1,bad_col2\nfoo,bar\n", encoding="utf-8")
+        staged_paths.append(q_p)
+    else:
+        for uf in files:
+            if not uf.filename:
+                continue
+            dest = batch_dir / Path(uf.filename).name
+            dest.write_bytes(await uf.read())
+            staged_paths.append(dest)
+
+    return run_inbox_batch(staged_paths, store, outbox_dir, force=force)
+
+
+@app.get("/api/control/jobs")
+def api_control_jobs(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    return {
+        "jobs": store.list_inbox_jobs(),
+        "signoffs": store.list_exception_signoffs(),
+    }
+
+
+@app.post("/api/control/signoff")
+def api_control_signoff(
+    payload: ExceptionSignoffPayload,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    try:
+        rec = store.record_exception_signoff(
+            run_id=payload.run_id,
+            item_id=payload.item_id,
+            fund_id=payload.fund_id,
+            status=payload.status,
+            preparer=payload.preparer,
+            reviewer=payload.reviewer,
+            note=payload.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"signoff": rec}
+
+
+@app.post("/api/metrics/timer")
+def api_record_metric(
+    payload: LocalMetricPayload,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    cfg.ensure_dirs()
+    store = PeCheckStore(cfg.pecheck_db_path)
+    store.record_local_metric(
+        event_type=payload.event_type,
+        fund_id=payload.fund_id,
+        elapsed_seconds=payload.elapsed_seconds,
+        manual_baseline_minutes=payload.manual_baseline_minutes,
+        confirmed_breaks=payload.confirmed_breaks,
+    )
+    return {"status": "recorded"}
+

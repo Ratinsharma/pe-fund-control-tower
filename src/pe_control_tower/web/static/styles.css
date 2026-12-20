@@ -185,7 +185,7 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-md);
 }
 
-.island-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.island-brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .caliper-mark {
   width: 34px; height: 34px; border-radius: 10px;
   background: var(--accent); color: #ffffff;
@@ -196,15 +196,15 @@ body {
 .brand-sub { font-size: 11px; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
 
 .island-nav {
-  display: flex; align-items: center; gap: 4px;
-  background: var(--surface-subtle); padding: 4px;
+  display: flex; align-items: center; gap: 2px;
+  background: var(--surface-subtle); padding: 3px;
   border-radius: 11px; border: 1px solid var(--border);
 }
 .island-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px; border-radius: 8px; border: 0; background: transparent;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 8px; border-radius: 8px; border: 0; background: transparent;
   color: var(--text-secondary); font-family: var(--font-sans);
-  font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
   transition: background-color 160ms var(--ease-spring), color 160ms var(--ease-spring);
 }
 .island-tab:hover { color: var(--text); }
@@ -212,7 +212,7 @@ body {
 .island-tab.active .tab-icon { color: var(--accent); }
 .tab-icon { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; }
 
-.island-actions { display: flex; align-items: center; gap: 6px; }
+.island-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .local-badge-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 5px 10px; border-radius: 999px;
@@ -524,4 +524,30 @@ th.num { text-align: right; }
   .no-print { display: none !important; }
   body { background: #ffffff !important; color: #000000 !important; }
   .bezel-shell, .bezel-core { border: 1px solid #cbd5e1 !important; box-shadow: none !important; padding: 10px !important; }
+}
+
+/* Caliper v0.4.0 Five-Job Additions */
+.fast-setup-bar {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.fast-setup-group { display: flex; flex-direction: column; gap: 8px; }
+.inline-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lpa-draft-box { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.lpa-draft-box textarea {
+  width: 100%; margin-top: 8px; padding: 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-family: var(--font-mono); font-size: 12px; resize: vertical;
+}
+.kpi-grid-4 {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+}
+.inline-field { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.inline-field input { width: 140px; }
+.shapley-box { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+@media (max-width: 900px) {
+  .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -32,6 +32,14 @@
           <span class="tab-icon" data-icon="calculator"></span>
           <span>Verify Fees</span>
         </button>
+        <button class="island-tab" data-view="forecastView" type="button">
+          <span class="tab-icon" data-icon="layers"></span>
+          <span>Forecast &amp; Liquidity</span>
+        </button>
+        <button class="island-tab" data-view="controlView" type="button">
+          <span class="tab-icon" data-icon="journal"></span>
+          <span>Control &amp; Inbox</span>
+        </button>
         <button class="island-tab" data-view="ruleView" type="button">
           <span class="tab-icon" data-icon="branch"></span>
           <span>Rule Studio</span>
@@ -168,6 +176,17 @@
                 </div>
                 <div id="rawPreviewWrap" class="table-wrap top-gap"></div>
               </div>
+
+              <div id="pdfConfirmBox" class="mapper-controls hidden">
+                <div class="sub-block-head">
+                  <div>
+                    <h3 class="sub-title">PDF Extraction Confirmation (Page &amp; Verbatim Quote)</h3>
+                    <span class="section-hint">Confirm each extracted line item against its PDF quote before verification</span>
+                  </div>
+                  <button id="confirmPdfLinesBtn" class="btn btn-primary btn-sm" type="button">Confirm Selected &amp; Load Step 2</button>
+                </div>
+                <div id="pdfStagedTable" class="table-wrap"></div>
+              </div>
             </div>
           </div>
 
@@ -194,6 +213,32 @@
                 <button id="saveFundBtn" class="btn btn-secondary btn-sm" type="button">Save to My Funds</button>
                 <button id="verifyStep2Btn" class="btn btn-primary btn-sm" type="button">Run Pure-Decimal Verification</button>
               </div>
+            </div>
+
+            <div class="fast-setup-bar">
+              <div class="fast-setup-group">
+                <label for="ilpaTemplateSelect" class="section-eyebrow">3-Way Fast Setup (&lt; 30m)</label>
+                <div class="inline-controls">
+                  <select id="ilpaTemplateSelect"></select>
+                  <button id="applyTemplateBtn" class="btn btn-secondary btn-sm" type="button">Load ILPA Template</button>
+                  <button id="inferDemoTermsBtn" class="btn btn-secondary btn-sm" type="button">Infer from 4 Notices</button>
+                  <button id="toggleLpaDraftBtn" class="btn btn-secondary btn-sm" type="button">Draft from LPA Text</button>
+                </div>
+              </div>
+              <div id="lpaDraftDrawer" class="lpa-draft-box hidden">
+                <div class="sub-block-head">
+                  <span class="panel-label">Optional LPA Draft Extractor (Value-in-Quote Verified)</span>
+                  <div class="inline-controls">
+                    <button id="loadSampleLpaBtn" class="mini-action" type="button">Load TZP Sample LPA</button>
+                    <button id="extractLpaBtn" class="btn btn-primary btn-sm" type="button">Extract &amp; Verify Quotes</button>
+                    <button id="applyLpaDraftBtn" class="btn btn-secondary btn-sm hidden" type="button">Apply Verified Citations</button>
+                  </div>
+                </div>
+                <textarea id="lpaRawTextarea" rows="4" placeholder="Paste LPA fee &amp; offset clauses here..."></textarea>
+                <div id="lpaWarningsWrap" class="top-gap"></div>
+                <div id="lpaCitationsWrap" class="table-wrap top-gap"></div>
+              </div>
+              <div id="inferSummaryBox" class="info-callout hidden"></div>
             </div>
 
             <form id="lpaForm" class="term-form">
@@ -621,9 +666,82 @@
       </div>
     </section>
 
+    <!-- VIEW 5: Job 4 — Forecast & Liquidity (Takahashi-Alexander + Lifetime Fees) -->
+    <section id="forecastView" class="view">
+      <div class="bezel-shell">
+        <div class="bezel-core">
+          <div class="dossier-header">
+            <div>
+              <h2 class="dossier-title">Fee Forecast &amp; Portfolio Liquidity (Takahashi–Alexander)</h2>
+              <p class="pane-sub">Pure-Decimal quarterly lifetime fee projection and Low / Base / High call bands calibrated to the active fund's term sheet.</p>
+            </div>
+            <div class="dossier-actions">
+              <div class="field inline-field">
+                <label for="fcCashBuffer">Available Cash Buffer</label>
+                <input id="fcCashBuffer" type="text" class="mono" value="15000000.00" />
+              </div>
+              <button id="runForecastBtn" class="btn btn-primary btn-sm" type="button">Run Forecast</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid-4 top-gap" id="forecastKpis"></div>
+
+          <div class="two-col-detail top-gap">
+            <div>
+              <h3 class="sub-title">Takahashi–Alexander Cash-Flow &amp; Liquidity (Next 8Q Base)</h3>
+              <div id="fcCashflowTable" class="table-wrap top-gap"></div>
+            </div>
+            <div>
+              <h3 class="sub-title">Quarterly Lifetime Fee Projection (First 8Q)</h3>
+              <div id="fcFeeTable" class="table-wrap top-gap"></div>
+            </div>
+          </div>
+
+          <div id="fcAssumptionsBox" class="info-callout top-gap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 6: Job 5 — Control, Batch Inbox & Portfolio Roll-Up -->
+    <section id="controlView" class="view">
+      <div class="bezel-shell">
+        <div class="bezel-core">
+          <div class="dossier-header">
+            <div>
+              <h2 class="dossier-title">Batch Inbox, Portfolio Roll-Up &amp; Exception Register</h2>
+              <p class="pane-sub">SHA-256 deduplicated notice inbox, quarantine routing for unmatched files, and Four-Eyes (Maker != Checker) exception sign-off.</p>
+            </div>
+            <div class="dossier-actions">
+              <input id="batchFilesInput" type="file" multiple accept=".xlsx,.xlsm,.csv" class="hidden" />
+              <label for="batchFilesInput" class="btn btn-secondary btn-sm">Upload Notice Batch</label>
+              <button id="runBatchDemoBtn" class="btn btn-primary btn-sm" type="button">Run 3-File FoF Batch Demo</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid-4 top-gap" id="portfolioRollupKpis"></div>
+
+          <div class="sub-block top-gap">
+            <h3 class="sub-title">Batch Inbox Jobs (SHA-256 Idempotent)</h3>
+            <div id="batchJobsTable" class="table-wrap top-gap"></div>
+          </div>
+
+          <div class="sub-block top-gap">
+            <div class="sub-block-head">
+              <h3 class="sub-title">Four-Eyes Exception Sign-Off Register</h3>
+              <div class="inline-controls">
+                <input id="ctrlReviewerInput" type="text" value="LP_Analyst_2" placeholder="Reviewer ID" />
+                <button id="signoffActiveBreakBtn" class="btn btn-secondary btn-sm" type="button">Sign Off Active Break</button>
+              </div>
+            </div>
+            <div id="controlSignoffsTable" class="table-wrap top-gap"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <footer class="workspace-footer">
-      <span><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.</span>
-      <span class="mono muted-text">Caliper v0.3.0 · 28-Digit Decimal · MIT Open Core</span>
+      <span><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied fee terms. MIT Open Source, provided as is without warranty.</span>
+      <span class="mono muted-text">Caliper v0.4.0 · 28-Digit Decimal · MIT Open Core</span>
     </footer>
   </main>
 

@@ -13,6 +13,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+from pe_control_tower.core.capital import compute_unfunded_commitment
 from pe_control_tower.core.manifest import RunManifest
 from pe_control_tower.core.money import (
     ZERO,
@@ -398,23 +399,95 @@ def verify_fee_notice(
         key = (it.partner_id, it.category, it.deal_id)
         seen_keys[key] = seen_keys.get(key, 0) + 1
 
-    call_totals_by_deal: dict[str, Decimal] = {}
+    event_totals: dict[tuple[ItemCategory, str], Decimal] = {}
     for it in notice_items:
-        if it.category == ItemCategory.CAPITAL_CALL:
-            call_totals_by_deal[it.deal_id] = call_totals_by_deal.get(it.deal_id, ZERO) + D(
-                it.reported_amount
-            )
+        if it.category in (
+            ItemCategory.CAPITAL_CALL,
+            ItemCategory.DISTRIBUTION,
+            ItemCategory.RECALLABLE_DISTRIBUTION,
+        ):
+            k = (it.category, it.deal_id)
+            event_totals[k] = event_totals.get(k, ZERO) + D(it.reported_amount)
 
-    call_expected_map: dict[tuple[str, str], Decimal] = {}
-    for deal_id, total_call in call_totals_by_deal.items():
+    event_expected_map: dict[tuple[ItemCategory, str, str], Decimal] = {}
+    event_proof_map: dict[tuple[ItemCategory, str, str], CalculationProof] = {}
+    for (cat, deal_id), total_amt in event_totals.items():
         deal_weights: dict[str, Decimal] = {
             p.partner_id: (ZERO if (deal_id and deal_id in p.excused_deal_ids) else p.commitment_usd)
             for p in terms.partners
         }
-        if sum(deal_weights.values(), ZERO) > ZERO:
-            alloc = largest_remainder_allocate(total_call, deal_weights)
+        w_sum = sum(deal_weights.values(), ZERO)
+        if w_sum > ZERO and total_amt >= ZERO:
+            alloc = largest_remainder_allocate(total_amt, deal_weights)
             for pid, amt in alloc.items():
-                call_expected_map[(deal_id, pid)] = amt
+                p_obj = partner_map[pid]
+                expected_val = amt
+                extra_note = ""
+                if cat == ItemCategory.CAPITAL_CALL and (
+                    p_obj.itd_contributions > ZERO or p_obj.itd_recallable_distributions > ZERO
+                ):
+                    unfunded = compute_unfunded_commitment(
+                        p_obj.commitment_usd,
+                        p_obj.itd_contributions,
+                        p_obj.itd_recallable_distributions,
+                    )
+                    if expected_val > unfunded:
+                        extra_note = f" | Unfunded Cap Applied: {csym}{unfunded:,.2f} (ITD Recallable Restored: {csym}{p_obj.itd_recallable_distributions:,.2f})"
+                        expected_val = unfunded
+                event_expected_map[(cat, deal_id, pid)] = expected_val
+                share_ratio = (deal_weights[pid] / w_sum) if w_sum > ZERO else ZERO
+                steps = [
+                    f"Event Pool ({cat.value}, Deal '{deal_id or 'GENERAL'}'): {csym}{total_amt:,.2f}",
+                    f"Participating Weight ({pid}): {csym}{deal_weights[pid]:,.2f} / {csym}{w_sum:,.2f} ({(share_ratio * Decimal('100')):.4f}%)",
+                    f"Hamilton Largest-Remainder Allocation: {csym}{expected_val:,.2f}{extra_note}",
+                ]
+                event_proof_map[(cat, deal_id, pid)] = CalculationProof(
+                    fee_basis_type=cat.value,
+                    fee_base_amount=deal_weights[pid],
+                    annual_rate=share_ratio,
+                    day_count_convention=terms.day_count.value,
+                    day_fraction=Decimal("1"),
+                    gross_fee=expected_val,
+                    formula_steps=steps,
+                )
+
+    # Subsequent-close equalization verification (principal + ACT/365 interest)
+    eq_expected_map: dict[tuple[ItemCategory, str], Decimal] = {}
+    eq_proof_map: dict[tuple[ItemCategory, str], CalculationProof] = {}
+    first_close = terms.initial_close_date or terms.period_start
+    for p in terms.partners:
+        if p.close_round > 1 and terms.prior_called_pct > ZERO:
+            c_date = p.close_date or terms.period_end
+            days_el = max((c_date - first_close).days, 0)
+            eq_prin = q_cents(p.commitment_usd * terms.prior_called_pct)
+            eq_int = q_cents(
+                eq_prin * terms.equalization_interest_rate * (D(days_el) / D(365))
+            )
+            eq_expected_map[(ItemCategory.EQUALIZATION_PRINCIPAL, p.partner_id)] = eq_prin
+            eq_expected_map[(ItemCategory.EQUALIZATION_INTEREST, p.partner_id)] = eq_int
+            eq_proof_map[(ItemCategory.EQUALIZATION_PRINCIPAL, p.partner_id)] = CalculationProof(
+                fee_basis_type="EQUALIZATION_PRINCIPAL",
+                fee_base_amount=p.commitment_usd,
+                annual_rate=terms.prior_called_pct,
+                day_count_convention="ACT/365",
+                day_fraction=Decimal("1"),
+                gross_fee=eq_prin,
+                formula_steps=[
+                    f"Catch-Up Principal: {csym}{p.commitment_usd:,.2f} × {(terms.prior_called_pct * Decimal('100')):.2f}% = {csym}{eq_prin:,.2f}"
+                ],
+            )
+            eq_proof_map[(ItemCategory.EQUALIZATION_INTEREST, p.partner_id)] = CalculationProof(
+                fee_basis_type="EQUALIZATION_INTEREST",
+                fee_base_amount=eq_prin,
+                annual_rate=terms.equalization_interest_rate,
+                day_count_convention="ACT/365",
+                day_fraction=D(days_el) / D(365),
+                gross_fee=eq_int,
+                formula_steps=[
+                    f"Catch-Up Principal: {csym}{eq_prin:,.2f}",
+                    f"Equalization Interest ({days_el}/365 ACT/365 @ {(terms.equalization_interest_rate * Decimal('100')):.2f}%): {csym}{eq_int:,.2f}",
+                ],
+            )
 
     prelim_items: list[FeeVerificationItem] = []
     rounding_candidate_sum = ZERO
@@ -494,9 +567,15 @@ def verify_fee_notice(
         elif it.category == ItemCategory.FEE_OFFSET:
             expected = expected_offsets[it.partner_id]
             calc_proof = proofs.get(it.partner_id)
+        elif it.category in (
+            ItemCategory.EQUALIZATION_PRINCIPAL,
+            ItemCategory.EQUALIZATION_INTEREST,
+        ):
+            expected = eq_expected_map.get((it.category, it.partner_id), ZERO)
+            calc_proof = eq_proof_map.get((it.category, it.partner_id)) or proofs.get(it.partner_id)
         else:
-            expected = call_expected_map.get((it.deal_id, it.partner_id), ZERO)
-            calc_proof = None
+            expected = event_expected_map.get((it.category, it.deal_id, it.partner_id), ZERO)
+            calc_proof = event_proof_map.get((it.category, it.deal_id, it.partner_id)) or proofs.get(it.partner_id)
 
         reported = q_cents(it.reported_amount)
         variance = q_cents(reported - expected)

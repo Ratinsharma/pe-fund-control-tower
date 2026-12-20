@@ -1,33 +1,35 @@
-# Caliper — PE Fund Control Tower (`v0.3.0`)
+# Caliper — PE Fund Control Tower (`v0.4.0`)
 
 [![CI](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml)
 
-**Self-Serve, Local-First, Neuro-Symbolic Private Fund Fee, Offset & Quarter-End Close Verification Workbench (ILPA v2.0 / AIFMD II / ASC 946)**
+**Free, MIT-Licensed, Local-First Private Fund Fee, Cash-Flow & Liquidity Workbench (ILPA v2.0 / AIFMD II / ASC 946)**
 
-> **Non-Reliance Oversight Evidence**: Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.
+> *"Every fee, capital call and distribution checked against your LPA. Every break explained to the cent. The next four quarters of calls forecast. It runs on your machine, and no LLM touches the numbers."*
+
+> **Non-Reliance Oversight Evidence**: Automated mathematical tie-out against user-supplied fee terms. Provided as is under the MIT License without warranty; not an audit, certification, or legal opinion.
 
 ![Caliper Audit Dossier](docs/assets/caliper_dossier.png)
 
-## What Caliper v0.3.0 Does
+## Organized Around Five User Jobs
 
-1. **Universal Notice Ingestion & HITL Column Mapper (`importers/`, `agents/workbook_explorer.py`)**: Reads multi-tab `.xlsx` / `.xlsm`, `;` / `,` / `\t` `.csv`, EU (`1.250.000,50`) & US (`1,250,000.50`) number locales, wide offset schedules (`Transaction`, `Monitoring`, `Advisory`, `Director`, `Broken_Deal`, `Deferred_Interest`, `Placement`, `Org_Excess`), and `.pdf` notices with explicit human column mapping before math runs.
-2. **Pure-Decimal PE Fee & Offset Engine (`core/fees.py`, `core/fee_verifier.py`)**:
-   - Post-step-down fee basis with **excused-partner deal exclusion**, **security-level write-downs**, and **daily-weighted mid-quarter deal adjustments**.
-   - Full **ILPA v2.0** 8-category offset pooling, **organizational expense cap excess** auto-offset, **prior-period true-ups**, **GP fee waivers**, per-partner carryforward rollovers, and **multi-currency (`USD`, `EUR`, `GBP`)**.
-   - **Click-to-Prove Lineage (`CalculationProof`)** tracing every number to source file, cell/page, LPA clause, and step-by-step Decimal arithmetic — plus live **Day-Count Convention What-If** (`QUARTERLY_1_4`, `ACT/365`, `ACT/360`, `30/360`).
-3. **Diplomatic GP Inquiries & `LP_ONLY` Disclosure Requests**: Generates neutral, relationship-safe GP/Administrator inquiry letters (zero internal regulatory codes) and identifies `LP_ONLY` missing disclosures (e.g., deferred transaction fee interest, security-level cost basis).
-4. **Institutional Controls & Persistence (`core/pecheck_store.py`, `core/manifest.py`, `pipeline.py`)**:
-   - SQLite `.pecheck` store (`PRAGMA user_version = 2`) with Fund Library CRUD, automatic Quarter-over-Quarter (QoQ) fee & carryforward bridge, and JSON workspace export/import.
-   - **Tamper-Evident Manifests** (`verify_report_manifest` / `pe-fee-check verify-manifest`) and **Four-Eyes Segregation** (`reviewer != preparer`) on material break AJE approvals.
-   - **NDA Anonymization (`?anonymize=true` / `NDA Mask`)** redacting fund, LPA, and partner identifiers across UI, Excel, and PDF exports.
-
-## Core Architecture & Hard Invariants
-
-1. **Zero `float` in Accounting Core (`src/pe_control_tower/core/`)**: Pure `decimal.Decimal` arithmetic (`decimal_pow`, `day_count_fraction`, `largest_remainder_allocate`, pure-Decimal bisection `compute_xirr`), enforced by AST CI tests (`tests/test_no_float_and_security.py`).
-2. **Zero `eval()` / `exec()`**: Custom LPA rules compile into a closed AST and run in a bounded (`MAX_DEPTH=12`) tree-walking Decimal interpreter (`core/rule_interpreter.py`) with mandatory boundary tests.
-3. **Zero LLM Math & Local-First Privacy**: `LLM_PROVIDER` defaults to `"none"`. All monetary verification runs locally; zero client data leaves the machine.
-4. **Epistemic Honesty & Fail-Closed Controls**: Emits `CoverageStatus` (`VERIFIED_FULL`, `DISAGREEMENT`, `PARTIAL`, `NOT_EVALUATED`), separates `ROUNDING_CONVENTION_DELTA` from `MATERIAL_DISAGREEMENT`, and flags `POLICY_JUDGMENT_REQUIRED` / `AMBIGUOUS_MATCH` / `MISSING_DISCLOSURE` without guessing.
-5. **Security Hygiene**: `CWE-1236` Excel formula-injection escaping (`safe_excel_text`), native `Decimal` Excel writes, zero `innerHTML` in `app.js`, strict `Content-Security-Policy` (`script-src 'self'; font-src 'self'; object-src 'none'`) + `X-Content-Type-Options: nosniff` headers, and `TEXT`-only Decimal storage in SQLite `.pecheck` state.
+1. **Intake (`< 30m` Setup)** — [`notice_parser.py`](src/pe_control_tower/core/notice_parser.py), [`excel_csv_importer.py`](src/pe_control_tower/importers/excel_csv_importer.py), [`lpa_templates.py`](src/pe_control_tower/core/lpa_templates.py), [`term_inferrer.py`](src/pe_control_tower/core/term_inferrer.py), [`lpa_extractor.py`](src/pe_control_tower/agents/lpa_extractor.py):
+   - PDF notice extraction with page number, verbatim quote, `value-in-quote` check, and mandatory user confirmation.
+   - Multi-tab `.xlsx`/`.xlsm`, `;`/`,`/`\t` `.csv` (US & EU decimals), ILPA v2.0 Reporting & Call/Distribution presets, and subtotal cross-foot gate.
+   - **3-Way Fast Setup**: Parameterized ILPA Model LPA templates (`ILPA_2020_WOF`, `ILPA_2020_DBD`, `MID_MARKET_BUYOUT_80_OFFSET`, `VENTURE_STEPDOWN_DECLINING`), **4–8 Notice Term Inference** (with `AMBIGUOUS_MATCH` tie flagging), and optional LPA text drafting with exact substring + value-in-quote checks and advisory warnings.
+2. **Verify (Pure `Decimal`)** — [`fees.py`](src/pe_control_tower/core/fees.py), [`fee_verifier.py`](src/pe_control_tower/core/fee_verifier.py), [`capital.py`](src/pe_control_tower/core/capital.py):
+   - Management fees, 8 ILPA v2.0 offset sources (incl. deferred transaction-fee interest & org-expense excess), step-downs, security-level write-downs, excused/exempt partners, side-letter rates, day counts (`QUARTERLY_1_4`, `ACT/365`, `ACT/360`, `30/360`), capital calls, recallable distributions, and subsequent-close equalization.
+   - Universal `CalculationProof` lineage on every evaluated line item + epistemic `CoverageStatus` (`VERIFIED_FULL`, `DISAGREEMENT`, `PARTIAL`, `NOT_EVALUATED`) and blocking flags (`POLICY_JUDGMENT_REQUIRED`, `AMBIGUOUS_MATCH`, `MISSING_DISCLOSURE`).
+3. **Explain (To the Cent)** — [`break_detective.py`](src/pe_control_tower/agents/break_detective.py), [`shapley.py`](src/pe_control_tower/core/shapley.py), [`copilot.py`](src/pe_control_tower/agents/copilot.py):
+   - **Exhaustive 175-Combination Break Solver** across 10 LPA error patterns ($\binom{10}{1} + \binom{10}{2} + \binom{10}{3} = 175$), ordered by fewest factors first, flagging `AMBIGUOUS_MATCH` on ties.
+   - **Order-Invariant Exact Shapley Attribution** splitting compound breaks to `$0.00` residual with cross-factor interaction isolated on its own row.
+   - **Zero-Digit Template & Fact-ID Copilot** + diplomatic LP-to-GP query letters written deterministically by software.
+4. **Forecast (Monthly Liquidity Utility)** — [`forecast.py`](src/pe_control_tower/core/forecast.py):
+   - Quarterly lifetime management-fee projection (GP revenue schedule & LP lifetime cost drag) off the same `FeeTermSheet`.
+   - **Takahashi–Alexander (2002)** pure-`Decimal` cash-flow & NAV pacing with **Low / Base / High** call bands, historical calibration, walk-forward back-test, and **Next-4Q Portfolio Liquidity View**.
+5. **Control & Agent Ecosystem** — [`pecheck_store.py`](src/pe_control_tower/core/pecheck_store.py), [`inbox_runner.py`](src/pe_control_tower/automation/inbox_runner.py), [`mcp_server.py`](src/pe_control_tower/mcp_server.py), [`SKILL.md`](skills/caliper-pe-verifier/SKILL.md), [`thousand_fund_benchmark.py`](src/pe_control_tower/benchmarks/thousand_fund_benchmark.py):
+   - SQLite `.pecheck` store (`PRAGMA user_version = 3`), **SHA-256 deduplicated Batch Inbox** + quarantine routing, **Four-Eyes Exception Sign-Off** (`preparer != reviewer`), `?anonymize=true` NDA masking, `RunManifest` tamper check, and **Portfolio Roll-Up**.
+   - **Workspace-Sandboxed 5-Tool MCP Server** (`CALIPER_WORKSPACE_DIR` traversal-confined) + portable `skills/caliper-pe-verifier/SKILL.md`.
+   - **1,000-Fund Synthetic Benchmark**: `100.0%` injected-error detection and `0.0%` false-alarm rate (`0.379 ms/fund`).
 
 ## Quickstart Commands
 
@@ -35,43 +37,34 @@
 # Install editable package with dev dependencies
 pip install -e ".[dev]" --no-build-isolation --no-deps
 
-# Launch Caliper Web Workbench (http://127.0.0.1:8000)
+# Launch Caliper Five-Job Workbench (http://127.0.0.1:8000)
 pe-close serve
 
-# Run all SEC enforcement fixtures (TZP 2025, Insight 2023, EIC 2022)
+# Run 1,000-fund synthetic injected-error & false-alarm benchmark
+pe-fee-check benchmark --funds 1000
+
+# Run SEC enforcement fixtures (TZP 2025, Insight 2023, EIC 2022)
 pe-fee-check demo-sec
 
-# Verify a custom Excel/CSV notice against a FeeTermSheet JSON
-pe-fee-check verify --terms path/to/terms.json --notice path/to/notice.xlsx
+# Forecast lifetime fees & Takahashi-Alexander Next-4Q liquidity
+pe-fee-check forecast --case TZP_2025 --cash 15000000
 
-# Verify manifest SHA-256 integrity for a stored run or JSON report
-pe-fee-check verify-manifest --run-id FEE-... --report path/to/report.json
+# Run SHA-256 deduplicated batch inbox
+pe-fee-check batch --inbox ./workspace/inbox --outbox ./workspace/outbox
 
-# Profile an arbitrary Excel/CSV workbook
-pe-fee-check explore --file path/to/notice.xlsx
-
-# Generate Procurement-in-a-Box security ZIP
-pe-fee-check procurement-pack
-
-# Run Q3 2026 Meridian Buyout Fund IV close, Excel workpaper, and ILPA PDFs
-pe-close run-close
-
-# Run the 22-case Adversarial & Accounting Eval Scorecard (22/22)
+# Run 22-case Accounting & Control Eval Scorecard (22/22)
 pe-close eval
 
-# Run read-only MCP server over stdio
-pe-mcp
-
-# Run full pytest suite (32/32 tests)
+# Run full pytest suite (40/40 tests)
 pytest -v
+
+# Start workspace-sandboxed 5-tool MCP server over stdio
+pe-mcp
 ```
 
-## Public SEC Enforcement Fixtures
+## Public SEC Enforcement Fixtures & Zero-Upload Browser Demo
 
-- **`TZP_2025`** (*TZP Management Associates, LLC*, Aug 2025): Omitted interest on deferred transaction fees from fee offsets & cross-fund offset duplication (`$120,000.00` material variance caught in synthetic fixture).
-- **`INSIGHT_2023`** (*Insight Venture Management, LLC*, Jun 2023): Portfolio-company level fee basis instead of security-level basis after write-downs (`$75,000.00` material variance caught in synthetic fixture).
-- **`EIC_2022`** (*Energy Innovation Capital*, Sep 2022): Missed post-commitment fee step-down & write-down adjustment (`$275,000.00` material variance caught in synthetic fixture).
-
-## Zero-Upload Browser Demo
-
-Open [`docs/browser_demo/index.html`](docs/browser_demo/index.html) in any modern browser to run pure Python `decimal.Decimal` recalculations locally via Pyodide WebAssembly with `USD`/`EUR`/`GBP` currency switching and zero server upload.
+- **`TZP_2025`** (*TZP Management Associates, LLC*, Aug 2025): Omitted interest on deferred transaction fees (`$120,000.00` variance).
+- **`INSIGHT_2023`** (*Insight Venture Management, LLC*, Jun 2023): Portfolio-company level vs. security-level basis (`$75,000.00` variance).
+- **`EIC_2022`** (*Energy Innovation Capital*, Sep 2022): Missed post-commitment step-down (`$275,000.00` variance).
+- Open [`docs/browser_demo/index.html`](docs/browser_demo/index.html) for the zero-upload Pyodide WebAssembly demo (`USD`/`EUR`/`GBP`).

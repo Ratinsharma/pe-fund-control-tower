@@ -22,6 +22,11 @@ class Settings:
     pecheck_db_path: Path = field(
         default_factory=lambda: _default_root() / "artifacts" / "fund_state.pecheck"
     )
+    workspace_sandbox_dir: Path = field(
+        default_factory=lambda: Path(
+            os.environ.get("CALIPER_WORKSPACE_DIR", str(_default_root() / "workspace"))
+        )
+    )
     materiality_threshold: Decimal = Decimal("5.00")
     fee_rounding_tolerance_per_lp: Decimal = Decimal("0.05")
     fee_rounding_tolerance_fund: Decimal = Decimal("0.50")

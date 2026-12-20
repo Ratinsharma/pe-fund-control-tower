@@ -30,3 +30,6 @@ jobs:
 
       - name: Run 22-case Adversarial & Accounting Eval Scorecard
         run: pe-close eval
+
+      - name: Run 1,000-Fund Synthetic Injected-Error & False-Alarm Benchmark
+        run: pe-fee-check benchmark --funds 1000

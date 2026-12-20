@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pe-fund-control-tower"
-version = "0.3.0"
+version = "0.4.0"
 description = "Self-Serve, Local-First, Neuro-Symbolic Agentic Private Fund Fee, Offset & Capital-Call Verification Platform (ILPA v2.0 / AIFMD II)"
 readme = "README.md"
 requires-python = ">=3.11"

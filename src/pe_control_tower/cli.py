@@ -96,6 +96,18 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     man_p.add_argument("--terms", required=True, help="Path to FeeTermSheet JSON")
     man_p.add_argument("--report", required=True, help="Path to FeeVerificationReport JSON")
 
+    fc_p = sub.add_parser("forecast", help="Run lifetime fee & Takahashi-Alexander cash-flow forecast")
+    fc_p.add_argument("--case", default="TZP_2025", help="SEC case ID or saved fund_id")
+    fc_p.add_argument("--cash", default="15000000.00", help="Available cash buffer for Next-4Q liquidity")
+
+    bm_p = sub.add_parser("benchmark", help="Run 1,000-fund synthetic error-detection & false-alarm benchmark")
+    bm_p.add_argument("--funds", type=int, default=1000, help="Number of synthetic funds to evaluate")
+
+    bat_p = sub.add_parser("batch", help="Run SHA-256 deduplicated batch inbox check")
+    bat_p.add_argument("--inbox", required=True, help="Path to inbox directory")
+    bat_p.add_argument("--outbox", required=True, help="Path to outbox directory")
+    bat_p.add_argument("--force", action="store_true", help="Reprocess duplicate SHA-256 files")
+
     args = parser.parse_args(argv)
     settings = get_settings()
     settings.ensure_dirs()
@@ -161,6 +173,62 @@ def fee_check_main(argv: list[str] | None = None) -> int:
         res = verify_report_manifest(terms_payload, report_payload)
         print(json.dumps(res, indent=2))
         return 0 if res["intact"] else 2
+
+    if args.command == "forecast":
+        from decimal import Decimal
+        from pe_control_tower.core.forecast import (
+            build_portfolio_liquidity_view,
+            forecast_lifetime_fees,
+            forecast_takahashi_alexander,
+        )
+        from pe_control_tower.core.money import ZERO, D, q_cents
+
+        store = PeCheckStore(settings.pecheck_db_path)
+        key = args.case.strip()
+        if key.upper() in SEC_CASE_IDS:
+            terms = get_sec_fixture(key.upper()).term_sheet
+        else:
+            found = [FeeTermSheet.model_validate(f["term_sheet"]) for f in store.list_funds() if f["fund_id"].upper() == key.upper()]
+            if not found:
+                raise ValueError(f"Unknown fund or SEC case: {args.case}")
+            terms = found[0]
+        comm = sum((p.commitment_usd for p in terms.partners), ZERO)
+        unf = q_cents(comm * Decimal("0.45"))
+        nav = q_cents(comm * Decimal("0.60"))
+        fee_fc = forecast_lifetime_fees(terms)
+        cf_fc = forecast_takahashi_alexander(terms, starting_unfunded=unf, starting_nav=nav)
+        liq = build_portfolio_liquidity_view([cf_fc], available_cash=q_cents(D(args.cash)))
+        print(json.dumps({
+            "fund_id": terms.fund_id,
+            "currency": terms.currency,
+            "total_net_fees_remaining": str(fee_fc.total_net_fees),
+            "lp_fee_drag_pct": str(fee_fc.lp_fee_drag_pct),
+            "next_4q_calls_low": str(cf_fc.next_4q_calls_low),
+            "next_4q_calls_base": str(cf_fc.next_4q_calls_base),
+            "next_4q_calls_high": str(cf_fc.next_4q_calls_high),
+            "next_4q_distributions_base": str(cf_fc.next_4q_distributions_base),
+            "liquidity_view": liq,
+        }, indent=2))
+        return 0
+
+    if args.command == "benchmark":
+        from pe_control_tower.benchmarks.thousand_fund_benchmark import run_thousand_fund_benchmark
+
+        res = run_thousand_fund_benchmark(num_funds=args.funds)
+        print(json.dumps(res, indent=2))
+        return 0 if res["passed_95pct_gate"] else 2
+
+    if args.command == "batch":
+        from pe_control_tower.automation.inbox_runner import run_inbox_batch
+
+        inbox = Path(args.inbox)
+        files = sorted(
+            p for p in inbox.iterdir() if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm", ".csv", ".pdf")
+        )
+        store = PeCheckStore(settings.pecheck_db_path)
+        res = run_inbox_batch(files, store, Path(args.outbox), force=args.force)
+        print(json.dumps(res, indent=2))
+        return 0
 
     return 1
 

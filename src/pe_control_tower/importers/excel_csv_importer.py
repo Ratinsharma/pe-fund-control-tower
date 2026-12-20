@@ -89,6 +89,14 @@ def parse_money_decimal(raw: object, locale: str = "US") -> Decimal:
 
 def _normalize_category(raw: str) -> ItemCategory:
     val = raw.strip().upper().replace(" ", "_")
+    if "EQUALIZATION" in val and "INTEREST" in val:
+        return ItemCategory.EQUALIZATION_INTEREST
+    if "EQUALIZATION" in val:
+        return ItemCategory.EQUALIZATION_PRINCIPAL
+    if "RECALLABLE" in val:
+        return ItemCategory.RECALLABLE_DISTRIBUTION
+    if "DISTRIB" in val:
+        return ItemCategory.DISTRIBUTION
     if "OFFSET" in val or "CREDIT" in val:
         return ItemCategory.FEE_OFFSET
     if "CALL" in val or "CONTRIB" in val:

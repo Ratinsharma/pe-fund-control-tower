@@ -38,6 +38,10 @@ class ItemCategory(str, Enum):
     MANAGEMENT_FEE = "MANAGEMENT_FEE"
     FEE_OFFSET = "FEE_OFFSET"
     CAPITAL_CALL = "CAPITAL_CALL"
+    DISTRIBUTION = "DISTRIBUTION"
+    RECALLABLE_DISTRIBUTION = "RECALLABLE_DISTRIBUTION"
+    EQUALIZATION_PRINCIPAL = "EQUALIZATION_PRINCIPAL"
+    EQUALIZATION_INTEREST = "EQUALIZATION_INTEREST"
 
 
 class SourceCellRef(BaseModel):
@@ -149,7 +153,8 @@ class FeeVerificationReport(BaseModel):
     disclosure_requests: list[DisclosureRequestItem] = Field(default_factory=list)
     non_reliance_notice: str = (
         "NON-RELIANCE OVERSIGHT EVIDENCE: Automated mathematical tie-out against "
-        "user-supplied fee terms. Not an audit, certification, or legal opinion."
+        "user-supplied fee terms. Provided as is under the MIT License without warranty; "
+        "not an audit, certification, or legal opinion."
     )
     items_checked: int
     verified_full_count: int
@@ -187,3 +192,44 @@ class RuleShapeRequest(BaseModel):
             "write_down_amount",
         ]
     )
+
+
+class StagedPdfLineItem(BaseModel):
+    """PDF-extracted notice line staged with page & verbatim quote until user confirms."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    partner_id: str
+    category: ItemCategory
+    reported_amount: Decimal
+    currency: str = "USD"
+    page_number: int
+    line_number: int
+    verbatim_quote: str
+    value_in_quote_verified: bool
+    confirmed_by_user: bool = False
+
+
+class ShapleyAttributionRow(BaseModel):
+    """Order-invariant Shapley factor contribution or standalone/interaction split."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    factor_id: str
+    label: str
+    shapley_amount: Decimal
+    standalone_amount: Decimal
+
+
+class ShapleyBreakdown(BaseModel):
+    """Exact Shapley decomposition with dedicated cross-factor interaction line."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    total_explained: Decimal
+    rows: list[ShapleyAttributionRow] = Field(default_factory=list)
+    interaction_effect: Decimal = Decimal("0.00")
+    residual: Decimal = Decimal("0.00")
+    order_invariant_verified: bool = True
+

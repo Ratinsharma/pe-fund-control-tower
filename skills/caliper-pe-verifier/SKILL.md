@@ -1,0 +1,33 @@
+---
+name: caliper-pe-verifier
+description: Pure-Decimal private fund fee, offset, capital-call, recallable distribution, equalization, Shapley break explanation, and Takahashi-Alexander liquidity verification via Caliper CLI and workspace-sandboxed MCP tools.
+---
+
+# Caliper — Private Fund Fee & Cash-Flow Verification Skill
+
+Use Caliper whenever an LP analyst, treasury team, GP CFO, fund accountant, or auditor needs **deterministic, zero-float** verification, explanation, or cash-flow forecasting against a Limited Partnership Agreement (`FeeTermSheet`).
+
+## Non-Negotiable Rules
+
+1. **Never compute fund math in LLM tokens**: Always delegate arithmetic to Caliper CLI (`pe-fee-check`) or the 5 workspace-sandboxed MCP tools (`pe-mcp`).
+2. **Respect Epistemic Honesty**: Surface `NOT_EVALUATED`, `AMBIGUOUS_MATCH`, and `POLICY_JUDGMENT_REQUIRED` verbatim. Never summarize a partial or unverified run as "all clear".
+3. **Workspace Sandbox**: MCP file tools only accept relative paths inside `CALIPER_WORKSPACE_DIR` (rejecting `..` traversal and external absolute paths).
+4. **Non-Reliance Framing**: Caliper outputs are automated mathematical tie-outs (MIT License, as is) — never legal opinions, certifications, or statutory audits.
+
+## Available MCP Tools (5-Tool Workspace-Sandboxed Server)
+
+1. `inspect_notice_intake(relative_path)` — Profile PDF/Excel/CSV notices, check ILPA v2.0 headers & subtotals, and return page/cell quotes.
+2. `verify_fund_notice(fund_id_or_sec_case, relative_notice_path=None)` — Run pure-Decimal fee, offset, capital-call, recallable distribution, and equalization verification.
+3. `explain_notice_breaks(run_id_or_sec_case, question)` — Run the 175-combination break solver with exact order-invariant Shapley attribution, separate interaction line, and zero-digit Fact-ID rendering.
+4. `forecast_fund_and_liquidity(fund_id_or_sec_case, starting_unfunded=None, starting_nav=None)` — Project quarterly lifetime fees and Takahashi–Alexander Low/Base/High Next-4Q cash-flow bands.
+5. `portfolio_control_summary(inbox_subfolder=None, available_cash="0.00")` — Execute SHA-256 deduplicated batch inbox routing and return the portfolio cost & liquidity rollup.
+
+## Quick CLI Commands
+
+```bash
+pe-fee-check demo-sec
+pe-fee-check verify --terms terms.json --notice notice.xlsx
+pe-fee-check forecast --case TZP_2025 --cash 15000000
+pe-fee-check batch --inbox ./workspace/inbox --outbox ./workspace/outbox
+pe-fee-check benchmark --funds 1000
+```

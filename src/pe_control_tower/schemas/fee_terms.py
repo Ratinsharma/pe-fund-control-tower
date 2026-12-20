@@ -118,6 +118,10 @@ class PartnerFeeOverride(BaseModel):
     fee_rate_override: Decimal | None = None
     excused_deal_ids: list[str] = Field(default_factory=list)
     prior_offset_carryforward: Decimal = Decimal("0.00")
+    itd_contributions: Decimal = Decimal("0.00")
+    itd_recallable_distributions: Decimal = Decimal("0.00")
+    close_round: int = 1
+    close_date: date | None = None
 
 
 class PortfolioCompanyFeeInput(BaseModel):
@@ -211,6 +215,9 @@ class FeeTermSheet(BaseModel):
     fee_waiver_amount: Decimal = Decimal("0.00")
     org_expenses_itd: Decimal = Decimal("0.00")
     org_expense_cap: Decimal = Decimal("0.00")
+    equalization_interest_rate: Decimal = Decimal("0.08")
+    initial_close_date: date | None = None
+    prior_called_pct: Decimal = Decimal("0.00")
 
     # Amendment & scope completeness
     amendment_count_known: int = 0

@@ -221,7 +221,7 @@ def test_sqlite_v02_migration_fund_crud_qoq_and_v03_apis(tmp_path: Path):
         )
 
     store = PeCheckStore(db_path)
-    assert store.schema_version() == 2
+    assert store.schema_version() == 3
 
     test_cfg = Settings(
         data_dir=tmp_path / "data",

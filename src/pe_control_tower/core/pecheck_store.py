@@ -16,7 +16,7 @@ from pe_control_tower.schemas.verification import FeeVerificationReport
 class PeCheckStore:
     """Persist funds, multi-quarter fee verification runs, and per-partner carryforwards."""
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
@@ -83,6 +83,54 @@ class PeCheckStore:
                 conn.execute(
                     "ALTER TABLE fee_runs ADD COLUMN term_sheet_json TEXT NOT NULL DEFAULT '{}'"
                 )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS inbox_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    file_sha256 TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    matched_fund_id TEXT NOT NULL DEFAULT '',
+                    run_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    total_variance TEXT NOT NULL DEFAULT '0.00',
+                    outbox_path TEXT NOT NULL DEFAULT '',
+                    webhook_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_inbox_sha256 ON inbox_jobs (file_sha256)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS exception_signoffs (
+                    signoff_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    fund_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    preparer TEXT NOT NULL,
+                    reviewer TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    signed_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS local_value_metrics (
+                    metric_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    fund_id TEXT NOT NULL DEFAULT '',
+                    elapsed_seconds INTEGER NOT NULL,
+                    manual_baseline_minutes INTEGER NOT NULL DEFAULT 0,
+                    confirmed_breaks INTEGER NOT NULL DEFAULT 0,
+                    recorded_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
             conn.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
     def schema_version(self) -> int:
@@ -379,3 +427,208 @@ class PeCheckStore:
                 cf["fund_id"], cf["partner_id"], cf["period_label"], Decimal(cf["carryforward_usd"])
             )
         return {"funds_imported": funds_imported, "runs_imported": runs_imported}
+
+    # --- Inbox Jobs (SHA-256 Deduplication) ---
+    def find_inbox_job_by_sha(self, file_sha256: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT job_id, file_sha256, file_name, matched_fund_id, run_id, status, currency, total_variance, outbox_path
+                FROM inbox_jobs WHERE file_sha256 = ? AND status != 'QUARANTINED'
+                ORDER BY rowid DESC LIMIT 1
+                """,
+                (file_sha256,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "job_id": row[0],
+            "file_sha256": row[1],
+            "file_name": row[2],
+            "matched_fund_id": row[3],
+            "run_id": row[4],
+            "status": row[5],
+            "currency": row[6],
+            "total_variance": row[7],
+            "outbox_path": row[8],
+        }
+
+    def save_inbox_job(self, job: dict[str, Any]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO inbox_jobs (
+                    job_id, file_sha256, file_name, matched_fund_id, run_id,
+                    status, currency, total_variance, outbox_path, webhook_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job["job_id"],
+                    job["file_sha256"],
+                    job["file_name"],
+                    job.get("matched_fund_id", ""),
+                    job.get("run_id", ""),
+                    job["status"],
+                    job.get("currency", "USD"),
+                    str(q_cents(Decimal(str(job.get("total_variance", "0.00"))))),
+                    job.get("outbox_path", ""),
+                    json.dumps(job.get("webhook_payload", {})),
+                ),
+            )
+
+    def list_inbox_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT job_id, file_sha256, file_name, matched_fund_id, run_id,
+                       status, currency, total_variance, outbox_path, created_at
+                FROM inbox_jobs ORDER BY rowid DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "job_id": r[0],
+                "file_sha256": r[1],
+                "file_name": r[2],
+                "matched_fund_id": r[3],
+                "run_id": r[4],
+                "status": r[5],
+                "currency": r[6],
+                "total_variance": r[7],
+                "outbox_path": r[8],
+                "created_at": r[9],
+            }
+            for r in rows
+        ]
+
+    # --- Four-Eyes Exception Register ---
+    def record_exception_signoff(
+        self,
+        *,
+        run_id: str,
+        item_id: str,
+        fund_id: str,
+        status: str,
+        preparer: str,
+        reviewer: str,
+        note: str = "",
+    ) -> dict[str, str]:
+        if not reviewer.strip():
+            raise ValueError("Reviewer identifier is required for exception sign-off.")
+        if reviewer.strip().lower() == preparer.strip().lower():
+            raise ValueError(
+                f"Four-eyes segregation violation: reviewer ({reviewer}) cannot equal preparer ({preparer})."
+            )
+        sid = f"SIG-{run_id}-{item_id}"
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO exception_signoffs (
+                    signoff_id, run_id, item_id, fund_id, status, preparer, reviewer, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sid, run_id, item_id, fund_id, status, preparer, reviewer, note),
+            )
+        return {
+            "signoff_id": sid,
+            "run_id": run_id,
+            "item_id": item_id,
+            "status": status,
+            "preparer": preparer,
+            "reviewer": reviewer,
+        }
+
+    def list_exception_signoffs(self) -> list[dict[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT signoff_id, run_id, item_id, fund_id, status, preparer, reviewer, note, signed_at
+                FROM exception_signoffs ORDER BY rowid DESC LIMIT 100
+                """
+            ).fetchall()
+        return [
+            {
+                "signoff_id": r[0],
+                "run_id": r[1],
+                "item_id": r[2],
+                "fund_id": r[3],
+                "status": r[4],
+                "preparer": r[5],
+                "reviewer": r[6],
+                "note": r[7],
+                "signed_at": r[8],
+            }
+            for r in rows
+        ]
+
+    # --- Opt-in Local Value Metrics ---
+    def record_local_metric(
+        self,
+        *,
+        event_type: str,
+        fund_id: str,
+        elapsed_seconds: int,
+        manual_baseline_minutes: int = 45,
+        confirmed_breaks: int = 0,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO local_value_metrics (
+                    event_type, fund_id, elapsed_seconds, manual_baseline_minutes, confirmed_breaks
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (event_type, fund_id, int(elapsed_seconds), int(manual_baseline_minutes), int(confirmed_breaks)),
+            )
+
+    def get_portfolio_rollup(self, available_cash: Decimal = ZERO) -> dict[str, Any]:
+        """Aggregate lifetime fees, open disagreements, and Next-4Q liquidity across saved funds."""
+        from pe_control_tower.core.forecast import (
+            build_portfolio_liquidity_view,
+            forecast_lifetime_fees,
+            forecast_takahashi_alexander,
+        )
+
+        funds = self.list_funds()
+        runs = self.list_runs()
+        signoffs = {(s["run_id"], s["item_id"]): s for s in self.list_exception_signoffs()}
+
+        total_fees_verified = ZERO
+        total_open_variance = ZERO
+        open_exceptions_count = 0
+        for r in runs:
+            rec = self.get_report_record(r["run_id"])
+            if rec:
+                rep, _ = rec
+                total_fees_verified = q_cents(total_fees_verified + rep.total_reported)
+                if r["disagreement_count"] > 0:
+                    for it in rep.items:
+                        if it.variance_bucket.value == "MATERIAL_DISAGREEMENT" and (r["run_id"], it.item_id) not in signoffs:
+                            open_exceptions_count += 1
+                            total_open_variance = q_cents(total_open_variance + (it.abs_variance or ZERO))
+
+        cf_forecasts = []
+        projected_remaining_fees = ZERO
+        for f in funds:
+            ts = FeeTermSheet.model_validate(f["term_sheet"])
+            comm = sum((p.commitment_usd for p in ts.partners), ZERO)
+            itd_c = sum((p.itd_contributions for p in ts.partners), ZERO)
+            unfunded = q_cents(max(comm - itd_c, q_cents(comm * Decimal("0.45"))))
+            nav_est = q_cents(comm * Decimal("0.60"))
+            fee_fc = forecast_lifetime_fees(ts)
+            projected_remaining_fees = q_cents(projected_remaining_fees + fee_fc.total_net_fees)
+            cf_forecasts.append(
+                forecast_takahashi_alexander(ts, starting_unfunded=unfunded, starting_nav=nav_est)
+            )
+
+        liq = build_portfolio_liquidity_view(cf_forecasts, available_cash=available_cash)
+        return {
+            "saved_funds_count": len(funds),
+            "stored_runs_count": len(runs),
+            "total_fees_checked": str(total_fees_verified),
+            "projected_remaining_fees": str(projected_remaining_fees),
+            "open_exceptions_count": open_exceptions_count,
+            "open_exceptions_variance": str(total_open_variance),
+            "liquidity": liq,
+        }

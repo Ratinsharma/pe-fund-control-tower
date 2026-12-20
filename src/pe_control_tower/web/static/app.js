@@ -211,6 +211,9 @@ function buildTable(headers, rows) {
   return table;
 }
 
+let stagedPdfLines = [];
+let lastLpaDraft = null;
+
 function switchView(viewId) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   document.querySelectorAll(".island-tab").forEach((t) => t.classList.remove("active"));
@@ -220,6 +223,8 @@ function switchView(viewId) {
   window.scrollTo({ top: 0, behavior: "auto" });
   if (viewId === "ledgerView") loadAuditLedger();
   if (viewId === "closeView" && !currentClosePkg) loadClose();
+  if (viewId === "forecastView" && activeTermSheet) runForecast();
+  if (viewId === "controlView") loadControlView();
 }
 
 function goToStep(stepNum) {
@@ -339,6 +344,46 @@ async function handleUpload(file, overrides = {}) {
   statusEl.classList.remove("hidden");
   statusEl.textContent = `Scanning ${file.name}...`;
 
+  if (file.name.toLowerCase().endsWith(".pdf")) {
+    const fdPdf = new FormData();
+    fdPdf.append("file", file);
+    const staged = await apiFetch("/api/intake/pdf-stage", { method: "POST", body: fdPdf });
+    stagedPdfLines = staged.staged_items || [];
+    statusEl.textContent = `${staged.file_name} · ${staged.page_count} page(s) · ${stagedPdfLines.length} line(s) staged for user confirmation`;
+    document.getElementById("mapperControls").classList.add("hidden");
+    const pdfBox = document.getElementById("pdfConfirmBox");
+    pdfBox.classList.remove("hidden");
+    const tblHost = document.getElementById("pdfStagedTable");
+    clear(tblHost);
+    if (stagedPdfLines.length) {
+      tblHost.appendChild(
+        buildTable(
+          ["Confirm", "Partner", "Category", { label: "Amount", num: true }, "Page", "Verbatim Quote", "Value-in-Quote"],
+          stagedPdfLines.map((row) => {
+            const chk = el("input");
+            chk.type = "checkbox";
+            chk.checked = Boolean(row.value_in_quote_verified);
+            row.confirmed_by_user = chk.checked;
+            chk.addEventListener("change", () => { row.confirmed_by_user = chk.checked; });
+            return [
+              chk,
+              el("span", "mono nowrap", row.partner_id),
+              row.category,
+              numCell(fmtMoney(row.reported_amount, row.currency)),
+              `p.${row.page_number}`,
+              el("span", "mono muted-text", row.verbatim_quote),
+              pill(row.value_in_quote_verified ? "Verified" : "Check", row.value_in_quote_verified ? "pass" : "warn"),
+            ];
+          })
+        )
+      );
+    } else {
+      tblHost.appendChild(el("p", "muted-text", (staged.advisory_warnings || ["No rows extracted."]).join(" ")));
+    }
+    return;
+  }
+
+  document.getElementById("pdfConfirmBox")?.classList.add("hidden");
   const fd = new FormData();
   fd.append("file", file);
   if (overrides.sheet_name) fd.append("sheet_name", overrides.sheet_name);
@@ -669,9 +714,28 @@ function renderDossier() {
       const card = el("div", `hyp-card${h.exact_match ? " matched" : ""}`);
       const head = el("div", "hyp-head");
       head.appendChild(el("span", "hyp-title", h.title));
-      head.appendChild(pill(h.exact_match ? "Exact Match" : "No Match", h.exact_match ? "pass" : "neutral"));
+      const badgeWrap = el("div", "inline-controls");
+      if (h.ambiguous_tie) badgeWrap.appendChild(pill("AMBIGUOUS_MATCH", "warn"));
+      badgeWrap.appendChild(pill(h.exact_match ? "Exact Match" : "No Match", h.exact_match ? "pass" : "neutral"));
+      head.appendChild(badgeWrap);
       card.appendChild(head);
       card.appendChild(el("p", "hyp-evidence", h.evidence));
+      if (h.shapley && Object.keys(h.shapley.shares || {}).length > 0) {
+        const shBox = el("div", "shapley-box");
+        shBox.appendChild(el("span", "section-eyebrow", "Order-Invariant Shapley Attribution"));
+        const rows = Object.keys(h.shapley.shares).map((fid) => [
+          el("span", "mono", fid),
+          numCell(fmtMoney((h.shapley.standalone || {})[fid] || "0.00", curr)),
+          numCell(fmtMoney(h.shapley.shares[fid], curr)),
+        ]);
+        rows.push([
+          el("span", "mono", "Cross-Factor Interaction"),
+          numCell(fmtMoney(h.shapley.interaction_effect || "0.00", curr)),
+          numCell("—"),
+        ]);
+        shBox.appendChild(buildTable(["Factor", { label: "Standalone", num: true }, { label: "Shapley Split", num: true }], rows));
+        card.appendChild(shBox);
+      }
       hypWrap.appendChild(card);
     });
   }
@@ -1155,23 +1219,31 @@ function init() {
   document.getElementById("copyManifestBtn").addEventListener("click", () => copyText(currentManifestHash, "Manifest SHA-256"));
   document.getElementById("copyInquiryBtn").addEventListener("click", () => copyText(currentInquiryPlain, "Inquiry Memorandum"));
 
-  document.querySelectorAll(".chip-btn").forEach((b) => b.addEventListener("click", async () => {
-    const q = b.getAttribute("data-prompt");
+  const askZeroDigitCopilot = async (q) => {
+    if (!activeReport) return toast("Run verification first");
     const feed = document.getElementById("copilotMessages");
     feed.appendChild(el("div", "chat-msg chat-user", q));
-    const res = await apiFetch("/api/copilot/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case_id: activeCaseId, question: q }) });
-    feed.appendChild(el("div", "chat-msg chat-bot", res.answer));
-  }));
+    const res = await apiFetch("/api/copilot/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, report: activeReport, term_sheet: activeTermSheet }),
+    });
+    const bot = el("div", "chat-msg chat-bot");
+    const meta = el("div", "inline-controls");
+    meta.appendChild(pill(res.template_id, "neutral"));
+    meta.appendChild(pill(res.zero_digit_template_verified ? "Zero-Digit Template" : "Template", "pass"));
+    bot.appendChild(meta);
+    bot.appendChild(el("div", "top-gap", res.answer));
+    feed.appendChild(bot);
+  };
+  document.querySelectorAll(".chip-btn").forEach((b) => b.addEventListener("click", () => askZeroDigitCopilot(b.getAttribute("data-prompt"))));
   document.getElementById("copilotForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const inp = document.getElementById("copilotInput");
     const q = inp.value.trim();
     if (!q) return;
     inp.value = "";
-    const feed = document.getElementById("copilotMessages");
-    feed.appendChild(el("div", "chat-msg chat-user", q));
-    const res = await apiFetch("/api/copilot/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case_id: activeCaseId, question: q }) });
-    feed.appendChild(el("div", "chat-msg chat-bot", res.answer));
+    await askZeroDigitCopilot(q);
   });
 
   document.querySelectorAll("[data-clause]").forEach((btn) => btn.addEventListener("click", () => { document.getElementById("clauseInput").value = btn.getAttribute("data-clause"); }));
@@ -1249,6 +1321,288 @@ function init() {
   });
 
   refreshFundSelector().then(() => runBenchmarkCase("TZP_2025"));
+  loadTemplatesCatalog();
+  wireFiveJobControls();
+}
+
+async function loadTemplatesCatalog() {
+  const sel = document.getElementById("ilpaTemplateSelect");
+  if (!sel) return;
+  const data = await apiFetch("/api/templates");
+  clear(sel);
+  (data.templates || []).forEach((t) => {
+    const opt = el("option", null, t.name);
+    opt.value = t.template_id;
+    sel.appendChild(opt);
+  });
+}
+
+async function runForecast() {
+  if (!activeTermSheet) return;
+  const cash = document.getElementById("fcCashBuffer")?.value.trim() || "15000000.00";
+  const res = await apiFetch("/api/forecast/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ term_sheet: activeTermSheet, available_cash: cash }),
+  });
+  const feeFc = res.fee_forecast;
+  const cfFc = res.cashflow_forecast;
+  const liq = res.liquidity_view;
+  const curr = feeFc.currency || "USD";
+
+  const kpis = document.getElementById("forecastKpis");
+  clear(kpis);
+  [
+    ["Remaining Net Fees", fmtMoney(feeFc.total_net_fees, curr)],
+    ["LP Fee Drag (% Comm)", `${feeFc.lp_fee_drag_pct}%`],
+    ["Next-4Q Calls (Base / High)", `${fmtMoney(cfFc.next_4q_calls_base, curr)} / ${fmtMoney(cfFc.next_4q_calls_high, curr)}`],
+    ["Liquidity Coverage (Base)", `${liq.liquidity_coverage_ratio_base}x`],
+  ].forEach(([lbl, val]) => {
+    const card = el("div", "mini-stat");
+    card.appendChild(el("span", "metric-label", lbl));
+    card.appendChild(el("span", "metric-value", val));
+    kpis.appendChild(card);
+  });
+
+  const cfWrap = document.getElementById("fcCashflowTable");
+  clear(cfWrap);
+  cfWrap.appendChild(
+    buildTable(
+      ["Quarter", { label: "Calls", num: true }, { label: "Distributions", num: true }, { label: "Mgmt Fee", num: true }, { label: "Ending NAV", num: true }],
+      (cfFc.base_band || []).map((pt) => [
+        pt.quarter_label,
+        numCell(fmtMoney(pt.call_amount, curr)),
+        numCell(fmtMoney(pt.distribution_amount, curr)),
+        numCell(fmtMoney(pt.management_fee, curr)),
+        numCell(fmtMoney(pt.ending_nav, curr)),
+      ])
+    )
+  );
+
+  const feeWrap = document.getElementById("fcFeeTable");
+  clear(feeWrap);
+  feeWrap.appendChild(
+    buildTable(
+      ["Quarter", "Phase", { label: "Gross", num: true }, { label: "Offset", num: true }, { label: "Net Fee", num: true }],
+      (feeFc.quarters || []).slice(0, 8).map((q) => [
+        q.quarter_label,
+        q.phase,
+        numCell(fmtMoney(q.gross_fee, curr)),
+        numCell(fmtMoney(q.expected_offset, curr)),
+        numCell(fmtMoney(q.net_fee, curr)),
+      ])
+    )
+  );
+
+  const box = document.getElementById("fcAssumptionsBox");
+  box.textContent = `Model: ${cfFc.assumptions.model} · RC=${cfFc.assumptions.annual_rc} · Growth=${cfFc.assumptions.annual_growth} · Bow=${cfFc.assumptions.bow_factor} · Back-test: ${cfFc.backtest_summary.status}`;
+}
+
+async function loadControlView() {
+  const cash = document.getElementById("fcCashBuffer")?.value.trim() || "15000000.00";
+  const [rollup, jobsData] = await Promise.all([
+    apiFetch(`/api/portfolio/rollup?available_cash=${encodeURIComponent(cash)}`),
+    apiFetch("/api/control/jobs"),
+  ]);
+  const kpis = document.getElementById("portfolioRollupKpis");
+  clear(kpis);
+  [
+    ["Saved Funds", String(rollup.saved_funds_count)],
+    ["Total Fees Checked", fmtMoney(rollup.total_fees_checked, "USD")],
+    ["Projected Remaining Fees", fmtMoney(rollup.projected_remaining_fees, "USD")],
+    ["Open Exceptions", `${rollup.open_exceptions_count} (${fmtMoney(rollup.open_exceptions_variance, "USD")})`],
+  ].forEach(([lbl, val]) => {
+    const card = el("div", "mini-stat");
+    card.appendChild(el("span", "metric-label", lbl));
+    card.appendChild(el("span", "metric-value", val));
+    kpis.appendChild(card);
+  });
+
+  renderBatchJobsTable(jobsData.jobs || []);
+  renderControlSignoffs(jobsData.signoffs || []);
+}
+
+function renderBatchJobsTable(jobs) {
+  const host = document.getElementById("batchJobsTable");
+  clear(host);
+  if (!jobs.length) {
+    host.appendChild(el("p", "muted-text", "No batch inbox jobs processed yet."));
+    return;
+  }
+  host.appendChild(
+    buildTable(
+      ["File", "Fund", "Status", { label: "Variance", num: true }, "Run ID"],
+      jobs.map((j) => [
+        el("span", "mono", j.file_name),
+        el("span", "mono", j.matched_fund_id || "—"),
+        pill(j.status, j.status === "VERIFIED" ? "pass" : j.status === "SKIPPED_DUPLICATE" ? "neutral" : "warn"),
+        numCell(fmtMoney(j.total_variance || "0.00", j.currency || "USD")),
+        el("span", "mono muted-text", j.run_id || j.reason || "—"),
+      ])
+    )
+  );
+}
+
+function renderControlSignoffs(signoffs) {
+  const host = document.getElementById("controlSignoffsTable");
+  clear(host);
+  if (!signoffs.length) {
+    host.appendChild(el("p", "muted-text", "No exception sign-offs recorded yet."));
+    return;
+  }
+  host.appendChild(
+    buildTable(
+      ["Signoff ID", "Run", "Item", "Status", "Preparer", "Reviewer"],
+      signoffs.map((s) => [
+        el("span", "mono", s.signoff_id),
+        el("span", "mono", s.run_id),
+        el("span", "mono", s.item_id),
+        pill(s.status, "pass"),
+        s.preparer,
+        s.reviewer,
+      ])
+    )
+  );
+}
+
+function wireFiveJobControls() {
+  document.getElementById("confirmPdfLinesBtn")?.addEventListener("click", () => {
+    const confirmed = stagedPdfLines.filter((r) => r.confirmed_by_user);
+    if (!confirmed.length) return toast("Select at least one confirmed PDF line");
+    activeNoticeItems = confirmed.map((r) => ({
+      item_id: r.item_id,
+      partner_id: r.partner_id,
+      partner_name: "",
+      category: r.category,
+      reported_amount: r.reported_amount,
+      deal_id: "",
+      description: `PDF p.${r.page_number}: ${r.verbatim_quote}`,
+      source_ref: { file_name: uploadedFile?.name || "notice.pdf", sheet_name: "PDF", cell_ref: `p.${r.page_number}:L${r.line_number}`, page_number: r.page_number, raw_value: r.reported_amount },
+    }));
+    renderEditableLines();
+    goToStep(2);
+    toast(`Confirmed ${confirmed.length} PDF line(s)`);
+  });
+
+  document.getElementById("applyTemplateBtn")?.addEventListener("click", async () => {
+    const tid = document.getElementById("ilpaTemplateSelect")?.value || "ILPA_2020_WOF";
+    const res = await apiFetch(`/api/templates/${encodeURIComponent(tid)}/build`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    activeTermSheet = res.term_sheet;
+    populateStep2FromState();
+    toast(`Loaded ${tid} template`);
+  });
+
+  document.getElementById("inferDemoTermsBtn")?.addEventListener("click", async () => {
+    const partners = activeTermSheet?.partners || [
+      { partner_id: "LP-01", partner_name: "Anchor LP", commitment_usd: "50000000.00" },
+      { partner_id: "LP-02", partner_name: "Pension LP", commitment_usd: "50000000.00" },
+    ];
+    const nonEx = partners.filter((p) => !p.is_gp && !p.fee_exempt);
+    const comm = nonEx.reduce((acc, p) => acc + Number(p.commitment_usd || 0), 0) || 100000000;
+    const sample = [
+      { period_label: "Q1 2025", period_start: "2025-01-01", period_end: "2025-03-31", invested_capital: String(comm * 0.6), reported_fees_by_partner: { "LP-01": String(comm * 0.005 * 0.5), "LP-02": String(comm * 0.005 * 0.5) } },
+      { period_label: "Q2 2025", period_start: "2025-04-01", period_end: "2025-06-30", invested_capital: String(comm * 0.7), reported_fees_by_partner: { "LP-01": String(comm * 0.005 * 0.5), "LP-02": String(comm * 0.005 * 0.5) } },
+      { period_label: "Q3 2025", period_start: "2025-07-01", period_end: "2025-09-30", invested_capital: String(comm * 0.65), reported_fees_by_partner: { "LP-01": String(comm * 0.65 * 0.015 * 0.25 * 0.5), "LP-02": String(comm * 0.65 * 0.015 * 0.25 * 0.5) } },
+      { period_label: "Q4 2025", period_start: "2025-10-01", period_end: "2025-12-31", invested_capital: String(comm * 0.60), reported_fees_by_partner: { "LP-01": String(comm * 0.60 * 0.015 * 0.25 * 0.5), "LP-02": String(comm * 0.60 * 0.015 * 0.25 * 0.5) } },
+    ];
+    const res = await apiFetch("/api/intake/infer-terms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ partners, historical_notices: sample }),
+    });
+    activeTermSheet = res.term_sheet;
+    populateStep2FromState();
+    const box = document.getElementById("inferSummaryBox");
+    box.classList.remove("hidden");
+    box.textContent = res.ambiguity_note;
+    toast("Inferred terms from 4 historical notices");
+  });
+
+  document.getElementById("toggleLpaDraftBtn")?.addEventListener("click", () => {
+    document.getElementById("lpaDraftDrawer")?.classList.toggle("hidden");
+  });
+  document.getElementById("loadSampleLpaBtn")?.addEventListener("click", async () => {
+    const res = await apiFetch("/api/lpa/samples/TZP_2025");
+    document.getElementById("lpaRawTextarea").value = res.lpa_text;
+  });
+  document.getElementById("extractLpaBtn")?.addEventListener("click", async () => {
+    const txt = document.getElementById("lpaRawTextarea")?.value || "";
+    if (!txt.trim()) return toast("Paste LPA text or load a sample first");
+    const draft = await apiFetch("/api/lpa/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lpa_text: txt }),
+    });
+    lastLpaDraft = draft;
+    const warnHost = document.getElementById("lpaWarningsWrap");
+    clear(warnHost);
+    (draft.advisory_warnings || []).forEach((w) => warnHost.appendChild(el("div", "info-callout", w)));
+
+    const citHost = document.getElementById("lpaCitationsWrap");
+    clear(citHost);
+    citHost.appendChild(
+      buildTable(
+        ["Field", "Proposed", "Section", "Quote Verified", "Value-in-Quote"],
+        (draft.citations || []).map((c) => [
+          el("span", "mono", c.field_name),
+          el("span", "mono", c.proposed_value),
+          c.section_ref,
+          pill(c.substring_verified ? "Verified" : "Missing", c.substring_verified ? "pass" : "fail"),
+          pill(c.value_in_quote_verified ? "Matched" : "Unverified", c.value_in_quote_verified ? "pass" : "warn"),
+        ])
+      )
+    );
+    document.getElementById("applyLpaDraftBtn")?.classList.remove("hidden");
+  });
+  document.getElementById("applyLpaDraftBtn")?.addEventListener("click", () => {
+    if (!lastLpaDraft || !activeTermSheet) return;
+    Object.assign(activeTermSheet, lastLpaDraft.proposed_fields || {});
+    populateStep2FromState();
+    toast("Applied verified LPA citations to Term Sheet");
+  });
+
+  document.getElementById("runForecastBtn")?.addEventListener("click", runForecast);
+  document.getElementById("runBatchDemoBtn")?.addEventListener("click", async () => {
+    const res = await apiFetch("/api/control/batch-run?demo=true", { method: "POST" });
+    renderBatchJobsTable(res.jobs || []);
+    await loadControlView();
+    toast(`Batch complete: ${res.counts.EXCEPTIONS} exceptions, ${res.counts.QUARANTINED} quarantined, ${res.counts.SKIPPED_DUPLICATE} skipped`);
+  });
+  document.getElementById("batchFilesInput")?.addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    const res = await apiFetch("/api/control/batch-run", { method: "POST", body: fd });
+    renderBatchJobsTable(res.jobs || []);
+    await loadControlView();
+    toast(`Processed ${res.processed_total} notice(s)`);
+  });
+  document.getElementById("signoffActiveBreakBtn")?.addEventListener("click", async () => {
+    if (!activeReport) return toast("Run verification first to select a break");
+    const brk = (activeReport.items || []).find((i) => i.variance_bucket === "MATERIAL_DISAGREEMENT") || activeReport.items?.[0];
+    if (!brk) return toast("No line items to sign off");
+    const rev = document.getElementById("ctrlReviewerInput")?.value.trim() || "";
+    await apiFetch("/api/control/signoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        run_id: activeReport.run_id,
+        item_id: brk.item_id,
+        fund_id: activeReport.fund_id,
+        status: "APPROVED",
+        preparer: "caliper-engine",
+        reviewer: rev,
+        note: "Four-eyes exception review in Caliper",
+      }),
+    });
+    await loadControlView();
+    toast(`Signed off ${brk.item_id} (${rev})`);
+  });
 }
 
 init();
