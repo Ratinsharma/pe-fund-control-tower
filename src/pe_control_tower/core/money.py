@@ -1,128 +1,192 @@
-"""Deterministic exact-money arithmetic, largest-remainder allocation, and XIRR."""
+"""Pure-Decimal monetary, day-count, allocation, and XIRR primitives.
+
+Zero `float` is permitted anywhere in `pe_control_tower.core`.
+"""
 
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Iterable
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+from typing import Iterable, Mapping, Sequence
 
 CENT = Decimal("0.01")
-RATE_PREC = Decimal("0.000001")
+RATE_Q = Decimal("0.00000001")
 ZERO = Decimal("0.00")
+ONE = Decimal("1")
 
 
-def D(val: int | float | str | Decimal) -> Decimal:
-    """Convert any numeric or string input into a Decimal cleanly."""
-    if isinstance(val, Decimal):
-        return val
-    return Decimal(str(val))
+def D(value: Decimal | int | str) -> Decimal:
+    """Strict Decimal constructor that rejects float inputs."""
+    if isinstance(value, float):
+        raise TypeError(
+            f"Float value {value!r} is forbidden in deterministic accounting core; pass str, int, or Decimal."
+        )
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
 
 
-def q_cents(val: Decimal) -> Decimal:
-    """Round a Decimal to 2 decimal places using standard accounting ROUND_HALF_UP."""
-    return val.quantize(CENT, rounding=ROUND_HALF_UP)
+def q_cents(value: Decimal) -> Decimal:
+    """Round a Decimal to 2 decimal places using ROUND_HALF_UP."""
+    return D(value).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def q_rate(val: Decimal) -> Decimal:
-    """Round a rate/weight to 6 decimal places."""
-    return val.quantize(RATE_PREC, rounding=ROUND_HALF_UP)
+def q_rate(value: Decimal) -> Decimal:
+    """Round a rate/ratio to 8 decimal places using ROUND_HALF_UP."""
+    return D(value).quantize(RATE_Q, rounding=ROUND_HALF_UP)
+
+
+def sum_decimals(values: Iterable[Decimal]) -> Decimal:
+    """Sum an iterable of Decimals starting from Decimal('0.00')."""
+    total = ZERO
+    for v in values:
+        total += D(v)
+    return total
+
+
+def decimal_pow(base: Decimal, exponent: Decimal) -> Decimal:
+    """Compute base ** exponent using pure Decimal arithmetic (no float pow)."""
+    b = D(base)
+    e = D(exponent)
+    if e == ZERO:
+        return ONE
+    if b == ZERO:
+        if e < ZERO:
+            raise ZeroDivisionError("0.0 cannot be raised to a negative power")
+        return ZERO
+    if b < ZERO:
+        raise ValueError("Fractional/Decimal exponentiation requires a non-negative base")
+    with localcontext() as ctx:
+        ctx.prec = 34
+        return (e * b.ln()).exp()
+
+
+def _is_leap_year(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def day_count_fraction(start_date: date, end_date: date, convention: str = "ACT/365") -> Decimal:
+    """Compute year fraction between two dates using ACT/365, ACT/360, or 30/360.
+
+    Note: Inclusive of start_date, exclusive of end_date unless callers pass inclusive +1 day;
+    for standard quarter periods e.g. 2026-07-01 to 2026-09-30 inclusive, callers may pass
+    (end - start).days + 1 or quarter convention. Here we use exact (end_date - start_date).days
+    for ACT/365 and ACT/360, and standard US 30/360 for 30/360.
+    """
+    if end_date < start_date:
+        raise ValueError(f"end_date ({end_date}) cannot precede start_date ({start_date})")
+    conv = convention.strip().upper()
+    if conv == "ACT/365":
+        return D((end_date - start_date).days) / D(365)
+    if conv == "ACT/360":
+        return D((end_date - start_date).days) / D(360)
+    if conv == "ACT/ACT":
+        days_in_year = 366 if _is_leap_year(start_date.year) else 365
+        return D((end_date - start_date).days) / D(days_in_year)
+    if conv == "30/360":
+        d1 = min(start_date.day, 30)
+        d2 = 30 if (end_date.day == 31 and d1 == 30) else end_date.day
+        days = (
+            360 * (end_date.year - start_date.year)
+            + 30 * (end_date.month - start_date.month)
+            + (d2 - d1)
+        )
+        return D(days) / D(360)
+    if conv == "QUARTERLY_1_4":
+        return Decimal("0.25")
+    raise ValueError(f"Unsupported day-count convention: {convention}")
 
 
 def largest_remainder_allocate(
-    total_amount: Decimal,
-    weights: dict[str, Decimal],
+    total: Decimal,
+    weights: Mapping[str, Decimal],
 ) -> dict[str, Decimal]:
-    """Allocate `total_amount` across keys by `weights` using Hamilton's largest-remainder method.
-
-    Guarantees:
-    - sum(result.values()) == q_cents(total_amount) to the exact penny ($0.00).
-    - Deterministic tie-breaking by sorted key order.
-    """
-    target = q_cents(total_amount)
+    """Allocate `total` to the exact cent across keys using Hamilton's largest-remainder method."""
+    target = q_cents(D(total))
     if not weights:
-        return {}
-    weight_sum = sum(weights.values(), ZERO)
-    if weight_sum <= ZERO:
-        return {k: ZERO for k in weights}
+        raise ValueError("Cannot allocate across empty weights mapping")
 
-    sign = Decimal("-1") if target < ZERO else Decimal("1")
+    total_weight = sum_decimals(weights.values())
+    if total_weight <= ZERO:
+        raise ValueError("Total weight must be positive for pro-rata allocation")
+
+    sign = ONE if target >= ZERO else Decimal("-1")
     abs_target_cents = int((abs(target) * 100).to_integral_value(rounding=ROUND_HALF_UP))
 
+    exact_cents: dict[str, Decimal] = {}
     floors: dict[str, int] = {}
     remainders: list[tuple[Decimal, str]] = []
-    for key in sorted(weights.keys()):
-        w = weights[key]
-        if w <= ZERO:
-            floors[key] = 0
-            remainders.append((ZERO, key))
-            continue
-        exact_cents = (Decimal(abs_target_cents) * w) / weight_sum
-        floor_c = int(exact_cents)
-        floors[key] = floor_c
-        remainders.append((exact_cents - Decimal(floor_c), key))
+
+    for key, w in weights.items():
+        if D(w) < ZERO:
+            raise ValueError(f"Negative weight for {key}: {w}")
+        exact = (D(abs_target_cents) * D(w)) / total_weight
+        floored = int(exact)
+        exact_cents[key] = exact
+        floors[key] = floored
+        remainders.append((exact - D(floored), key))
 
     allocated_cents = sum(floors.values())
     leftover = abs_target_cents - allocated_cents
+
+    # Deterministic tie-breaking: largest remainder first, then lexicographical key
     remainders.sort(key=lambda item: (-item[0], item[1]))
-    for i in range(leftover):
-        _, key = remainders[i]
+    for idx in range(leftover):
+        _, key = remainders[idx]
         floors[key] += 1
 
-    return {k: sign * (Decimal(floors[k]) / Decimal(100)) for k in weights.keys()}
+    return {
+        key: q_cents((D(floors[key]) / D(100)) * sign)
+        for key in weights
+    }
 
 
-def compute_xirr(cashflows: Iterable[tuple[date, Decimal]]) -> Decimal:
-    """Compute annualized XIRR (ACT/365) deterministically via Newton-Raphson + bisection."""
-    flows = [(dt, float(amt)) for dt, amt in cashflows if amt != ZERO]
-    if len(flows) < 2:
-        return ZERO
-    has_pos = any(a > 0 for _, a in flows)
-    has_neg = any(a < 0 for _, a in flows)
-    if not (has_pos and has_neg):
-        return ZERO
+def compute_xirr(cashflows: Sequence[tuple[date, Decimal]]) -> Decimal | None:
+    """Compute annual XIRR using pure-Decimal bisection (no float)."""
+    if len(cashflows) < 2:
+        return None
+    amounts = [D(amt) for _, amt in cashflows]
+    if not (any(a < ZERO for a in amounts) and any(a > ZERO for a in amounts)):
+        return None
 
-    flows.sort(key=lambda x: x[0])
-    d0 = flows[0][0]
-    years = [((dt - d0).days / 365.0, amt) for dt, amt in flows]
+    t0 = min(d for d, _ in cashflows)
+    with localcontext() as ctx:
+        ctx.prec = 28
 
-    def npv(rate: float) -> float:
-        if rate <= -0.9999:
-            return float("inf")
-        return sum(amt / ((1.0 + rate) ** t) for t, amt in years)
+        def npv(rate: Decimal) -> Decimal:
+            base = ONE + rate
+            if base <= ZERO:
+                return Decimal("1E50")
+            total = ZERO
+            for d, amt in cashflows:
+                years = D((d - t0).days) / D("365")
+                total += amt / decimal_pow(base, years)
+            return total
 
-    def d_npv(rate: float) -> float:
-        if rate <= -0.9999:
-            return float("inf")
-        return sum(-t * amt / ((1.0 + rate) ** (t + 1.0)) for t, amt in years if t != 0)
+        low = Decimal("-0.9999")
+        high = Decimal("10.0")
+        f_low = npv(low)
+        f_high = npv(high)
 
-    r = 0.15
-    for _ in range(80):
-        f_val = npv(r)
-        df_val = d_npv(r)
-        if abs(f_val) < 1e-7:
-            return Decimal(str(round(r, 6)))
-        if abs(df_val) < 1e-10:
-            break
-        nxt = r - f_val / df_val
-        if nxt <= -0.99 or nxt > 10.0:
-            break
-        if abs(nxt - r) < 1e-8:
-            return Decimal(str(round(nxt, 6)))
-        r = nxt
+        # Expand upper bound if needed
+        for _ in range(10):
+            if f_low * f_high <= ZERO:
+                break
+            high *= Decimal("2")
+            f_high = npv(high)
 
-    lo, hi = -0.95, 5.0
-    f_lo, f_hi = npv(lo), npv(hi)
-    if f_lo * f_hi > 0:
-        return ZERO
-    for _ in range(120):
-        mid = (lo + hi) / 2.0
-        f_mid = npv(mid)
-        if abs(f_mid) < 1e-7 or (hi - lo) < 1e-8:
-            return Decimal(str(round(mid, 6)))
-        if f_lo * f_mid <= 0:
-            hi = mid
-            f_hi = f_mid
-        else:
-            lo = mid
-            f_lo = f_mid
-    return Decimal(str(round((lo + hi) / 2.0, 6)))
+        if f_low * f_high > ZERO:
+            return None
+
+        for _ in range(80):
+            mid = (low + high) / Decimal("2")
+            f_mid = npv(mid)
+            if abs(f_mid) < Decimal("1E-12"):
+                return q_rate(mid)
+            if f_low * f_mid <= ZERO:
+                high = mid
+                f_high = f_mid
+            else:
+                low = mid
+                f_low = f_mid
+        return q_rate((low + high) / Decimal("2"))

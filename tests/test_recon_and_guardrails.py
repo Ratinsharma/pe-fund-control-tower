@@ -3,10 +3,9 @@
 from decimal import Decimal
 from pathlib import Path
 
-from pe_control_tower.agents.notice_extractor import extract_notice_from_pdf
-from pe_control_tower.agents.verifier import verify_text_grounding
 from pe_control_tower.config import Settings
-from pe_control_tower.pipeline import run_quarter_end_close
+from pe_control_tower.core.notice_parser import extract_notice_from_pdf
+from pe_control_tower.pipeline import run_quarter_end_close, verify_text_grounding
 
 
 def test_recon_and_guardrails(tmp_path: Path):

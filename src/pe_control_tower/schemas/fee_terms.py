@@ -1,0 +1,209 @@
+"""15-20 field Fee-Term Sheet and closed Custom Rule AST schemas (zero float)."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from enum import Enum
+from typing import Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class FeeBasisType(str, Enum):
+    COMMITTED_CAPITAL = "COMMITTED_CAPITAL"
+    INVESTED_CAPITAL = "INVESTED_CAPITAL"
+    NET_INVESTED_CAPITAL = "NET_INVESTED_CAPITAL"
+    NAV = "NAV"
+
+
+class StepDownTrigger(str, Enum):
+    NONE = "NONE"
+    INVESTMENT_PERIOD_END = "INVESTMENT_PERIOD_END"
+    COMMITMENT_EXPIRY_DATE = "COMMITMENT_EXPIRY_DATE"
+    SUCCESSOR_FUND_CLOSE = "SUCCESSOR_FUND_CLOSE"
+
+
+class DayCountConvention(str, Enum):
+    ACT_365 = "ACT/365"
+    ACT_360 = "ACT/360"
+    ACT_ACT = "ACT/ACT"
+    THIRTY_360 = "30/360"
+    QUARTERLY_1_4 = "QUARTERLY_1_4"
+
+
+class BasisLevel(str, Enum):
+    SECURITY_LEVEL = "SECURITY_LEVEL"
+    PORTFOLIO_COMPANY_LEVEL = "PORTFOLIO_COMPANY_LEVEL"
+
+
+class OffsetDuplicationRule(str, Enum):
+    PER_FUND_PRO_RATA = "PER_FUND_PRO_RATA"
+    NO_DUPLICATION_ACROSS_FUNDS = "NO_DUPLICATION_ACROSS_FUNDS"
+
+
+class RoundingPolicy(str, Enum):
+    ROUND_HALF_UP_CENTS = "ROUND_HALF_UP_CENTS"
+    LARGEST_REMAINDER_FUND_ALLOC = "LARGEST_REMAINDER_FUND_ALLOC"
+
+
+class VerificationPerspective(str, Enum):
+    GP_PRE_RELEASE = "GP_PRE_RELEASE"
+    LP_ONLY = "LP_ONLY"
+
+
+class CustomRuleOp(str, Enum):
+    LITERAL = "literal"
+    VAR = "var"
+    ADD = "add"
+    SUB = "sub"
+    MUL = "mul"
+    DIV = "div"
+    MIN = "min"
+    MAX = "max"
+    IF_ELSE = "if_else"
+
+
+class CustomRuleNode(BaseModel):
+    """Closed AST node for safe tree-walking Decimal evaluation (no eval/exec)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: CustomRuleOp
+    value: Decimal | None = None
+    name: str | None = None
+    left: CustomRuleNode | None = None
+    right: CustomRuleNode | None = None
+    cond_left: CustomRuleNode | None = None
+    cond_op: Literal["gt", "gte", "lt", "lte", "eq"] | None = None
+    cond_right: CustomRuleNode | None = None
+    then_node: CustomRuleNode | None = None
+    else_node: CustomRuleNode | None = None
+
+
+class RuleBoundaryTest(BaseModel):
+    """Mandatory boundary test paired with every custom rule."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    test_name: str
+    inputs: dict[str, Decimal]
+    expected_output: Decimal
+
+
+class CustomRuleDefinition(BaseModel):
+    """Human-approved deterministic custom rule expression."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    description: str
+    target_field: Literal["gross_fee", "offset_credit", "net_fee", "capital_call"]
+    ast: CustomRuleNode
+    boundary_tests: list[RuleBoundaryTest] = Field(min_length=1)
+    approved_by: str | None = None
+    approved_at_iso: str | None = None
+
+
+class PartnerFeeOverride(BaseModel):
+    """Per-LP fee exemption, side-letter discount, or deal excuse."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    partner_id: str
+    partner_name: str = ""
+    commitment_usd: Decimal
+    is_gp: bool = False
+    fee_exempt: bool = False
+    fee_rate_override: Decimal | None = None
+    excused_deal_ids: list[str] = Field(default_factory=list)
+    prior_offset_carryforward: Decimal = Decimal("0.00")
+
+
+class PortfolioCompanyFeeInput(BaseModel):
+    """Disclosed transaction/monitoring/interest fee item for offset calculation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    portfolio_company: str
+    security_id: str = ""
+    fee_type: Literal["TRANSACTION", "MONITORING", "DEFERRED_INTEREST", "OTHER"]
+    gross_amount: Decimal
+    fund_ownership_share: Decimal = Decimal("1.0")
+    deferred_interest_amount: Decimal = Decimal("0.00")
+    affiliated_fund_count: int = 1
+    write_down_amount: Decimal = Decimal("0.00")
+    permanent_impairment_flag: bool = False
+    lpa_basis_amount: Decimal = Decimal("0.00")
+
+
+class AdversarialTrapChecks(BaseModel):
+    """Explicit SEC-grade checks encoded in the Term Sheet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    include_deferred_fee_interest_in_offset: bool = True
+    prevent_cross_fund_offset_duplication: bool = True
+    enforce_security_level_basis: bool = False
+    apply_write_down_step_down: bool = True
+    carry_forward_excess_offsets_per_lp: bool = True
+    exclude_gp_commitment_from_fee_base: bool = True
+
+
+class FeeTermSheet(BaseModel):
+    """15-20 field structured Fee-Term Sheet (no LPA upload required)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fund_id: str
+    fund_name: str
+    lpa_version: str = "LPA-v1.0"
+    perspective: VerificationPerspective = VerificationPerspective.GP_PRE_RELEASE
+
+    # Core fee schedule fields
+    period_label: str
+    period_start: date
+    period_end: date
+    fee_basis_pre_step_down: FeeBasisType = FeeBasisType.COMMITTED_CAPITAL
+    fee_basis_post_step_down: FeeBasisType = FeeBasisType.INVESTED_CAPITAL
+    annual_fee_rate_pre: Decimal = Decimal("0.02")
+    annual_fee_rate_post: Decimal = Decimal("0.015")
+    step_down_trigger: StepDownTrigger = StepDownTrigger.INVESTMENT_PERIOD_END
+    step_down_date: date | None = None
+    day_count: DayCountConvention = DayCountConvention.ACT_365
+    basis_level: BasisLevel = BasisLevel.PORTFOLIO_COMPANY_LEVEL
+
+    # Offset & rounding fields
+    offset_percentage: Decimal = Decimal("1.00")
+    offset_sources: list[str] = Field(
+        default_factory=lambda: ["TRANSACTION", "MONITORING", "DEFERRED_INTEREST"]
+    )
+    offset_duplication_rule: OffsetDuplicationRule = (
+        OffsetDuplicationRule.NO_DUPLICATION_ACROSS_FUNDS
+    )
+    rounding_policy: RoundingPolicy = RoundingPolicy.LARGEST_REMAINDER_FUND_ALLOC
+    rounding_tolerance_per_lp: Decimal = Decimal("0.05")
+    rounding_tolerance_fund: Decimal = Decimal("0.50")
+
+    # Amendment & scope completeness
+    amendment_count_known: int = 0
+    side_letters_provided_count: int = 0
+    mfn_clauses_unmodeled: bool = False
+    unmodeled_clauses: list[str] = Field(default_factory=list)
+
+    # Partner & portfolio inputs
+    partners: list[PartnerFeeOverride] = Field(default_factory=list)
+    portfolio_fee_items: list[PortfolioCompanyFeeInput] = Field(default_factory=list)
+    traps: AdversarialTrapChecks = Field(default_factory=AdversarialTrapChecks)
+    custom_rules: list[CustomRuleDefinition] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_dates_and_rates(self) -> "FeeTermSheet":
+        if self.period_end < self.period_start:
+            raise ValueError("period_end must be >= period_start")
+        if self.annual_fee_rate_pre < Decimal("0") or self.annual_fee_rate_post < Decimal("0"):
+            raise ValueError("Annual fee rates must be non-negative")
+        if not (Decimal("0") <= self.offset_percentage <= Decimal("1")):
+            raise ValueError("offset_percentage must be between 0 and 1")
+        return self

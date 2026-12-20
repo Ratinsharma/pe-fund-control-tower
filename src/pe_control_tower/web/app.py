@@ -1,144 +1,287 @@
-"""FastAPI Control Tower API & Static Web UI."""
+"""FastAPI Local-First Control Tower & Fee Verification Server (CSP + nosniff)."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from pe_control_tower.agents.verifier import verify_text_grounding
-from pe_control_tower.config import get_settings
+from pe_control_tower import __version__
+from pe_control_tower.agents.break_detective import investigate_fee_breaks
+from pe_control_tower.agents.copilot import answer_verification_question
+from pe_control_tower.agents.rule_synthesizer import synthesize_custom_rule
+from pe_control_tower.config import Settings, get_settings
+from pe_control_tower.core.fee_verifier import build_rule_shape_snippet, verify_fee_notice
 from pe_control_tower.core.money import ZERO, q_cents
+from pe_control_tower.core.pecheck_store import PeCheckStore
 from pe_control_tower.core.waterfall import compute_waterfall_and_hlbv
 from pe_control_tower.data.synthetic_fund import build_synthetic_fund_snapshot
-from pe_control_tower.eval_runner import run_all_evals
+from pe_control_tower.fixtures.sec_cases import get_sec_fixture, list_sec_fixtures
 from pe_control_tower.models.audit import SignOffAction
 from pe_control_tower.pipeline import (
     apply_break_signoff,
     load_audit_log,
     load_close_state,
     run_quarter_end_close,
+    verify_text_grounding,
+)
+from pe_control_tower.procurement.bundle import build_procurement_zip
+from pe_control_tower.reporting.exception_report import (
+    build_fee_exception_excel,
+    build_fee_exception_pdf,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(
     title="PE Fund Control Tower",
-    version="0.1.0",
-    description="Institutional Private Equity Quarter-End Close, Waterfall, 3-Way Recon & Glass-Box AI Platform",
+    version=__version__,
+    description="Local-First Private Fund Fee, Offset & Quarter-End Close Verification Platform",
 )
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-_CACHED_EVALS: dict | None = None
 
 
-class HallucinationTestRequest(BaseModel):
-    injected_text: str | None = None
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next) -> Response:
+    response: Response = await call_next(request)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; object-src 'none'; frame-ancestors 'none';"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
-@app.get("/", response_class=HTMLResponse)
-def index() -> HTMLResponse:
-    return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class RuleSynthPayload(BaseModel):
+    clause_text: str
+    target_field: str = "gross_fee"
+
+
+class CopilotQuestionPayload(BaseModel):
+    case_id: str
+    question: str
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+def health(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "version": __version__,
+        "llm_provider": cfg.llm_provider,
+        "local_only": True,
+    }
+
+
+@app.get("/api/sec-cases")
+def api_list_sec_cases() -> list[dict[str, str]]:
+    return [
+        {
+            "case_id": fx.case_id,
+            "title": fx.title,
+            "sec_order_ref": fx.sec_order_ref,
+            "order_date": fx.order_date,
+            "returned_to_lps_usd": fx.returned_to_lps_usd,
+            "penalty_usd": fx.penalty_usd,
+            "error_summary": fx.error_summary,
+        }
+        for fx in list_sec_fixtures()
+    ]
+
+
+@app.post("/api/sec-cases/{case_id}/verify")
+def api_verify_sec_case(
+    case_id: str,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    try:
+        fx = get_sec_fixture(case_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    cfg.ensure_dirs()
+    report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+    hypotheses = investigate_fee_breaks(fx.term_sheet, fx.notice_items, report)
+
+    store = PeCheckStore(cfg.pecheck_db_path)
+    store.save_report(report)
+
+    xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.xlsx"
+    pdf_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.pdf"
+    build_fee_exception_excel(report, xlsx_path)
+    build_fee_exception_pdf(report, pdf_path)
+
+    return {
+        "report": report.model_dump(mode="json"),
+        "hypotheses": [
+            {
+                "hypothesis_id": h.hypothesis_id,
+                "title": h.title,
+                "explained_variance": str(h.explained_variance),
+                "exact_match": h.exact_match,
+                "evidence": h.evidence,
+            }
+            for h in hypotheses
+        ],
+        "excel_url": f"/api/sec-cases/{case_id}/report.xlsx",
+        "pdf_url": f"/api/sec-cases/{case_id}/report.pdf",
+    }
+
+
+@app.get("/api/sec-cases/{case_id}/report.xlsx")
+def api_download_sec_excel(case_id: str, cfg: Settings = Depends(get_settings)) -> FileResponse:
+    xlsx_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.xlsx"
+    if not xlsx_path.exists():
+        fx = get_sec_fixture(case_id)
+        report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+        build_fee_exception_excel(report, xlsx_path)
+    return FileResponse(
+        xlsx_path,
+        filename=xlsx_path.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.get("/api/sec-cases/{case_id}/report.pdf")
+def api_download_sec_pdf(case_id: str, cfg: Settings = Depends(get_settings)) -> FileResponse:
+    pdf_path = cfg.artifacts_dir / "exception_reports" / f"{case_id}_exception_report.pdf"
+    if not pdf_path.exists():
+        fx = get_sec_fixture(case_id)
+        report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+        build_fee_exception_pdf(report, pdf_path)
+    return FileResponse(pdf_path, filename=pdf_path.name, media_type="application/pdf")
+
+
+@app.post("/api/rules/synthesize")
+def api_synthesize_rule(payload: RuleSynthPayload) -> dict[str, Any]:
+    req = build_rule_shape_snippet(payload.clause_text, target_field=payload.target_field)
+    rule, tests = synthesize_custom_rule(req)
+    return {
+        "sanitized_clause": req.clause_text,
+        "rule": rule.model_dump(mode="json"),
+        "boundary_tests": tests,
+    }
+
+
+@app.post("/api/copilot/ask")
+def api_copilot_ask(payload: CopilotQuestionPayload) -> dict[str, str]:
+    try:
+        fx = get_sec_fixture(payload.case_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    report = verify_fee_notice(fx.term_sheet, fx.notice_items)
+    return {"answer": answer_verification_question(report, payload.question)}
+
+
+@app.get("/api/procurement/bundle.zip")
+def api_download_procurement_zip(cfg: Settings = Depends(get_settings)) -> FileResponse:
+    cfg.ensure_dirs()
+    out_zip = cfg.artifacts_dir / "procurement_in_a_box.zip"
+    build_procurement_zip(out_zip)
+    return FileResponse(out_zip, filename=out_zip.name, media_type="application/zip")
 
 
 @app.get("/api/close")
-def get_close() -> dict:
-    pkg = load_close_state(get_settings())
+def api_get_close(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    pkg = load_close_state(cfg)
     return pkg.model_dump(mode="json")
 
 
 @app.post("/api/close/run")
-def trigger_close_run() -> dict:
-    pkg = run_quarter_end_close(get_settings())
+def api_run_close(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    pkg = run_quarter_end_close(cfg)
     return pkg.model_dump(mode="json")
 
 
+@app.post("/api/recon/{break_id}/signoff")
 @app.post("/api/breaks/{break_id}/signoff")
-def signoff_break(break_id: str, action: SignOffAction) -> dict:
+def api_signoff_break(
+    break_id: str,
+    action: SignOffAction,
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
     try:
-        pkg = apply_break_signoff(break_id, action, get_settings())
-        return pkg.model_dump(mode="json")
+        pkg = apply_break_signoff(break_id, action, cfg)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return pkg.model_dump(mode="json")
 
 
 @app.get("/api/waterfall/stress")
-def waterfall_stress(nav_multiplier: float = Query(1.0, ge=0.5, le=2.0)) -> dict:
-    pkg = load_close_state(get_settings())
+def api_waterfall_stress(
+    nav_multiplier: str = "1.00",
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    pkg = load_close_state(cfg)
     snapshot, _ = build_synthetic_fund_snapshot()
-    itd_lp_contrib = q_cents(sum((a.itd_contributions for a in pkg.partner_capital_accounts if a.partner_type == "LP"), ZERO))
-    itd_gp_contrib = q_cents(sum((a.itd_contributions for a in pkg.partner_capital_accounts if a.partner_type == "GP"), ZERO))
-    itd_lp_dist = q_cents(sum((a.itd_distributions for a in pkg.partner_capital_accounts if a.partner_type == "LP"), ZERO))
-    itd_gp_dist = q_cents(sum((a.itd_distributions for a in pkg.partner_capital_accounts if a.partner_type == "GP"), ZERO))
-    res = compute_waterfall_and_hlbv(
+    mult = Decimal(nav_multiplier)
+    itd_lp_contrib = q_cents(
+        sum((a.itd_contributions for a in pkg.partner_capital_accounts if a.partner_type == "LP"), ZERO)
+    )
+    itd_gp_contrib = q_cents(
+        sum((a.itd_contributions for a in pkg.partner_capital_accounts if a.partner_type == "GP"), ZERO)
+    )
+    itd_lp_dist = q_cents(
+        sum((a.itd_distributions for a in pkg.partner_capital_accounts if a.partner_type == "LP"), ZERO)
+    )
+    itd_gp_dist = q_cents(
+        sum((a.itd_distributions for a in pkg.partner_capital_accounts if a.partner_type == "GP"), ZERO)
+    )
+    wf = compute_waterfall_and_hlbv(
         snapshot=snapshot,
         itd_lp_contributions=itd_lp_contrib,
         itd_gp_contributions=itd_gp_contrib,
         itd_lp_distributions=itd_lp_dist,
         itd_gp_distributions=itd_gp_dist,
         current_nav=pkg.fund_nav,
-        nav_multiplier=Decimal(str(round(nav_multiplier, 4))),
+        nav_multiplier=mult,
     )
-    return res.model_dump(mode="json")
+    return wf.model_dump(mode="json")
 
 
 @app.post("/api/ai/test-hallucination")
-def test_hallucination(req: HallucinationTestRequest) -> dict:
-    pkg = load_close_state(get_settings())
-    text = req.injected_text or (
-        pkg.cfo_commentary
-        + " Unverified AI Claim: Additional side-pocket NAV uplift of $42,850,000.00 at 3.75% fee rate."
-    )
-    res = verify_text_grounding(text, pkg)
-    return {
-        "tested_text": text,
-        "grounding_result": res.model_dump(mode="json"),
-    }
-
-
-@app.get("/api/evals")
-def get_evals() -> dict:
-    global _CACHED_EVALS
-    if _CACHED_EVALS is None:
-        _CACHED_EVALS = run_all_evals(get_settings())
-    return _CACHED_EVALS
-
-
-@app.post("/api/evals/run")
-def run_evals_endpoint() -> dict:
-    global _CACHED_EVALS
-    _CACHED_EVALS = run_all_evals(get_settings())
-    return _CACHED_EVALS
-
-
-@app.get("/api/audit-log")
-def get_audit_log() -> list[dict]:
-    entries = load_audit_log(get_settings())
-    return [e.model_dump(mode="json") for e in entries]
+def api_test_hallucination(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
+    pkg = load_close_state(cfg)
+    poisoned = pkg.cfo_commentary + " Unverified adjustment $77,777,777.00."
+    res = verify_text_grounding(poisoned, pkg)
+    return {"grounding_result": res.model_dump(mode="json")}
 
 
 @app.get("/api/downloads/workpaper")
-def download_workpaper() -> FileResponse:
-    pkg = load_close_state(get_settings())
+def api_download_workpaper(cfg: Settings = Depends(get_settings)) -> FileResponse:
+    pkg = load_close_state(cfg)
     wp = Path(pkg.workpaper_path)
     if not wp.exists():
         raise HTTPException(status_code=404, detail="Workpaper not found")
     return FileResponse(
-        path=str(wp),
+        wp,
         filename=wp.name,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 
 @app.get("/api/downloads/ilpa/{partner_id}")
-def download_ilpa(partner_id: str) -> FileResponse:
-    pkg = load_close_state(get_settings())
-    p_str = pkg.ilpa_pdf_paths.get(partner_id)
-    if not p_str or not Path(p_str).exists():
+def api_download_ilpa_pdf(partner_id: str, cfg: Settings = Depends(get_settings)) -> FileResponse:
+    pkg = load_close_state(cfg)
+    raw_path = pkg.ilpa_pdf_paths.get(partner_id)
+    if not raw_path or not Path(raw_path).exists():
         raise HTTPException(status_code=404, detail=f"ILPA statement for {partner_id} not found")
-    p = Path(p_str)
-    return FileResponse(path=str(p), filename=p.name, media_type="application/pdf")
+    p = Path(raw_path)
+    return FileResponse(p, filename=p.name, media_type="application/pdf")
+
+
+@app.get("/api/audit-log")
+def api_audit_log(cfg: Settings = Depends(get_settings)) -> list[dict[str, Any]]:
+    return [e.model_dump(mode="json") for e in load_audit_log(cfg)]

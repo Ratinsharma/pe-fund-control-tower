@@ -8,7 +8,9 @@ build/
 .venv/
 venv/
 .env
-artifacts/
-data/
+/artifacts/
+/data/
+*.pecheck
+*.db
 .DS_Store
 Thumbs.db

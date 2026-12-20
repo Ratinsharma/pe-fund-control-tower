@@ -14,15 +14,26 @@ def _default_root() -> Path:
 
 @dataclass(frozen=True)
 class Settings:
-    """Immutable runtime settings for close execution, controls, and LLM provider."""
+    """Immutable runtime settings for close execution, fee checks, and local-first AI."""
 
     project_root: Path = field(default_factory=_default_root)
     data_dir: Path = field(default_factory=lambda: _default_root() / "data")
     artifacts_dir: Path = field(default_factory=lambda: _default_root() / "artifacts")
+    pecheck_db_path: Path = field(
+        default_factory=lambda: _default_root() / "artifacts" / "fund_state.pecheck"
+    )
     materiality_threshold: Decimal = Decimal("5.00")
+    fee_rounding_tolerance_per_lp: Decimal = Decimal("0.05")
+    fee_rounding_tolerance_fund: Decimal = Decimal("0.50")
     sla_breach_days: int = 5
     llm_provider: str = field(
-        default_factory=lambda: os.environ.get("LLM_PROVIDER", "replay").strip().lower()
+        default_factory=lambda: os.environ.get("LLM_PROVIDER", "none").strip().lower()
+    )
+    ollama_base_url: str = field(
+        default_factory=lambda: os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    )
+    ollama_model: str = field(
+        default_factory=lambda: os.environ.get("OLLAMA_MODEL", "qwen2.5:7b-instruct")
     )
     anthropic_model: str = field(
         default_factory=lambda: os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
@@ -35,6 +46,7 @@ class Settings:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         (self.artifacts_dir / "ilpa_statements").mkdir(parents=True, exist_ok=True)
+        (self.artifacts_dir / "exception_reports").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "notices").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "feeds").mkdir(parents=True, exist_ok=True)
 

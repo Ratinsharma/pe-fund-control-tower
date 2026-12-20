@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+from pe_control_tower.core.manifest import sha256_file
 from pe_control_tower.core.money import ZERO
 from pe_control_tower.models.audit import AuditLogEntry, ControlCheckResult, NumberGroundingResult
 from pe_control_tower.models.events import ExtractedNotice
@@ -18,16 +18,6 @@ from pe_control_tower.models.outputs import (
     ReconBreak,
     WaterfallResult,
 )
-
-
-def sha256_file(path: Path) -> str:
-    if not path.exists():
-        return "MISSING"
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def run_control_assertions(
@@ -120,33 +110,53 @@ def run_control_assertions(
         )
     )
 
-    gp_fee = next((f.net_fee_charged for f in fee_lines if f.partner_id == "GP-01"), ZERO)
-    lp01_sl = next((f.side_letter_applied for f in fee_lines if f.partner_id == "LP-01"), False)
+    exempt_lines = [f for f in fee_lines if f.fee_base_type == "EXEMPT"]
+    exempt_ok = bool(exempt_lines) and all(f.net_fee_charged == ZERO for f in exempt_lines)
+    sl_lines = [f for f in fee_lines if f.side_letter_applied]
+    sl_ok = bool(sl_lines)
     controls.append(
         ControlCheckResult(
             control_id="CTRL-06",
-            control_name="Side-Letter Fee Discount & GP Exemption",
+            control_name="Side-Letter Fee Discount & Exempt Partner Enforcement",
             category="LPA_COMPLIANCE",
-            passed=(gp_fee == ZERO and lp01_sl),
-            expected="GP=$0.00, LP-01 Side Letter=True",
-            actual=f"GP=${gp_fee:,.2f}, LP-01 Side Letter={lp01_sl}",
+            passed=(exempt_ok and sl_ok),
+            expected="All fee-exempt partners=$0.00, side-letter discounts applied",
+            actual=(
+                f"Exempt partners={len(exempt_lines)} (all $0={exempt_ok}), "
+                f"Side-letter count={len(sl_lines)}"
+            ),
             variance="$0.00",
-            details="GP-01 fee-exempt and LP-01/LP-05 post-step-down side-letter rates enforced",
+            details="All fee-exempt partners charged $0.00 and side-letter rate discounts enforced",
         )
     )
 
+    trap_notices = [n for n in extracted_notices if "TRAP" in n.event_id]
     clean_notices = [n for n in extracted_notices if "TRAP" not in n.event_id]
-    notices_ok = all(n.cross_foot_passed for n in clean_notices)
+    notices_ok = bool(clean_notices) and all(n.cross_foot_passed for n in clean_notices)
     controls.append(
         ControlCheckResult(
             control_id="CTRL-07",
             control_name="PDF Notice Extraction Cross-Foot Gate",
             category="AI_GUARDRAIL",
             passed=notices_ok,
-            expected="All production notices cross-foot ($0.00 diff)",
+            expected=">=1 production notice and all cross-foot ($0.00 diff)",
             actual=f"{sum(1 for n in clean_notices if n.cross_foot_passed)}/{len(clean_notices)} verified",
             variance="$0.00",
             details="Extracted partner tables tie to printed notice totals prior to booking",
+        )
+    )
+
+    trap_ok = all(n.control_status == "CONTROL_BLOCKED" for n in trap_notices)
+    controls.append(
+        ControlCheckResult(
+            control_id="CTRL-07B",
+            control_name="Corrupted Notice Quarantine Gate",
+            category="AI_GUARDRAIL",
+            passed=trap_ok,
+            expected="All corrupted/trap notices quarantined (CONTROL_BLOCKED)",
+            actual=f"{sum(1 for n in trap_notices if n.control_status == 'CONTROL_BLOCKED')}/{len(trap_notices)} blocked",
+            variance="0" if trap_ok else "1",
+            details="Corrupted notices fail closed into CONTROL_BLOCKED quarantine",
         )
     )
 
@@ -165,11 +175,11 @@ def run_control_assertions(
 
     open_material = [
         b for b in recon_breaks
-        if b.classification == "MATERIAL_BREAK" and b.signoff_status == "OPEN"
+        if b.classification == "MATERIAL_BREAK" and b.signoff_status in ("OPEN", "ESCALATED")
     ]
     open_timing = [
         b for b in recon_breaks
-        if b.classification == "TIMING" and b.signoff_status == "OPEN"
+        if b.classification == "TIMING" and b.signoff_status in ("OPEN", "ESCALATED")
     ]
     recon_gate_passed = (len(open_material) == 0 and len(open_timing) == 0)
     controls.append(
@@ -178,10 +188,10 @@ def run_control_assertions(
             control_name="Maker-Checker 3-Way Recon Sign-Off Gate",
             category="RECON_GATE",
             passed=recon_gate_passed,
-            expected="0 open material/timing items",
-            actual=f"{len(open_material)} material, {len(open_timing)} timing open",
+            expected="0 unresolved material/timing items",
+            actual=f"{len(open_material)} material, {len(open_timing)} timing unresolved",
             variance=str(len(open_material) + len(open_timing)),
-            details="All material breaks and timing items require controller sign-off before NAV release",
+            details="All material breaks and timing items require controller resolution before tie-out sign-off",
         )
     )
 
@@ -191,7 +201,7 @@ def run_control_assertions(
     elif not recon_gate_passed:
         close_status = "PENDING_REVIEW"
     else:
-        close_status = "READY_FOR_NAV_RELEASE"
+        close_status = "VERIFIED_TIE_OUT"
 
     return controls, close_status
 

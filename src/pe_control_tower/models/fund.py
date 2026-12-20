@@ -43,6 +43,7 @@ class Partner(BaseModel):
     prior_realized_gain: Decimal = Decimal("0.00")
     prior_unrealized_appreciation: Decimal = Decimal("0.00")
     prior_hlbv_carry_reallocation: Decimal = Decimal("0.00")
+    prior_offset_carryforward: Decimal = Decimal("0.00")
 
 
 class LPATerms(BaseModel):
@@ -79,6 +80,7 @@ class PortfolioInvestment(BaseModel):
     currency: str = "USD"
     local_cost_basis: Decimal
     usd_cost_basis: Decimal
+    prior_usd_cost_basis: Decimal = Decimal("0.00")
     prior_usd_fair_value: Decimal
     local_fair_value: Decimal
     fx_rate_to_usd: Decimal = Decimal("1.0000")
@@ -100,6 +102,7 @@ class FundSnapshot(BaseModel):
     beginning_cash: Decimal
     ending_cash_gl: Decimal
     fund_expenses_qtd: Decimal
+    interest_income_qtd: Decimal = Decimal("0.00")
     broken_deal_expense_unbooked: Decimal
     monitoring_fees_qtd: Decimal
     prior_fee_offset_carryforward: Decimal = Decimal("0.00")

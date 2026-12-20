@@ -161,8 +161,19 @@ class ClosePackage(BaseModel):
     close_status: Literal[
         "BLOCKED_HARD_FAILURE",
         "PENDING_REVIEW",
-        "READY_FOR_NAV_RELEASE",
+        "VERIFIED_TIE_OUT",
     ]
+    non_reliance_notice: str = (
+        "NON-RELIANCE OVERSIGHT EVIDENCE: Automated mathematical tie-out against "
+        "user-supplied fee terms. Not an audit, certification, or legal opinion."
+    )
+    non_goals: list[str] = Field(
+        default_factory=lambda: [
+            "Not a NAV release gate or administrator sign-off",
+            "Not an audit, certification, or legal opinion",
+            "Not a general-ledger system of record",
+        ]
+    )
     llm_provider_used: str
     total_commitments: Decimal
     total_unfunded: Decimal

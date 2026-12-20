@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pe-fund-control-tower"
-version = "0.1.0"
-description = "Institutional Private Equity Quarter-End Close, Waterfall, 3-Way Reconciliation & Glass-Box AI Control Platform (ASC 946 / ILPA)"
+version = "0.2.0"
+description = "Self-Serve, Local-First, Neuro-Symbolic Agentic Private Fund Fee, Offset & Capital-Call Verification Platform (ILPA v2.0 / AIFMD II)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,21 +15,25 @@ dependencies = [
     "openpyxl>=3.1",
     "reportlab>=4.2",
     "pymupdf>=1.24",
-    "anthropic>=0.40",
     "httpx>=0.27",
+    "pyyaml>=6.0",
+    "mcp>=1.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "hypothesis>=6.0"]
+anthropic = ["anthropic>=0.40"]
 
 [project.scripts]
 pe-close = "pe_control_tower.cli:main"
+pe-fee-check = "pe_control_tower.cli:fee_check_main"
+pe-mcp = "pe_control_tower.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-pe_control_tower = ["web/static/*"]
+pe_control_tower = ["web/static/*", "fixtures/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

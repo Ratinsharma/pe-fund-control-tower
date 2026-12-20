@@ -26,7 +26,9 @@ def compute_quarterly_management_fees(
 
     # Active invested cost basis across non-exited investments
     active_invested_cost = sum((inv.usd_cost_basis for inv in snapshot.investments), ZERO)
-    total_commitments = sum((p.commitment for p in snapshot.partners), ZERO)
+    fee_paying_commitments = sum(
+        (p.commitment for p in snapshot.partners if not p.is_fee_exempt), ZERO
+    )
     side_letter_map: dict[str, SideLetter] = {
         sl.partner_id: sl for sl in snapshot.side_letters
     }
@@ -66,7 +68,11 @@ def compute_quarterly_management_fees(
         )
         sl_applied_map[p.partner_id] = sl_applied
 
-        partner_share = p.commitment / total_commitments if total_commitments > ZERO else ZERO
+        partner_share = (
+            p.commitment / fee_paying_commitments
+            if fee_paying_commitments > ZERO
+            else ZERO
+        )
         partner_invested_base = q_cents(active_invested_cost * partner_share)
 
         if is_post_step_down:
@@ -104,7 +110,7 @@ def compute_quarterly_management_fees(
     lines: list[FeeScheduleLine] = []
     for p in snapshot.partners:
         gf = gross_fees[p.partner_id]
-        raw_off = offset_allocs[p.partner_id]
+        raw_off = q_cents(offset_allocs[p.partner_id] + p.prior_offset_carryforward)
         applied_off = min(gf, raw_off)
         carryforward_end = q_cents(max(raw_off - applied_off, ZERO))
         net_fee = q_cents(gf - applied_off)

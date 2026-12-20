@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PE Fee Verification — Zero-Upload Browser Demo (Pyodide WASM)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
+    .container { max-width: 960px; margin: 0 auto; }
+    .badge { display: inline-block; background: #0ea5e9; color: #0f172a; font-weight: 700; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.78rem; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; margin-top: 1.25rem; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; }
+    label { display: block; font-size: 0.82rem; color: #94a3b8; margin-bottom: 0.25rem; }
+    input, select { width: 100%; box-sizing: border-box; padding: 0.5rem; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 6px; }
+    button { background: #10b981; color: #052e16; font-weight: 700; border: 0; padding: 0.65rem 1.2rem; border-radius: 6px; cursor: pointer; margin-top: 1rem; }
+    pre { background: #020617; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.85rem; color: #a7f3d0; }
+    .note { color: #94a3b8; font-size: 0.85rem; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+</head>
+<body>
+  <div class="container">
+    <span class="badge">100% LOCAL IN-BROWSER PYTHON DECIMAL · ZERO UPLOAD</span>
+    <h1>Private Fund Fee &amp; Offset Checker — SEC Enforcement Demo</h1>
+    <p class="note">Non-Reliance Oversight Evidence. Pure Python <code>decimal.Decimal</code> runs locally in WebAssembly; no data leaves your browser.</p>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label for="caseSelect">SEC Enforcement Fixture</label>
+          <select id="caseSelect">
+            <option value="TZP_2025">TZP Management (Aug 2025) — Deferred Fee Interest</option>
+            <option value="INSIGHT_2023">Insight Venture (Jun 2023) — Security-Level Basis</option>
+            <option value="EIC_2022">Energy Innovation (Sep 2022) — Step-Down &amp; Write-Down</option>
+          </select>
+        </div>
+        <div>
+          <label for="feeBaseInput">LP Fee Base ($)</label>
+          <input id="feeBaseInput" type="text" value="100000000.00" />
+        </div>
+        <div>
+          <label for="rateInput">LPA Annual Rate (Decimal)</label>
+          <input id="rateInput" type="text" value="0.0200" />
+        </div>
+        <div>
+          <label for="offsetInput">Eligible Offset Credit ($)</label>
+          <input id="offsetInput" type="text" value="160000.00" />
+        </div>
+        <div>
+          <label for="reportedInput">Notice Reported Fee ($)</label>
+          <input id="reportedInput" type="text" value="400000.00" />
+        </div>
+      </div>
+      <button id="runBtn">Recalculate in Python Decimal (WASM)</button>
+    </div>
+
+    <div class="card">
+      <h3>Verification Result</h3>
+      <pre id="output">Loading Pyodide Decimal engine...</pre>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = {
+      TZP_2025: { feeBase: "100000000.00", rate: "0.0200", offset: "160000.00", reported: "400000.00" },
+      INSIGHT_2023: { feeBase: "30000000.00", rate: "0.0150", offset: "0.00", reported: "150000.00" },
+      EIC_2022: { feeBase: "30000000.00", rate: "0.0150", offset: "0.00", reported: "250000.00" }
+    };
+
+    let pyodideReady = null;
+    async function initPy() {
+      pyodideReady = await loadPyodide();
+      document.getElementById("output").textContent = "Pyodide ready. Click Recalculate.";
+    }
+    initPy();
+
+    document.getElementById("caseSelect").addEventListener("change", (e) => {
+      const p = PRESETS[e.target.value];
+      document.getElementById("feeBaseInput").value = p.feeBase;
+      document.getElementById("rateInput").value = p.rate;
+      document.getElementById("offsetInput").value = p.offset;
+      document.getElementById("reportedInput").value = p.reported;
+    });
+
+    document.getElementById("runBtn").addEventListener("click", async () => {
+      const py = await pyodideReady;
+      py.globals.set("fee_base_s", document.getElementById("feeBaseInput").value);
+      py.globals.set("rate_s", document.getElementById("rateInput").value);
+      py.globals.set("offset_s", document.getElementById("offsetInput").value);
+      py.globals.set("reported_s", document.getElementById("reportedInput").value);
+      const res = py.runPython(`
+from decimal import Decimal, ROUND_HALF_UP
+def q(v): return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+gross = q(Decimal(fee_base_s) * Decimal(rate_s) * Decimal("0.25"))
+expected = q(gross - min(gross, Decimal(offset_s)))
+reported = q(Decimal(reported_s))
+variance = q(reported - expected)
+status = "VERIFIED_FULL" if variance == Decimal("0.00") else "DISAGREEMENT"
+f"Status: {status}\\nGross Fee: \${gross:,.2f}\\nApplied Offset: \${min(gross, Decimal(offset_s)):,.2f}\\nExpected Net Fee: \${expected:,.2f}\\nReported Notice Fee: \${reported:,.2f}\\nVariance (Overcharge if > 0): \${variance:,.2f}"
+      `);
+      document.getElementById("output").textContent = res;
+    });
+  </script>
+</body>
+</html>

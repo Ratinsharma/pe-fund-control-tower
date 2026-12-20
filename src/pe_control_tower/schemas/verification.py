@@ -1,0 +1,155 @@
+"""Verification output, epistemic coverage, and audit-inquiry schemas (zero float)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CoverageStatus(str, Enum):
+    VERIFIED_FULL = "VERIFIED_FULL"
+    DISAGREEMENT = "DISAGREEMENT"
+    PARTIAL = "PARTIAL"
+    NOT_EVALUATED = "NOT_EVALUATED"
+
+
+class BlockingFlag(str, Enum):
+    POLICY_JUDGMENT_REQUIRED = "POLICY_JUDGMENT_REQUIRED"
+    AMBIGUOUS_MATCH = "AMBIGUOUS_MATCH"
+    MISSING_DISCLOSURE = "MISSING_DISCLOSURE"
+
+
+class VarianceBucket(str, Enum):
+    EXACT_MATCH = "EXACT_MATCH"
+    ROUNDING_CONVENTION_DELTA = "ROUNDING_CONVENTION_DELTA"
+    MATERIAL_DISAGREEMENT = "MATERIAL_DISAGREEMENT"
+    UNVERIFIED = "UNVERIFIED"
+
+
+class AmendmentStatus(str, Enum):
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    COMPLETE_VERIFIED = "COMPLETE_VERIFIED"
+    PROVISIONAL_UNCONFIRMED_AMENDMENTS = "PROVISIONAL_UNCONFIRMED_AMENDMENTS"
+
+
+class ItemCategory(str, Enum):
+    MANAGEMENT_FEE = "MANAGEMENT_FEE"
+    FEE_OFFSET = "FEE_OFFSET"
+    CAPITAL_CALL = "CAPITAL_CALL"
+
+
+class SourceCellRef(BaseModel):
+    """Exact origin cell/page provenance for an imported figure."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file_name: str
+    sheet_name: str = ""
+    cell_ref: str = ""
+    page_number: int | None = None
+    raw_value: str = ""
+
+
+class NoticeLineItem(BaseModel):
+    """Normalized line item extracted deterministically from Excel/CSV/ILPA notices."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    partner_id: str
+    partner_name: str = ""
+    category: ItemCategory
+    reported_amount: Decimal
+    deal_id: str = ""
+    description: str = ""
+    source_ref: SourceCellRef | None = None
+
+
+class FeeVerificationItem(BaseModel):
+    """Single-item verification result with strict epistemic coverage & variance bucket."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    partner_id: str
+    category: ItemCategory
+    reported_amount: Decimal
+    expected_amount: Decimal | None = None
+    variance: Decimal | None = None
+    abs_variance: Decimal | None = None
+    coverage_status: CoverageStatus
+    variance_bucket: VarianceBucket
+    blocking_flags: list[BlockingFlag] = Field(default_factory=list)
+    lpa_clause_ref: str = ""
+    explanation: str = ""
+    source_ref: SourceCellRef | None = None
+    sec_pattern_tag: str | None = None
+
+
+class AuditInquiryLetter(BaseModel):
+    """Pre-drafted LP-to-GP Audit Inquiry Letter for a flagged break."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inquiry_id: str
+    subject: str
+    partner_id: str
+    sec_pattern_tag: str | None = None
+    dollar_impact: Decimal
+    lpa_clause_ref: str
+    body_markdown: str
+
+
+class FeeVerificationReport(BaseModel):
+    """Top-level deterministic verification report & run manifest reference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    fund_id: str
+    fund_name: str
+    period_label: str
+    perspective: str
+    amendment_status: AmendmentStatus
+    non_reliance_notice: str = (
+        "NON-RELIANCE OVERSIGHT EVIDENCE: Automated mathematical tie-out against "
+        "user-supplied fee terms. Not an audit, certification, or legal opinion."
+    )
+    items_checked: int
+    verified_full_count: int
+    rounding_delta_count: int
+    disagreement_count: int
+    partial_count: int
+    not_evaluated_count: int
+    blocking_flag_count: int
+    total_reported: Decimal
+    total_expected: Decimal
+    total_material_variance: Decimal
+    total_rounding_delta: Decimal
+    items: list[FeeVerificationItem] = Field(default_factory=list)
+    audit_inquiry_letters: list[AuditInquiryLetter] = Field(default_factory=list)
+    manifest_sha256: str = ""
+    manifest_summary: dict[str, object] = Field(default_factory=dict)
+
+
+class RuleShapeRequest(BaseModel):
+    """Zero-numbers abstract rule-shape snippet for LLM synthesis (never sends dollar amounts)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clause_text: str
+    target_field: str = "gross_fee"
+    available_variables: list[str] = Field(
+        default_factory=lambda: [
+            "committed_capital",
+            "invested_capital",
+            "net_invested_capital",
+            "annual_rate",
+            "day_fraction",
+            "offset_pct",
+            "fee_credit_pool",
+            "write_down_amount",
+        ]
+    )

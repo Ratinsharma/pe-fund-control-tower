@@ -1,71 +1,57 @@
-# PE Fund Control Tower
+# PE Fund Control Tower (`v0.2.0`)
 
-**Institutional Private Equity Quarter-End Close, Waterfall, 3-Way Reconciliation & Glass-Box AI Control Platform (ASC 946 / ILPA)**
+**Self-Serve, Local-First, Neuro-Symbolic Agentic Private Fund Fee, Offset & Quarter-End Close Verification Platform (ILPA v2.0 / AIFMD II / ASC 946)**
 
-Built for Tier-1 Private Equity Fund Administration & Finance Automation workflows (J.P. Morgan PERES, Citco, Alter Domus, State Street, Big Four WAM).
+> **Non-Reliance Oversight Evidence**: Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.
 
----
+## Core Architecture & Hard Invariants
 
-## Core Design Philosophy: "Glass-Box AI"
+1. **Zero `float` in Accounting Core (`src/pe_control_tower/core/`)**: Pure `decimal.Decimal` arithmetic (`decimal_pow`, `day_count_fraction`, `largest_remainder_allocate`, pure-Decimal bisection `compute_xirr`), enforced by AST CI tests (`tests/test_no_float_and_security.py`).
+2. **Zero `eval()` / `exec()`**: Custom LPA rules compile into a closed AST and run in a bounded (`MAX_DEPTH=12`) tree-walking Decimal interpreter (`core/rule_interpreter.py`) with mandatory boundary tests.
+3. **Zero LLM Math & Local-First Privacy**: `LLM_PROVIDER` defaults to `"none"`. All monetary verification runs locally; zero client data leaves the machine.
+4. **Epistemic Honesty & Fail-Closed Controls**: Emits `CoverageStatus` (`VERIFIED_FULL`, `DISAGREEMENT`, `PARTIAL`, `NOT_EVALUATED`), separates `ROUNDING_CONVENTION_DELTA` from `MATERIAL_DISAGREEMENT`, and flags `POLICY_JUDGMENT_REQUIRED` / `AMBIGUOUS_MATCH` / `MISSING_DISCLOSURE` without guessing.
+5. **Security Hygiene**: `CWE-1236` Excel formula-injection escaping (`safe_excel_text`), native `Decimal` Excel writes, zero `innerHTML` in `app.js`, strict `Content-Security-Policy` + `X-Content-Type-Options: nosniff` headers, and `TEXT`-only Decimal storage in SQLite `.pecheck` state.
 
-Institutional fund controllers reject black-box AI because **LLMs cannot be trusted with ledger math**. This platform enforces a strict separation of duties:
-
-1. **Deterministic `Decimal` Accounting Core (`core/`):** 100% of capital allocations, subsequent-close equalization, step-down management fees, 4-tier European waterfalls, ASC 946 HLBV accrued carry, 3-way reconciliations, and Partner Capital roll-forwards run in exact `Decimal` arithmetic (`ROUND_HALF_UP` + largest-remainder penny tie-out to `$0.00`).
-2. **Bounded AI Copilot (`agents/`):** AI only parses PDF notices with line citations, investigates 3-way breaks with balanced `Dr == Cr` AJE proposals, and drafts CFO/LP NAV commentary.
-3. **Anti-Hallucination Number-Grounding Verifier (`agents/verifier.py`):** Every `$`, `%`, and `x` multiple in AI commentary is programmatically verified against the deterministic ledger; ungrounded figures are blocked before reaching a reviewer.
-4. **Zero-Key Reproducible + Live Claude Mode:** Runs 100% offline with `DeterministicReplayProvider` by default, or switches to live Claude (`ANTHROPIC_API_KEY` + `LLM_PROVIDER=anthropic`).
-
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-    PDF["PDF Notices & Side Letters"] --> EXT["Bounded Extractor + Cross-Foot Gate"]
-    CSV["3-Way Feeds (GL / Custodian / Bank)"] --> REC["Multi-Pass 3-Way Recon"]
-    EXT --> CORE["Deterministic Decimal Core<br/>(Cap Calls, Fees, Waterfall, HLBV, PCAP)"]
-    CORE --> REC
-    CORE & REC --> AI["Break Copilot & CFO Commentary"]
-    AI --> VER["Number-Grounding Verifier"]
-    VER --> GATE["SOC-1 Maker-Checker Gate + SHA-256 Log"]
-    GATE --> OUT["8-Tab Live Excel + ILPA PDFs + Web UI"]
-```
-
----
-
-## Quickstart (3 Commands)
+## Quickstart Commands
 
 ```bash
-# 1. Install editable package (or set PYTHONPATH=src)
-pip install -e . --no-build-isolation --no-deps
+# Install editable package with dev dependencies
+pip install -e ".[dev]" --no-build-isolation --no-deps
 
-# 2. Run Q3 2026 Close (generates synthetic fund, 8-tab Excel, 9 ILPA PDFs, audit log)
+# Run all SEC enforcement fixtures (TZP 2025, Insight 2023, EIC 2022)
+pe-fee-check demo-sec
+
+# Verify a custom Excel/CSV notice against a FeeTermSheet JSON
+pe-fee-check verify --terms path/to/terms.json --notice path/to/notice.xlsx
+
+# Profile an arbitrary Excel/CSV workbook
+pe-fee-check explore --file path/to/notice.xlsx
+
+# Generate Procurement-in-a-Box security ZIP
+pe-fee-check procurement-pack
+
+# Run Q3 2026 Meridian Buyout Fund IV close, Excel workpaper, and ILPA PDFs
 pe-close run-close
 
-# 3. Launch Institutional Control Tower Web UI
-pe-close serve --port 8000
+# Run the 22-case Adversarial & Accounting Eval Scorecard
+pe-close eval
+
+# Launch local Web UI (http://127.0.0.1:8000)
+pe-close serve
+
+# Run read-only MCP server over stdio
+pe-mcp
+
+# Run full pytest suite
+pytest -v
 ```
 
----
+## Public SEC Enforcement Fixtures
 
-## Measured Eval Scorecard (`pe-close eval`)
+- **`TZP_2025`** (*TZP Management Associates, LLC*, Aug 2025): Omitted interest on deferred transaction fees from fee offsets & cross-fund offset duplication (`$120,000.00` material variance caught in synthetic fixture).
+- **`INSIGHT_2023`** (*Insight Venture Management, LLC*, Jun 2023): Portfolio-company level fee basis instead of security-level basis after write-downs (`$75,000.00` material variance caught in synthetic fixture).
+- **`EIC_2022`** (*Energy Innovation Capital*, Sep 2022): Missed post-commitment fee step-down & write-down adjustment (`$275,000.00` material variance caught in synthetic fixture).
 
-**22 / 22 PASSED (100.0%)** across 5 deterministic & adversarial dimensions:
+## Zero-Upload Browser Demo
 
-| Dimension | Cases | What Is Proven |
-| :--- | :---: | :--- |
-| **Capital & Allocation Math** | 5/5 | Penny-exact `$0.00` tie-out, Close-2 equalization + 8% ACT/365 interest, LP-02 ESG excuse re-weighting, recallable capital unfunded restoration |
-| **Fees & Waterfalls** | 5/5 | Post-step-down `1.50%` active invested cost, LP-01/LP-05 side-letter discounts, GP exemption, 100% monitoring fee offset, 4-tier European waterfall, HLBV zero-sum carry + American clawback monitor |
-| **3-Way Reconciliation** | 5/5 | Exact 1:1 matches, multi-wire split auto-clear (`LP-01`), `$35` wire fee short-pay, T+1 timing (`LP-07`), stale EUR/USD FX (`$500,500`), >5d SLA breach (`LP-08`) |
-| **Control Gates** | 3/3 | Clean PDF extraction with citations, corrupted `$10K` OCR trap blocked by cross-foot gate, Maker-Checker gate blocks NAV release while breaks are `OPEN` |
-| **AI Guardrails** | 4/4 | Production commentary 100% grounded (16 claims), injected fake `$999.1M` & `3.75%` hallucinations blocked, all proposed AJEs balanced (`Dr == Cr`) |
-
----
-
-## 60-Second Live Interview Demo Script
-
-1. **Overview (`Close Control Tower`):** Show `Meridian Buyout Fund IV, L.P.` (`Q3 2026`, `$271.54M` NAV, `$22.87M` HLBV Accrued Carry) currently gated in `PENDING_REVIEW` (`8/9` controls passed).
-2. **3-Way Recon & AI Copilot:** Inspect `BRK-001` (`$35` wire fee), `BRK-003` (`$125K` LP-08 SLA breach), `BRK-004` (`$87.5K` unbooked broken-deal legal wire), and `BRK-005` (`$500.5K` stale EUR/USD FX). Approve AJEs to watch `close_status` flip live to `READY_FOR_NAV_RELEASE`.
-3. **Waterfall Stress Lab:** Drag the NAV Stress Multiplier slider (`0.70x` to `1.40x`) to see Tier 1–4 allocations, HLBV carry, and American clawback exposure update deterministically in real time.
-4. **AI Guardrails:** Show `capital_call_corrupted_trap.pdf` blocked by the cross-foot gate, then click **Inject Fake $42.85M Claim** to watch the Number-Grounding Verifier catch and block the hallucination.
-5. **Audit Artifacts:** Download the **8-tab formula-live Excel workpaper** (`.xlsx`) and **ILPA Partner Capital PDFs**, backed by `audit_log.jsonl` SHA-256 hashes.
+Open `docs/browser_demo/index.html` in any modern browser to run pure Python `decimal.Decimal` recalculations locally via Pyodide WebAssembly with zero server upload.

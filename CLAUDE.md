@@ -1,27 +1,28 @@
-# CLAUDE.md — PE Fund Control Tower Engineering & Accounting Invariants
+# CLAUDE.md — Project Engineering & Verification Guide
 
-This repository is engineered for regulated **Private Equity Fund Accounting (US GAAP ASC 946 / ILPA)** using **Glass-Box AI** principles.
+## Repository Overview
 
-## Hard Architectural Invariants (Never Violate)
-1. **Zero LLM Math:** All monetary calculations, partner allocations, fee schedules, 4-tier waterfalls, HLBV accrued carry, 3-way reconciliations, and XIRR must execute deterministically in `decimal.Decimal` (`ROUND_HALF_UP`, `largest_remainder_allocate` for exact `$0.00` tie-outs). Never delegate arithmetic to an LLM.
-2. **Bounded AI Only:** LLMs (`AnthropicClaudeProvider` or `DeterministicReplayProvider`) may only:
-   - Extract structured fields with line citations from unstructured PDF notices (`agents/notice_extractor.py`).
-   - Draft break root-cause summaries and query emails (`agents/break_investigator.py`), while AJEs must always satisfy `total_debits == total_credits`.
-   - Draft CFO/LP NAV commentary (`agents/commentary.py`).
-3. **Mandatory Number-Grounding Gate:** All AI-generated text must pass `agents/verifier.py:verify_text_grounding()` before reaching reviewers. Any ungrounded `$`, `%`, or `x` claim fails `CTRL-08`.
-4. **Maker-Checker Gate:** `close_status` cannot transition to `READY_FOR_NAV_RELEASE` while any `MATERIAL_BREAK` or `TIMING` item remains `OPEN`.
+`pe-fund-control-tower` (`v0.2.0`) is a local-first, pure-`Decimal` private fund fee, offset, capital-call, and ASC 946 quarter-end close verification platform.
 
-## Verification Commands
-```bash
-# Run unit, Excel formula, ILPA PDF, and FastAPI integration tests
-pytest -v
+## Non-Negotiable Engineering Rules
 
-# Run full Q3 2026 close pipeline
-python -m pe_control_tower run-close
+1. **Zero `float` in `src/pe_control_tower/core/`**: Every monetary, rate, day-count, power, and XIRR calculation uses `decimal.Decimal`. Verified by `tests/test_no_float_and_security.py::test_zero_float_in_core_ast`.
+2. **Zero `eval()` / `exec()`**: Custom LPA rules use `core/rule_interpreter.py` (`MAX_DEPTH=12`, closed `CustomRuleOp` enum, mandatory `RuleBoundaryTest`s).
+3. **Fail-Closed Controls**:
+   - `core/manifest.py::sha256_file` raises `FileNotFoundError` / `ValueError` on missing or empty files (never returns `"MISSING"`).
+   - `core/controls.py` quarantines corrupted trap notices in `CTRL-07B` and keeps `ESCALATED` breaks unresolved in `CTRL-09`.
+   - `pipeline.py` computes `ending_cash` via deterministic cash roll-forward (zero `$12M` cash plug).
+4. **Security**:
+   - `reporting/excel_workpaper.py` & `reporting/exception_report.py` escape leading `=`, `+`, `-`, `@`, `\t`, `\r` via `safe_excel_text` (`CWE-1236`) and write native `Decimal` values.
+   - `web/static/app.js` uses zero `innerHTML`.
+   - `web/app.py` enforces `Content-Security-Policy` + `X-Content-Type-Options: nosniff` and injects `Settings` via `Depends(get_settings)`.
+   - `core/pecheck_store.py` stores all monetary columns in SQLite strictly as `TEXT`.
+5. **Test Isolation**: All `pytest` tests must use `tmp_path` and `app.dependency_overrides[get_settings]` so `artifacts/` is never mutated by test runs.
 
-# Run 22-case Adversarial & Accounting Eval Scorecard
-python -m pe_control_tower eval
+## Key Commands
 
-# Launch Control Tower Web UI
-python -m pe_control_tower serve --port 8000
-```
+- `pytest -v` — Run full test suite (AST security, SEC fixtures, Hypothesis properties, Stage B store/API, 22 evals).
+- `pe-fee-check demo-sec` — Execute `TZP_2025`, `INSIGHT_2023`, and `EIC_2022` SEC fixtures & generate Excel/PDF exception reports.
+- `pe-close run-close` — Run Q3 2026 close pipeline (`Meridian Buyout Fund IV, L.P.`).
+- `pe-close eval` — Run 22-case Adversarial & Accounting Eval Scorecard.
+- `pe-mcp` — Start read-only MCP server (`verify_fees`, `explain_break`, `list_coverage`, `explore_workbook_tool`, `synthesize_rule_tool`, `list_sec_fixtures_tool`).

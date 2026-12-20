@@ -3,315 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PE Fund Control Tower — Meridian Buyout Fund IV, L.P.</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <title>PE Fund Control Tower v0.2.0 — Glass-Box Fee &amp; Close Verification</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-badge">ASC 946 / ILPA</div>
-        <h1>PE Fund Control Tower</h1>
-        <p id="fund-subtitle">Meridian Buyout Fund IV, L.P.</p>
+  <header class="topbar">
+    <div>
+      <h1>PE Fund Control Tower <span class="ver">v0.2.0</span></h1>
+      <p class="subtitle">Local-First Pure-Decimal Fee, Offset &amp; Close Verification (Zero LLM Math)</p>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-secondary" href="/api/procurement/bundle.zip">Procurement Pack (.zip)</a>
+      <button id="runCloseBtn" class="btn btn-primary">Run Q3 2026 Close</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="banner-warn" id="nonRelianceBanner">
+      NON-RELIANCE OVERSIGHT EVIDENCE: Automated mathematical tie-out against user-supplied fee terms. Not an audit, certification, or legal opinion.
+    </div>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="secTab">SEC Fee Verification</button>
+      <button class="tab" data-tab="ruleTab">Zero-Numbers Rule Synthesizer</button>
+      <button class="tab" data-tab="closeTab">Quarter-End Close &amp; Recon</button>
+    </nav>
+
+    <section id="secTab" class="tab-panel active">
+      <div class="card">
+        <h2>SEC Enforcement Case Fixtures (One-Click Audit)</h2>
+        <div id="secCasesGrid" class="grid"></div>
       </div>
 
-      <nav class="nav-list" id="nav-tabs">
-        <button class="nav-item active" data-tab="overview">Close Control Tower</button>
-        <button class="nav-item" data-tab="recon">3-Way Recon &amp; AI Copilot</button>
-        <button class="nav-item" data-tab="pcap">Partner Capital &amp; ILPA</button>
-        <button class="nav-item" data-tab="waterfall">Waterfall &amp; Fees (Stress Lab)</button>
-        <button class="nav-item" data-tab="guardrails">PDF Notices &amp; AI Guardrails</button>
-        <button class="nav-item" data-tab="audit">Audit Log &amp; Eval Scorecard</button>
-      </nav>
-
-      <div class="sidebar-footer">
-        <div class="meta-row"><span>Math Engine</span><strong>Decimal (Zero-LLM)</strong></div>
-        <div class="meta-row"><span>AI Provider</span><strong id="provider-label">replay</strong></div>
-        <a class="btn btn-secondary btn-full" href="/api/downloads/workpaper" target="_blank">Download Excel Workpaper (.xlsx)</a>
+      <div id="secResultCard" class="card hidden">
+        <div class="result-header">
+          <div>
+            <h2 id="secResultTitle">Verification Result</h2>
+            <p id="secManifestLine" class="mono"></p>
+          </div>
+          <div class="download-links">
+            <a id="secExcelLink" class="btn btn-secondary" href="#">Download Excel (.xlsx)</a>
+            <a id="secPdfLink" class="btn btn-secondary" href="#">Download PDF (.pdf)</a>
+          </div>
+        </div>
+        <div id="secKpis" class="kpi-grid"></div>
+        <h3>Line-Item Exception Table</h3>
+        <div id="secItemsTable"></div>
+        <h3>Counterfactual Break Detective</h3>
+        <div id="secHypotheses"></div>
+        <h3>Pre-Drafted LP-to-GP Audit Inquiry Letter</h3>
+        <pre id="secInquiryBox" class="code-box"></pre>
       </div>
-    </aside>
+    </section>
 
-    <main class="main-area">
-      <header class="topbar">
-        <div>
-          <div class="topbar-title">Q3 2026 Quarter-End Close &amp; NAV Sign-Off</div>
-          <div class="topbar-meta" id="run-meta">As of 2026-09-30 • Loading...</div>
-        </div>
-        <div class="topbar-actions">
-          <span class="status-pill" id="close-status-pill">PENDING_REVIEW</span>
-          <button class="btn btn-primary" id="btn-run-close">Run Quarter-End Close</button>
-        </div>
-      </header>
+    <section id="ruleTab" class="tab-panel">
+      <div class="card">
+        <h2>Zero-Numbers LPA Rule Synthesizer</h2>
+        <p class="subtitle">All numbers are stripped before AST synthesis; every rule must pass mandatory boundary tests in our closed Decimal interpreter (zero eval/exec).</p>
+        <textarea id="clauseInput" rows="3">Management fee equals the lesser of 2.0% of committed capital ($50,000,000) or net invested capital after write-downs.</textarea>
+        <button id="synthBtn" class="btn btn-primary">Compile AST &amp; Run Boundary Tests</button>
+        <pre id="ruleOutput" class="code-box"></pre>
+      </div>
+    </section>
 
-      <section id="tab-overview" class="tab-panel active">
-        <div class="kpi-grid" id="kpi-grid"></div>
+    <section id="closeTab" class="tab-panel">
+      <div class="card">
+        <h2>Meridian Buyout Fund IV, L.P. — Q3 2026 Close</h2>
+        <div id="closeKpis" class="kpi-grid"></div>
+        <h3>Hard Control Assertions</h3>
+        <div id="controlsTable"></div>
+        <h3>3-Way Reconciliation Maker-Checker Queue</h3>
+        <div id="reconTable"></div>
+      </div>
+    </section>
+  </main>
 
-        <div class="two-col">
-          <div class="card">
-            <div class="card-header">
-              <h2>Q3 2026 NAV Bridge ($M)</h2>
-              <span class="badge badge-info">ASC 946 Tied to $0.00</span>
-            </div>
-            <div id="nav-bridge-chart" class="chart-box"></div>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h2>CFO / LP Close Commentary</h2>
-              <span class="badge" id="grounding-badge">Grounding: Verified</span>
-            </div>
-            <p class="commentary-text" id="cfo-commentary"></p>
-            <div class="grounding-meta" id="grounding-meta"></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>SOC-1 / ASC 946 Control Assertions</h2>
-            <span class="badge badge-info" id="controls-summary">9/9</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Control ID</th>
-                  <th>Control Name</th>
-                  <th>Category</th>
-                  <th>Expected</th>
-                  <th>Actual</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="controls-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-recon" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h2>3-Way Reconciliation Queue (Admin GL ↔ Custodian ↔ Bank)</h2>
-            <span class="badge badge-info">Materiality: $5.00 | SLA: 5 Days</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Break ID</th>
-                  <th>Category</th>
-                  <th>Classification</th>
-                  <th>Counterparty</th>
-                  <th class="num">Expected</th>
-                  <th class="num">Observed</th>
-                  <th class="num">Variance</th>
-                  <th>Aging</th>
-                  <th>Sign-Off</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="recon-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card" id="break-drawer" style="display:none;">
-          <div class="card-header">
-            <h2 id="drawer-title">Break Investigation &amp; Proposed AJE</h2>
-            <span class="badge" id="drawer-status"></span>
-          </div>
-          <div id="drawer-body"></div>
-        </div>
-      </section>
-
-      <section id="tab-pcap" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h2>ASC 946 Partner Capital Account Roll-Forward (Q3 2026)</h2>
-            <span class="badge badge-pass">Ties to Fund NAV ($0.00)</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Partner</th>
-                  <th class="num">Commitment</th>
-                  <th class="num">Beg. Capital</th>
-                  <th class="num">Contrib.</th>
-                  <th class="num">Distrib.</th>
-                  <th class="num">Net Fees</th>
-                  <th class="num">Realized/Unreal.</th>
-                  <th class="num">HLBV Carry</th>
-                  <th class="num">Ending NAV</th>
-                  <th class="num">Unfunded</th>
-                  <th class="num">TVPI</th>
-                  <th>ILPA PDF</th>
-                </tr>
-              </thead>
-              <tbody id="pcap-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Schedule of Investments (ASC 820 Fair Value Hierarchy)</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Company</th>
-                  <th>Level</th>
-                  <th>Ccy</th>
-                  <th class="num">USD Cost</th>
-                  <th class="num">Prior FV</th>
-                  <th class="num">Q3 USD FV</th>
-                  <th class="num">Unrealized ITD</th>
-                  <th class="num">MOIC</th>
-                </tr>
-              </thead>
-              <tbody id="soi-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-waterfall" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h2>4-Tier European Waterfall &amp; HLBV Carry Stress Lab</h2>
-            <div class="slider-wrap">
-              <label for="nav-stress-slider">NAV Stress Multiplier: <strong id="stress-label">1.00x (Base)</strong></label>
-              <input type="range" id="nav-stress-slider" min="0.70" max="1.40" step="0.05" value="1.00" />
-            </div>
-          </div>
-          <div class="kpi-grid" id="waterfall-kpis"></div>
-          <div id="waterfall-chart" class="chart-box"></div>
-          <div class="table-wrap" style="margin-top:16px;">
-            <table>
-              <thead>
-                <tr>
-                  <th>Tier</th>
-                  <th>Description</th>
-                  <th class="num">Total Tier ($)</th>
-                  <th class="num">LP Allocation ($)</th>
-                  <th class="num">GP Allocation ($)</th>
-                  <th>LPA Rule</th>
-                </tr>
-              </thead>
-              <tbody id="waterfall-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Management Fee &amp; 100% Monitoring Offset Schedule (Post-Step-Down)</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Partner</th>
-                  <th>Fee Base Type</th>
-                  <th class="num">Fee Base ($)</th>
-                  <th class="num">Rate</th>
-                  <th class="num">Gross Fee</th>
-                  <th class="num">Offset</th>
-                  <th class="num">Net Fee</th>
-                  <th>Side Letter</th>
-                </tr>
-              </thead>
-              <tbody id="fees-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-guardrails" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h2>PDF Notice Extraction &amp; Cross-Foot Control Gate</h2>
-            <span class="badge badge-info">Includes Corrupted OCR Trap</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Source File</th>
-                  <th>Notice Type</th>
-                  <th>Event ID</th>
-                  <th class="num">Stated Total</th>
-                  <th class="num">Extracted Sum</th>
-                  <th class="num">Diff</th>
-                  <th>Control Status</th>
-                  <th>Notes</th>
-                </tr>
-              </thead>
-              <tbody id="notices-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Interactive Anti-Hallucination Number-Grounding Verifier</h2>
-            <button class="btn btn-danger" id="btn-test-hallucination">Inject Fake $42.85M Claim &amp; Test Guardrail</button>
-          </div>
-          <p class="muted">Every dollar figure, percentage, and MOIC in AI-generated commentary is cross-checked against the deterministic ledger before reaching a reviewer.</p>
-          <div id="hallucination-result" class="guardrail-box"></div>
-        </div>
-      </section>
-
-      <section id="tab-audit" class="tab-panel">
-        <div class="card">
-          <div class="card-header">
-            <h2>22-Case Adversarial &amp; Accounting Eval Scorecard</h2>
-            <button class="btn btn-primary" id="btn-run-evals">Re-Run 22 Evals</button>
-          </div>
-          <div id="eval-summary" class="kpi-grid"></div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Category</th>
-                  <th>Test Case</th>
-                  <th>Detail</th>
-                  <th>Result</th>
-                </tr>
-              </thead>
-              <tbody id="evals-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Immutable SHA-256 Audit Log (audit_log.jsonl)</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Timestamp (UTC)</th>
-                  <th>Event Type</th>
-                  <th>Actor</th>
-                  <th>Details</th>
-                  <th>Artifact SHA-256</th>
-                </tr>
-              </thead>
-              <tbody id="audit-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>

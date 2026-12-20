@@ -7,8 +7,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from pe_control_tower.agents.notice_extractor import extract_notice_from_pdf
-from pe_control_tower.agents.verifier import verify_text_grounding
+from pe_control_tower.core.notice_parser import extract_notice_from_pdf
 from pe_control_tower.config import Settings, get_settings
 from pe_control_tower.core.capital import (
     allocate_capital_event,
@@ -20,7 +19,7 @@ from pe_control_tower.core.money import ZERO, q_cents
 from pe_control_tower.core.waterfall import compute_waterfall_and_hlbv
 from pe_control_tower.data.synthetic_fund import build_synthetic_fund_snapshot
 from pe_control_tower.models.events import CapitalEvent
-from pe_control_tower.pipeline import apply_break_signoff, run_quarter_end_close
+from pe_control_tower.pipeline import apply_break_signoff, run_quarter_end_close, verify_text_grounding
 
 
 def run_all_evals(settings: Settings | None = None) -> dict:

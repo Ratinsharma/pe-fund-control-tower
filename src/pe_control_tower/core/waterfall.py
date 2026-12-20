@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from pe_control_tower.core.money import ZERO, q_cents
+from pe_control_tower.core.money import ONE, ZERO, decimal_pow, q_cents
 from pe_control_tower.models.fund import FundSnapshot
 from pe_control_tower.models.outputs import WaterfallResult, WaterfallTierAllocation
 
@@ -45,9 +45,9 @@ def compute_waterfall_and_hlbv(
     gp_share_t1 = q_cents(t1_total - lp_share_t1)
     remaining = q_cents(remaining - t1_total)
 
-    # Tier 2: 8% Compounded Preferred Return on LP capital
+    # Tier 2: 8% Compounded Preferred Return on LP capital (pure Decimal)
     pref_rate = snapshot.lpa.preferred_return_rate
-    compound_factor = Decimal(str((1.0 + float(pref_rate)) ** float(avg_weighted_years_outstanding) - 1.0))
+    compound_factor = decimal_pow(ONE + pref_rate, avg_weighted_years_outstanding) - ONE
     required_pref = q_cents(itd_lp_contributions * compound_factor)
     t2_total = min(remaining, required_pref)
     remaining = q_cents(remaining - t2_total)

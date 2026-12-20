@@ -22,7 +22,8 @@ def build_schedule_of_investments(snapshot: FundSnapshot) -> list[ScheduleOfInve
     rows: list[ScheduleOfInvestmentsRow] = []
     for inv in snapshot.investments:
         unrealized_itd = q_cents(inv.usd_fair_value - inv.usd_cost_basis)
-        unrealized_chg = q_cents(inv.usd_fair_value - inv.prior_usd_fair_value)
+        prior_unrealized = q_cents(inv.prior_usd_fair_value - inv.prior_usd_cost_basis)
+        unrealized_chg = q_cents(unrealized_itd - prior_unrealized)
         total_value = inv.usd_fair_value + inv.realized_proceeds_qtd
         moic = q_rate(total_value / inv.usd_cost_basis) if inv.usd_cost_basis > ZERO else ZERO
         rows.append(
@@ -63,14 +64,19 @@ def build_partner_capital_accounts(
     fee_map = {f.partner_id: f.net_fee_charged for f in fee_lines}
 
     recallable_alloc = largest_remainder_allocate(recallable_total_qtd, weights)
-    exp_alloc = largest_remainder_allocate(snapshot.fund_expenses_qtd, weights)
+    net_fund_expenses = q_cents(snapshot.fund_expenses_qtd - snapshot.interest_income_qtd)
+    exp_alloc = largest_remainder_allocate(net_fund_expenses, weights)
     total_realized_gain_qtd = sum((inv.realized_gain_qtd for inv in snapshot.investments), ZERO)
     rg_alloc = largest_remainder_allocate(total_realized_gain_qtd, weights)
 
-    # Unrealized appreciation change = Sum(inv.usd_fair_value - inv.prior_usd_fair_value) - realized cost/release
-    # For clean ASC 946 roll-forward: Ending NAV = Beginning NAV + Contrib - Dist - NetFees - FundExp + RealizedGain + UnrealizedChange
+    # True ASC 946 QTD unrealized appreciation change:
+    # Ending Unrealized (FV - Cost) - Beginning Unrealized (Prior FV - Prior Cost)
     total_unrealized_chg = sum(
-        (inv.usd_fair_value - inv.prior_usd_fair_value for inv in snapshot.investments),
+        (
+            (inv.usd_fair_value - inv.usd_cost_basis)
+            - (inv.prior_usd_fair_value - inv.prior_usd_cost_basis)
+            for inv in snapshot.investments
+        ),
         ZERO,
     )
     ug_alloc = largest_remainder_allocate(total_unrealized_chg, weights)

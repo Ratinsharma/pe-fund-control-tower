@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -44,17 +45,25 @@ FMT_PCT = "0.00%"
 FMT_MULT = "0.00x"
 
 
+
+def safe_excel_text(value: object) -> str:
+    """Escape leading formula-trigger characters (CWE-1236) on non-formula text cells."""
+    s = "" if value is None else str(value)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
 def _style_banner(ws, title: str, subtitle: str) -> None:
     ws.views.sheetView[0].showGridLines = True
-    ws["A1"] = title
+    ws["A1"] = safe_excel_text(title)
     ws["A1"].font = FONT_TITLE
-    ws["A2"] = subtitle
+    ws["A2"] = safe_excel_text(subtitle)
     ws["A2"].font = FONT_SUBTITLE
 
 
 def _style_table_header(ws, row_idx: int, headers: list[str]) -> None:
     for col_idx, h in enumerate(headers, start=1):
-        c = ws.cell(row=row_idx, column=col_idx, value=h)
+        c = ws.cell(row=row_idx, column=col_idx, value=safe_excel_text(h))
         c.fill = NAVY_FILL
         c.font = FONT_HEADER
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -95,7 +104,7 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
         ("Total Commitments", "='2_Partner_Capital_Rollforward'!C15", "LINKED", "Aggregate GP + LP Commitments"),
         ("Aggregate Partner Ending Capital (PCAP)", "='2_Partner_Capital_Rollforward'!N15", "LINKED", "ASC 946 Partner Capital Roll-Forward Total"),
         ("Portfolio Fair Value (SOI)", "='6_Schedule_of_Investments'!L11", "LINKED", "ASC 820 Fair Value Total"),
-        ("Ending Operating Cash (GL)", float(pkg.ending_cash), "INPUT", "Adjusted Quarter-End Operating Cash"),
+        ("Ending Operating Cash (GL)", pkg.ending_cash, "INPUT", "Adjusted Quarter-End Operating Cash"),
         ("Fund NAV (Cash + Portfolio FV)", "=B7+B8", '=IF(ABS(B9-B6)<0.01,"PASS","FAIL")', "Must tie to Aggregate Partner Capital to $0.00"),
         ("Total Net Management Fees (QTD)", "='4_Management_Fees_Offsets'!I14", "LINKED", "Post-Step-Down 1.50% w/ Side-Letter & 100% Offset"),
         ("HLBV Accrued GP Carry (ITD)", "='5_Waterfall_HLBV_Carry'!E8", "LINKED", "Hypothetical Liquidation at NAV Carry"),
@@ -136,23 +145,23 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     ]
     _style_table_header(ws2, 4, p_headers)
     for idx, acc in enumerate(pkg.partner_capital_accounts, start=5):
-        ws2.cell(row=idx, column=1, value=acc.partner_id).font = FONT_TEXT
-        ws2.cell(row=idx, column=2, value=acc.partner_name).font = FONT_TEXT
-        ws2.cell(row=idx, column=3, value=float(acc.commitment)).font = FONT_INPUT
-        ws2.cell(row=idx, column=4, value=acc.partner_type).font = FONT_TEXT
-        ws2.cell(row=idx, column=5, value=float(acc.beginning_capital)).font = FONT_INPUT
+        ws2.cell(row=idx, column=1, value=safe_excel_text(acc.partner_id)).font = FONT_TEXT
+        ws2.cell(row=idx, column=2, value=safe_excel_text(acc.partner_name)).font = FONT_TEXT
+        ws2.cell(row=idx, column=3, value=acc.commitment).font = FONT_INPUT
+        ws2.cell(row=idx, column=4, value=safe_excel_text(acc.partner_type)).font = FONT_TEXT
+        ws2.cell(row=idx, column=5, value=acc.beginning_capital).font = FONT_INPUT
         ws2.cell(row=idx, column=6, value=f"='3_Capital_Calls_Equalization'!E{idx}").font = FONT_LINK
-        ws2.cell(row=idx, column=7, value=float(acc.distributions_qtd)).font = FONT_INPUT
+        ws2.cell(row=idx, column=7, value=acc.distributions_qtd).font = FONT_INPUT
         ws2.cell(row=idx, column=8, value=f"='4_Management_Fees_Offsets'!I{idx}").font = FONT_LINK
-        ws2.cell(row=idx, column=9, value=float(acc.fund_expenses_qtd)).font = FONT_INPUT
-        ws2.cell(row=idx, column=10, value=float(acc.realized_gain_qtd)).font = FONT_INPUT
-        ws2.cell(row=idx, column=11, value=float(acc.unrealized_appreciation_change_qtd)).font = FONT_INPUT
-        ws2.cell(row=idx, column=12, value=float(acc.recallable_distributions_qtd)).font = FONT_INPUT
-        ws2.cell(row=idx, column=13, value=float(acc.hlbv_carry_reallocation_qtd)).font = FONT_INPUT
+        ws2.cell(row=idx, column=9, value=acc.fund_expenses_qtd).font = FONT_INPUT
+        ws2.cell(row=idx, column=10, value=acc.realized_gain_qtd).font = FONT_INPUT
+        ws2.cell(row=idx, column=11, value=acc.unrealized_appreciation_change_qtd).font = FONT_INPUT
+        ws2.cell(row=idx, column=12, value=acc.recallable_distributions_qtd).font = FONT_INPUT
+        ws2.cell(row=idx, column=13, value=acc.hlbv_carry_reallocation_qtd).font = FONT_INPUT
         ws2.cell(row=idx, column=14, value=f"=E{idx}+F{idx}-G{idx}-H{idx}-I{idx}+J{idx}+K{idx}+M{idx}").font = FONT_FORMULA
-        ws2.cell(row=idx, column=15, value=float(acc.unfunded_commitment)).font = FONT_INPUT
-        ws2.cell(row=idx, column=16, value=float(acc.dpi)).font = FONT_INPUT
-        ws2.cell(row=idx, column=17, value=float(acc.rvpi)).font = FONT_INPUT
+        ws2.cell(row=idx, column=15, value=acc.unfunded_commitment).font = FONT_INPUT
+        ws2.cell(row=idx, column=16, value=acc.dpi).font = FONT_INPUT
+        ws2.cell(row=idx, column=17, value=acc.rvpi).font = FONT_INPUT
         ws2.cell(row=idx, column=18, value=f"=P{idx}+Q{idx}").font = FONT_FORMULA
         for c_i in range(1, 19):
             c = ws2.cell(row=idx, column=c_i)
@@ -179,21 +188,21 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_table_header(ws3, 4, ["Partner ID", "Partner Name", "Commitment Weight", "Deal Component", "Total Call Allocated", "Fee/Exp Component", "Distribution #3"])
     dist_map = {d.partner_id: d.allocated_amount for d in pkg.distribution_allocations}
     for idx, alloc in enumerate(pkg.call_allocations, start=5):
-        ws3.cell(row=idx, column=1, value=alloc.partner_id).font = FONT_TEXT
-        ws3.cell(row=idx, column=2, value=alloc.partner_name).font = FONT_TEXT
-        c_w = ws3.cell(row=idx, column=3, value=float(alloc.commitment_weight))
+        ws3.cell(row=idx, column=1, value=safe_excel_text(alloc.partner_id)).font = FONT_TEXT
+        ws3.cell(row=idx, column=2, value=safe_excel_text(alloc.partner_name)).font = FONT_TEXT
+        c_w = ws3.cell(row=idx, column=3, value=alloc.commitment_weight)
         c_w.font = FONT_INPUT
         c_w.number_format = FMT_PCT
-        c_d = ws3.cell(row=idx, column=4, value=float(alloc.deal_component))
+        c_d = ws3.cell(row=idx, column=4, value=alloc.deal_component)
         c_d.font = FONT_INPUT
         c_d.number_format = FMT_CURR
         c_tot = ws3.cell(row=idx, column=5, value=f"=D{idx}+F{idx}")
         c_tot.font = FONT_FORMULA
         c_tot.number_format = FMT_CURR
-        c_f = ws3.cell(row=idx, column=6, value=float(alloc.fee_expense_component))
+        c_f = ws3.cell(row=idx, column=6, value=alloc.fee_expense_component)
         c_f.font = FONT_INPUT
         c_f.number_format = FMT_CURR
-        c_dist = ws3.cell(row=idx, column=7, value=float(dist_map.get(alloc.partner_id, 0)))
+        c_dist = ws3.cell(row=idx, column=7, value=dist_map.get(alloc.partner_id, Decimal("0.00")))
         c_dist.font = FONT_INPUT
         c_dist.number_format = FMT_CURR
         for c_i in range(1, 8):
@@ -214,10 +223,10 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
         ws3.cell(row=19, column=2, value=eq.late_partner_name).font = FONT_TEXT
         ws3.cell(row=19, column=3, value=str(eq.equalization_date)).font = FONT_TEXT
         ws3.cell(row=19, column=4, value=eq.days_elapsed).font = FONT_INPUT
-        c_cp = ws3.cell(row=19, column=5, value=float(eq.catchup_principal))
+        c_cp = ws3.cell(row=19, column=5, value=eq.catchup_principal)
         c_cp.font = FONT_INPUT
         c_cp.number_format = FMT_CURR
-        c_rt = ws3.cell(row=19, column=6, value=float(eq.annual_rate))
+        c_rt = ws3.cell(row=19, column=6, value=eq.annual_rate)
         c_rt.font = FONT_INPUT
         c_rt.number_format = FMT_PCT
         c_int = ws3.cell(row=19, column=7, value="=ROUND(E19*F19*D19/365,2)")
@@ -229,22 +238,22 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_banner(ws4, f"{pkg.fund_name} — Management Fee & Offset Schedule ({pkg.quarter_label})", "Post-Step-Down (Active Invested Cost Base) | Side-Letter Rates + 100% Monitoring Fee Offset")
     _style_table_header(ws4, 4, ["Partner ID", "Partner Name", "Fee Base Type", "Fee Base ($)", "Annual Rate", "Day Count (ACT/365)", "Gross Fee", "Monitoring Offset", "Net Fee Charged", "Side Letter?"])
     for idx, fl in enumerate(pkg.fee_schedule, start=5):
-        ws4.cell(row=idx, column=1, value=fl.partner_id).font = FONT_TEXT
-        ws4.cell(row=idx, column=2, value=fl.partner_name).font = FONT_TEXT
-        ws4.cell(row=idx, column=3, value=fl.fee_base_type).font = FONT_TEXT
-        c_b = ws4.cell(row=idx, column=4, value=float(fl.fee_base_amount))
+        ws4.cell(row=idx, column=1, value=safe_excel_text(fl.partner_id)).font = FONT_TEXT
+        ws4.cell(row=idx, column=2, value=safe_excel_text(fl.partner_name)).font = FONT_TEXT
+        ws4.cell(row=idx, column=3, value=safe_excel_text(fl.fee_base_type)).font = FONT_TEXT
+        c_b = ws4.cell(row=idx, column=4, value=fl.fee_base_amount)
         c_b.font = FONT_INPUT
         c_b.number_format = FMT_CURR
-        c_r = ws4.cell(row=idx, column=5, value=float(fl.annual_rate))
+        c_r = ws4.cell(row=idx, column=5, value=fl.annual_rate)
         c_r.font = FONT_INPUT
         c_r.number_format = FMT_PCT
-        c_dc = ws4.cell(row=idx, column=6, value=float(fl.day_count_fraction))
+        c_dc = ws4.cell(row=idx, column=6, value=fl.day_count_fraction)
         c_dc.font = FONT_INPUT
         c_dc.number_format = "0.000000"
         c_gf = ws4.cell(row=idx, column=7, value=f"=ROUND(D{idx}*E{idx}*F{idx},2)")
         c_gf.font = FONT_FORMULA
         c_gf.number_format = FMT_CURR
-        c_off = ws4.cell(row=idx, column=8, value=float(fl.monitoring_fee_offset))
+        c_off = ws4.cell(row=idx, column=8, value=fl.monitoring_fee_offset)
         c_off.font = FONT_INPUT
         c_off.number_format = FMT_CURR
         c_net = ws4.cell(row=idx, column=9, value=f"=MAX(G{idx}-H{idx},0)")
@@ -268,17 +277,17 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_table_header(ws5, 4, ["Tier #", "Waterfall Tier", "Total Tier ($)", "LP Allocation ($)", "GP Allocation ($)", "Notes"])
     for idx, t in enumerate(pkg.waterfall.tiers, start=5):
         ws5.cell(row=idx, column=1, value=t.tier_number).font = FONT_TEXT
-        ws5.cell(row=idx, column=2, value=t.tier_name).font = FONT_TEXT
+        ws5.cell(row=idx, column=2, value=safe_excel_text(t.tier_name)).font = FONT_TEXT
         c_tot = ws5.cell(row=idx, column=3, value=f"=D{idx}+E{idx}")
         c_tot.font = FONT_FORMULA
         c_tot.number_format = FMT_CURR
-        c_lp = ws5.cell(row=idx, column=4, value=float(t.lp_amount))
+        c_lp = ws5.cell(row=idx, column=4, value=t.lp_amount)
         c_lp.font = FONT_INPUT
         c_lp.number_format = FMT_CURR
-        c_gp = ws5.cell(row=idx, column=5, value=float(t.gp_amount))
+        c_gp = ws5.cell(row=idx, column=5, value=t.gp_amount)
         c_gp.font = FONT_INPUT
         c_gp.number_format = FMT_CURR
-        ws5.cell(row=idx, column=6, value=t.notes).font = FONT_TEXT
+        ws5.cell(row=idx, column=6, value=safe_excel_text(t.notes)).font = FONT_TEXT
         for c_i in range(1, 7):
             ws5.cell(row=idx, column=c_i).border = THIN_BORDER
 
@@ -303,21 +312,21 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_banner(ws6, f"{pkg.fund_name} — Schedule of Investments (ASC 820)", f"As of {pkg.as_of_date}")
     _style_table_header(ws6, 4, ["ID", "Portfolio Company", "Sector", "FV Level", "Ccy", "Local FV", "FX Rate", "USD Cost", "Prior USD FV", "Q3 USD Fair Value", "Unrealized ITD", "USD Fair Value (Tie)", "Realized Gain QTD", "MOIC"])
     for idx, inv in enumerate(pkg.soi_rows, start=5):
-        ws6.cell(row=idx, column=1, value=inv.investment_id).font = FONT_TEXT
-        ws6.cell(row=idx, column=2, value=inv.company_name).font = FONT_TEXT
-        ws6.cell(row=idx, column=3, value=inv.sector).font = FONT_TEXT
-        ws6.cell(row=idx, column=4, value=inv.fair_value_level).font = FONT_TEXT
-        ws6.cell(row=idx, column=5, value=inv.currency).font = FONT_TEXT
-        c_lfv = ws6.cell(row=idx, column=6, value=float(inv.local_fair_value))
+        ws6.cell(row=idx, column=1, value=safe_excel_text(inv.investment_id)).font = FONT_TEXT
+        ws6.cell(row=idx, column=2, value=safe_excel_text(inv.company_name)).font = FONT_TEXT
+        ws6.cell(row=idx, column=3, value=safe_excel_text(inv.sector)).font = FONT_TEXT
+        ws6.cell(row=idx, column=4, value=safe_excel_text(inv.fair_value_level)).font = FONT_TEXT
+        ws6.cell(row=idx, column=5, value=safe_excel_text(inv.currency)).font = FONT_TEXT
+        c_lfv = ws6.cell(row=idx, column=6, value=inv.local_fair_value)
         c_lfv.font = FONT_INPUT
         c_lfv.number_format = FMT_CURR
-        c_fx = ws6.cell(row=idx, column=7, value=float(inv.fx_rate))
+        c_fx = ws6.cell(row=idx, column=7, value=inv.fx_rate)
         c_fx.font = FONT_INPUT
         c_fx.number_format = "0.0000"
-        c_cost = ws6.cell(row=idx, column=8, value=float(inv.usd_cost_basis))
+        c_cost = ws6.cell(row=idx, column=8, value=inv.usd_cost_basis)
         c_cost.font = FONT_INPUT
         c_cost.number_format = FMT_CURR
-        c_pfv = ws6.cell(row=idx, column=9, value=float(inv.prior_usd_fair_value))
+        c_pfv = ws6.cell(row=idx, column=9, value=inv.prior_usd_fair_value)
         c_pfv.font = FONT_INPUT
         c_pfv.number_format = FMT_CURR
         c_fv = ws6.cell(row=idx, column=10, value=f"=ROUND(F{idx}*G{idx},2)")
@@ -329,7 +338,7 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
         c_fv2 = ws6.cell(row=idx, column=12, value=f"=J{idx}")
         c_fv2.font = FONT_FORMULA
         c_fv2.number_format = FMT_CURR
-        c_rg = ws6.cell(row=idx, column=13, value=float(inv.realized_gain_qtd))
+        c_rg = ws6.cell(row=idx, column=13, value=inv.realized_gain_qtd)
         c_rg.font = FONT_INPUT
         c_rg.number_format = FMT_CURR
         c_m = ws6.cell(row=idx, column=14, value=f"=(J{idx}+M{idx})/H{idx}")
@@ -351,15 +360,15 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_banner(ws7, f"{pkg.fund_name} — 3-Way Reconciliation (Admin GL / Custodian / Bank)", f"Materiality Threshold: $5.00 | SLA Breach: >5 days")
     _style_table_header(ws7, 4, ["Break ID", "Category", "Classification", "Reference", "Counterparty", "Expected ($)", "Observed ($)", "Variance ($)", "Aging (d)", "SLA Breach", "Sign-Off Status", "Summary"])
     for idx, brk in enumerate(pkg.recon_breaks, start=5):
-        ws7.cell(row=idx, column=1, value=brk.break_id).font = FONT_TEXT
-        ws7.cell(row=idx, column=2, value=brk.category).font = FONT_TEXT
-        ws7.cell(row=idx, column=3, value=brk.classification).font = FONT_TEXT
-        ws7.cell(row=idx, column=4, value=brk.reference_id).font = FONT_TEXT
-        ws7.cell(row=idx, column=5, value=brk.counterparty_id).font = FONT_TEXT
-        c_exp = ws7.cell(row=idx, column=6, value=float(brk.expected_amount))
+        ws7.cell(row=idx, column=1, value=safe_excel_text(brk.break_id)).font = FONT_TEXT
+        ws7.cell(row=idx, column=2, value=safe_excel_text(brk.category)).font = FONT_TEXT
+        ws7.cell(row=idx, column=3, value=safe_excel_text(brk.classification)).font = FONT_TEXT
+        ws7.cell(row=idx, column=4, value=safe_excel_text(brk.reference_id)).font = FONT_TEXT
+        ws7.cell(row=idx, column=5, value=safe_excel_text(brk.counterparty_id)).font = FONT_TEXT
+        c_exp = ws7.cell(row=idx, column=6, value=brk.expected_amount)
         c_exp.font = FONT_INPUT
         c_exp.number_format = FMT_CURR
-        c_obs = ws7.cell(row=idx, column=7, value=float(brk.observed_amount))
+        c_obs = ws7.cell(row=idx, column=7, value=brk.observed_amount)
         c_obs.font = FONT_INPUT
         c_obs.number_format = FMT_CURR
         c_var = ws7.cell(row=idx, column=8, value=f"=G{idx}-F{idx}")
@@ -367,8 +376,8 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
         c_var.number_format = FMT_CURR
         ws7.cell(row=idx, column=9, value=brk.aging_days).font = FONT_INPUT
         ws7.cell(row=idx, column=10, value="YES" if brk.sla_breach else "NO").font = FONT_FAIL if brk.sla_breach else FONT_TEXT
-        ws7.cell(row=idx, column=11, value=brk.signoff_status).font = FONT_TEXT
-        ws7.cell(row=idx, column=12, value=brk.summary).font = FONT_TEXT
+        ws7.cell(row=idx, column=11, value=safe_excel_text(brk.signoff_status)).font = FONT_TEXT
+        ws7.cell(row=idx, column=12, value=safe_excel_text(brk.summary)).font = FONT_TEXT
         for c_i in range(1, 13):
             ws7.cell(row=idx, column=c_i).border = THIN_BORDER
 
@@ -378,21 +387,21 @@ def build_excel_workpaper(pkg: ClosePackage, out_path: Path) -> Path:
     _style_table_header(ws8, 4, ["Source File", "Notice Type", "Event ID", "Stated Total", "Extracted Sum", "Cross-Foot Diff", "Control Status", "Notes"])
     for idx, n in enumerate(pkg.extracted_notices, start=5):
         ws8.cell(row=idx, column=1, value=n.source_file).font = FONT_TEXT
-        ws8.cell(row=idx, column=2, value=n.notice_type).font = FONT_TEXT
-        ws8.cell(row=idx, column=3, value=n.event_id).font = FONT_TEXT
-        c_st = ws8.cell(row=idx, column=4, value=float(n.stated_total))
+        ws8.cell(row=idx, column=2, value=safe_excel_text(n.notice_type)).font = FONT_TEXT
+        ws8.cell(row=idx, column=3, value=safe_excel_text(n.event_id)).font = FONT_TEXT
+        c_st = ws8.cell(row=idx, column=4, value=n.stated_total)
         c_st.font = FONT_INPUT
         c_st.number_format = FMT_CURR
-        c_ex = ws8.cell(row=idx, column=5, value=float(n.extracted_sum))
+        c_ex = ws8.cell(row=idx, column=5, value=n.extracted_sum)
         c_ex.font = FONT_INPUT
         c_ex.number_format = FMT_CURR
         c_df = ws8.cell(row=idx, column=6, value=f"=E{idx}-D{idx}")
         c_df.font = FONT_FORMULA
         c_df.number_format = FMT_CURR
-        c_cs = ws8.cell(row=idx, column=7, value=n.control_status)
+        c_cs = ws8.cell(row=idx, column=7, value=safe_excel_text(n.control_status))
         c_cs.font = FONT_PASS if n.control_status == "VERIFIED" else FONT_FAIL
         c_cs.fill = PASS_FILL if n.control_status == "VERIFIED" else FAIL_FILL
-        ws8.cell(row=idx, column=8, value=n.notes).font = FONT_TEXT
+        ws8.cell(row=idx, column=8, value=safe_excel_text(n.notes)).font = FONT_TEXT
         for c_i in range(1, 9):
             ws8.cell(row=idx, column=c_i).border = THIN_BORDER
 
