@@ -1,4 +1,4 @@
-/* Veritas · PE Fund Control Tower v0.2.0 — Strict DOM Construction (zero unsafe HTML injection) */
+/* Caliper · PE Fund Control Tower v0.2.0 — Strict DOM Construction (zero unsafe HTML injection) */
 "use strict";
 
 const CURRENCY_FMT = new Intl.NumberFormat("en-US", {
@@ -807,7 +807,7 @@ function renderReconQueue(pkg) {
             const res = await fetch(`/api/recon/${encodeURIComponent(b.break_id)}/signoff`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: act, note: "Verified in Veritas workbench" }),
+              body: JSON.stringify({ action: act, note: "Verified in Caliper workbench" }),
             });
             currentClosePkg = await res.json();
             renderClosePackage(currentClosePkg);

@@ -1,4 +1,4 @@
-/* Veritas · PE Fund Control Tower — 2026-2027 Agentic Orchestration Stylesheet */
+/* Caliper · PE Fund Control Tower — 2026-2027 Agentic Orchestration Stylesheet */
 @font-face {
   font-family: "Plus Jakarta Sans";
   font-style: normal;
@@ -189,7 +189,7 @@ body {
 }
 
 .island-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.veritas-mark {
+.caliper-mark {
   width: 34px; height: 34px;
   border-radius: 10px;
   background: var(--accent);
