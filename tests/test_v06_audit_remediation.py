@@ -257,7 +257,7 @@ def test_idempotency_batch_dedup_signoff_lock_and_validation(tmp_path: Path):
         # 4. Offline-proof & deployment-mode leak zero OS paths
         op = client.get("/api/system/offline-proof")
         assert op.status_code == 200
-        assert op.json()["outbound_network_requests"] == 0
+        assert "outbound_network_requests" not in op.json(), "a fixed value is not a measurement"
         dm = client.get("/api/system/deployment-mode").json()
         assert "\\" not in dm["sqlite_path"] and "/" not in dm["sqlite_path"]
     finally:
@@ -297,12 +297,12 @@ def test_honest_counterfactuals_lpa_extractor_and_pdf_parser(tmp_path: Path):
     pdf_p = tmp_path / "real_lp_notice.pdf"
     doc = fitz.open()
     pg = doc.new_page()
-    pg.insert_text((72, 72), "Limited Partner: CalSTRS\nQuarterly Management Fee Due: $233,600.00\n")
+    pg.insert_text((72, 72), "Limited Partner: Sample Teachers Pension\nQuarterly Management Fee Due: $233,600.00\n")
     doc.save(str(pdf_p))
     doc.close()
     staged = extract_staged_pdf_notice(pdf_p)
     assert len(staged["staged_items"]) == 1
-    assert staged["staged_items"][0]["partner_id"] == "CalSTRS"
+    assert staged["staged_items"][0]["partner_id"] == "Sample Teachers Pension"
     assert staged["staged_items"][0]["reported_amount"] == "233600.00"
 
 

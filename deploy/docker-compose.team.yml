@@ -1,3 +1,6 @@
+# NOT WORKING. Kept only as a sketch.
+# Caliper has no PostgreSQL support: DATABASE_URL is ignored and data goes to a SQLite
+# file inside the container. It also has no login. Do not deploy this for a team.
 services:
   caliper-app:
     build:

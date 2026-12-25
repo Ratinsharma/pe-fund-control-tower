@@ -125,8 +125,7 @@ def health(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
         "status": "ok",
         "version": __version__,
         "llm_provider": cfg.llm_provider,
-        "local_only": True,
-        "outbound_network_requests": 0,
+        "local_only": cfg.llm_provider == "none",
     }
 
 
@@ -1283,36 +1282,32 @@ def api_record_metric(
 
 @app.get("/api/system/offline-proof")
 def api_system_offline_proof(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
-    import os
-
-    db_url = os.environ.get("DATABASE_URL", "").strip()
-    mode = "POSTGRES_TEAM_VPC" if db_url.startswith("postgres") else "SQLITE_LOCAL"
+    """Describe where data is kept. This reports configuration; it measures nothing."""
     return {
         "engine_version": __version__,
-        "deployment_mode": mode,
+        "deployment_mode": "SQLITE_LOCAL",
         "local_only": cfg.llm_provider == "none",
         "llm_provider": cfg.llm_provider,
-        "outbound_network_requests": 0,
+        "network_check": (
+            "Not measured while running. The test suite fails if Caliper opens "
+            "a connection to another computer."
+        ),
         "csp_policy": "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none';",
     }
 
 
 @app.get("/api/system/deployment-mode")
 def api_system_deployment_mode(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
-    import os
-
-    db_url = os.environ.get("DATABASE_URL", "").strip()
-    mode = "POSTGRES_TEAM_VPC" if db_url.startswith("postgres") else "SQLITE_LOCAL"
     return {
         "version": __version__,
-        "deployment_mode": mode,
+        "deployment_mode": "SQLITE_LOCAL",
         "local_only": cfg.llm_provider == "none",
         "llm_provider": cfg.llm_provider,
         "sqlite_path": cfg.pecheck_db_path.name,
         "workspace_sandbox_dir": cfg.workspace_sandbox_dir.name,
         "team_collaboration_note": (
-            "Solo Local uses embedded SQLite (.pecheck). Never place live SQLite on a shared "
-            "SMB/OneDrive folder; use deploy/docker-compose.team.yml with PostgreSQL inside your VPC."
+            "One person, one computer. Data is kept in a local SQLite file (.pecheck). Do not put "
+            "that file in a shared or synced folder. There is no team mode, login or PostgreSQL support."
         ),
     }
 

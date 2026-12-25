@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caliper · PE Fund Control Tower — Zero-Upload Browser Demo</title>
+  <title>Caliper · PE Fund Control Tower — One-quarter fee check</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23067647'/%3E%3Cpath d='M10 9v14M10 9h4M10 23h4M22 9v14M22 9h-4M22 23h-4' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -44,16 +44,16 @@
         </div>
         <div>
           <strong>Caliper · PE Fund Control Tower</strong>
-          <div style="font-size:11.5px;color:var(--muted);">In-Browser Pure Python Decimal Engine (Pyodide WASM)</div>
+          <div style="font-size:11.5px;color:var(--muted);">Checks one simple quarter in your browser. This is not the full Caliper engine</div>
         </div>
       </div>
-      <span class="pill">Zero Upload · 100% Local</span>
+      <span class="pill">Your figures stay in this browser</span>
     </div>
 
     <div class="card">
       <div class="grid">
         <div>
-          <label for="caseSelect">SEC Enforcement Benchmark</label>
+          <label for="caseSelect">Example, invented amounts</label>
           <select id="caseSelect">
             <option value="TZP_2025">TZP Management (Aug 2025) — Deferred Interest</option>
             <option value="INSIGHT_2023">Insight Venture (Jun 2023) — Security Basis</option>
@@ -95,7 +95,7 @@
         <div id="kVarBox" class="kpi"><div style="font-size:11px;">Variance</div><div id="kVar" class="kpi-val">—</div></div>
       </div>
       <pre id="output">Loading Pyodide Decimal engine...</pre>
-      <p class="footer"><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied terms. Not an audit, certification, or legal opinion.</p>
+      <p class="footer"><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied terms. Not an audit, certification, or legal opinion. The Python runtime is downloaded from cdn.jsdelivr.net when the page opens.</p>
     </div>
   </div>
 

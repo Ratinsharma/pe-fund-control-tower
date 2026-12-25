@@ -1,5 +1,15 @@
 # Caliper v0.6.0 — Synced Demo Narration Script (`caliper_v0.6.0_demo.mp4`)
 
+> **On hold. Do not send or publish anything from this file.** The statements below were written before version 0.6.0 was tested against hand-worked answers. Several were wrong:
+>
+> - The "Citco", "SS&C", "Alter Domus" and "Juniper" files were made up for this project. None came from those firms.
+> - Passing tests did not show correct fees. See the known errors in the [README](../README.md).
+> - The SEC examples use invented amounts.
+> - "Zero hardcoded totals" is not true for a quarter with a rate change.
+> - The run checksum does not cover individual lines, and "offline proof" showed a fixed value, not a measurement.
+
+> The text below is kept only as a record of what the published video says.
+
 > **Use:** `caliper_v0.6.0_demo.mp4` ships with crisp built-in lower-third captions so it plays cleanly muted on LinkedIn and GitHub Releases. If you want to record a live voiceover (for example, in StillNote or OBS while playing the video), follow these exact chapter cues.
 
 | Time | Chapter | Visual on Screen | Voiceover Script |

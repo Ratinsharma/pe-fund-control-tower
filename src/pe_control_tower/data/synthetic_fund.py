@@ -49,11 +49,11 @@ def build_synthetic_fund_snapshot() -> tuple[FundSnapshot, list[CapitalEvent]]:
 
     partner_specs = [
         ("GP-01", "Meridian Capital Partners IV GP, LLC", "GP", "General Partner", Decimal("5000000.00"), 1, date(2023, 1, 15), True, True),
-        ("LP-01", "CalPERS Alternative Investments", "LP", "Public Pension", Decimal("50000000.00"), 1, date(2023, 1, 15), False, False),
+        ("LP-01", "Sample Public Retirement Fund", "LP", "Public Pension", Decimal("50000000.00"), 1, date(2023, 1, 15), False, False),
         ("LP-02", "Nordic Sovereign Pension Fund", "LP", "Sovereign Wealth", Decimal("45000000.00"), 1, date(2023, 1, 15), False, False),
-        ("LP-03", "Trinity College Endowment", "LP", "Endowment", Decimal("35000000.00"), 1, date(2023, 1, 15), False, False),
-        ("LP-04", "Zurich Private Wealth FoF", "LP", "Fund of Funds", Decimal("30000000.00"), 1, date(2023, 1, 15), False, False),
-        ("LP-05", "Ontario Teachers Innovation Trust", "LP", "Public Pension", Decimal("30000000.00"), 1, date(2023, 1, 15), False, False),
+        ("LP-03", "Sample College Endowment", "LP", "Endowment", Decimal("35000000.00"), 1, date(2023, 1, 15), False, False),
+        ("LP-04", "Sample Private Wealth FoF", "LP", "Fund of Funds", Decimal("30000000.00"), 1, date(2023, 1, 15), False, False),
+        ("LP-05", "Sample Teachers Pension Trust", "LP", "Public Pension", Decimal("30000000.00"), 1, date(2023, 1, 15), False, False),
         ("LP-06", "Bavaria Insurance Group", "LP", "Insurance", Decimal("25000000.00"), 1, date(2023, 1, 15), False, False),
         ("LP-07", "Kestrel Family Office Partners", "LP", "Family Office", Decimal("15000000.00"), 1, date(2023, 1, 15), False, False),
         ("LP-08", "Apex Global Multi-Asset LP", "LP", "Asset Manager", Decimal("15000000.00"), 2, date(2023, 7, 15), False, False),
@@ -365,9 +365,9 @@ def generate_synthetic_artifacts(
         "SIDE LETTER COMPLIANCE SUMMARY — MERIDIAN BUYOUT FUND IV, L.P.",
         "Effective Q3 2026 (Post-Step-Down Period)",
         [
-            "LP-01 (CalPERS Alternative Investments): Management fee reduced to 1.50% during Investment Period and 1.25% post-step-down.",
+            "LP-01 (Sample Public Retirement Fund): Management fee reduced to 1.50% during Investment Period and 1.25% post-step-down.",
             "LP-02 (Nordic Sovereign Pension Fund): Excuse right exercised on INV-04 (Vanguard Defense Systems) under ESG Defense Exclusion.",
-            "LP-05 (Ontario Teachers Innovation Trust): Management fee reduced to 1.75% during Investment Period and 1.40% post-step-down.",
+            "LP-05 (Sample Teachers Pension Trust): Management fee reduced to 1.75% during Investment Period and 1.40% post-step-down.",
         ],
     )
 
@@ -420,7 +420,7 @@ def generate_synthetic_artifacts(
                     reference_id=call_event.event_id,
                     direction="INFLOW",
                     amount=w1,
-                    bank_memo="CalPERS Wire Tranche 1/2 CALL-2026-Q3-06",
+                    bank_memo="Sample Retirement Fund Wire Tranche 1/2 CALL-2026-Q3-06",
                 )
             )
             bank_rows.append(
@@ -433,7 +433,7 @@ def generate_synthetic_artifacts(
                     reference_id=call_event.event_id,
                     direction="INFLOW",
                     amount=w2,
-                    bank_memo="CalPERS Wire Tranche 2/2 CALL-2026-Q3-06",
+                    bank_memo="Sample Retirement Fund Wire Tranche 2/2 CALL-2026-Q3-06",
                 )
             )
         elif p.partner_id == "LP-04":

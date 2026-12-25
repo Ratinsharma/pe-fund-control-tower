@@ -1,75 +1,75 @@
-# Caliper — Private Fund Fee & Offset Workbench (`v0.6.0`)
+# Caliper
 
 [![CI](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml)
 
-**Free, MIT-Licensed, Local-First Private Fund Fee, Cash-Flow & Liquidity Workbench (ILPA v2.0 / AIFMD II / ASC 946)**
+Caliper checks whether a private fund's management fee was calculated the way the fund's own terms say. You enter the terms, drop in the administrator's schedule, and it recalculates each investor's fee and shows where the two differ. It runs on your own computer.
 
-> *"Every fee, capital call and distribution checked against your LPA. Every break explained to the cent. The next four quarters of calls forecast. It runs on your machine, and no LLM touches the numbers."*
+> **Version 0.6.0 gives wrong answers on some ordinary cases and is being rebuilt. Do not rely on it for a real fund.** The errors are listed below, and each one has a test.
 
-> **Non-Reliance Oversight Evidence**: Automated mathematical tie-out against user-supplied fee terms. Provided as is under the MIT License without warranty; not an audit, certification, or legal opinion.
+## Known errors
 
-![Caliper Audit Dossier](docs/assets/caliper_dossier.png)
+| Case | Correct | Version 0.6.0 |
+|---|---|---|
+| $100m, rate falls from 2% to 1.5% halfway through the quarter, quarterly convention | $437,500.00 | $875,000.00 |
+| A period shorter or longer than a quarter, quarterly convention | Proportional | Always one full quarter |
+| 30/360, second and third quarters, $100m at 2% | $500,000.00 | $494,444.44 |
+| ACT/ACT across a leap-year boundary | Each year by its own length | The first year's length throughout |
+| Fee not subject to offset, with $1 of deferred interest | $1 offset | The whole fee is offset |
+| Offset left out by the administrator, fee and offset both listed | Full amount | Net difference of $0.00 |
+| Capital call larger than the investor's commitment | Rejected | Can be reported as verified |
+| `$250,000` or `€250.000,00` in a PDF | 250,000 | 25,000 and 250 |
+| Difference of $0.06 on $400,000 | Rounding | Reported as material |
 
-## 2026 Financial OS & Dual-Mode Storage (`v0.5.0`)
+Ten options are also accepted without having any effect, among them the security-level basis, the rounding policy, billing in advance or arrears, and net asset value as the fee basis.
 
-- **Left-Rail + 3-Pane Split-Screen Workstation**: Persistent `232px` Left Rail (`Operations`, `Portfolio`, `Governance`), single `52px` Breadcrumb Topbar, **Home** 3-second portfolio verdict, **Synchronized 3-Pane Exception Triage** (`J`/`K` navigation, `E` copy GP letter, Shapley split + Source Provenance + Zero-Digit Copilot), **Drop-Anywhere Global Intake**, **`+ New Fund` 3-Way Wizard Drawer**, and **Pure-SVG Takahashi–Alexander Liquidity & Step-Down Charts**.
-- **Solo Local vs. Self-Hosted Team VPC**: Runs 100% offline with SQLite (`.pecheck`) for solo users, or deploys inside a firm's own VPC with PostgreSQL (`deploy/docker-compose.team.yml`) for concurrent team Four-Eyes workflows without sharing live SQLite over network drives.
+All of these are in [`tests/test_known_defects.py`](tests/test_known_defects.py), with the correct answer worked out by hand. They are marked as expected failures, so a passing test run does **not** mean they are fixed.
 
-## Organized Around Five User Jobs
+## What does work
 
-1. **Intake (`< 30m` Setup)** — [`notice_parser.py`](src/pe_control_tower/core/notice_parser.py), [`excel_csv_importer.py`](src/pe_control_tower/importers/excel_csv_importer.py), [`lpa_templates.py`](src/pe_control_tower/core/lpa_templates.py), [`term_inferrer.py`](src/pe_control_tower/core/term_inferrer.py), [`lpa_extractor.py`](src/pe_control_tower/agents/lpa_extractor.py):
-   - PDF notice extraction with page number, verbatim quote, `value-in-quote` check, and mandatory user confirmation.
-   - Multi-tab `.xlsx`/`.xlsm`, `;`/`,`/`\t` `.csv` (US & EU decimals), ILPA v2.0 Reporting & Call/Distribution presets, and subtotal cross-foot gate.
-   - **3-Way Fast Setup**: Parameterized ILPA Model LPA templates (`ILPA_2020_WOF`, `ILPA_2020_DBD`, `MID_MARKET_BUYOUT_80_OFFSET`, `VENTURE_STEPDOWN_DECLINING`), **4–8 Notice Term Inference** (with `AMBIGUOUS_MATCH` tie flagging), and optional LPA text drafting with exact substring + value-in-quote checks and advisory warnings.
-2. **Verify (Pure `Decimal`)** — [`fees.py`](src/pe_control_tower/core/fees.py), [`fee_verifier.py`](src/pe_control_tower/core/fee_verifier.py), [`capital.py`](src/pe_control_tower/core/capital.py):
-   - Management fees, 8 ILPA v2.0 offset sources (incl. deferred transaction-fee interest & org-expense excess), step-downs, security-level write-downs, excused/exempt partners, side-letter rates, day counts (`QUARTERLY_1_4`, `ACT/365`, `ACT/360`, `30/360`), capital calls, recallable distributions, and subsequent-close equalization.
-   - Universal `CalculationProof` lineage on every evaluated line item + epistemic `CoverageStatus` (`VERIFIED_FULL`, `DISAGREEMENT`, `PARTIAL`, `NOT_EVALUATED`) and blocking flags (`POLICY_JUDGMENT_REQUIRED`, `AMBIGUOUS_MATCH`, `MISSING_DISCLOSURE`).
-3. **Explain (To the Cent)** — [`break_detective.py`](src/pe_control_tower/agents/break_detective.py), [`shapley.py`](src/pe_control_tower/core/shapley.py), [`copilot.py`](src/pe_control_tower/agents/copilot.py):
-   - **Exhaustive 175-Combination Break Solver** across 10 LPA error patterns ($\binom{10}{1} + \binom{10}{2} + \binom{10}{3} = 175$), ordered by fewest factors first, flagging `AMBIGUOUS_MATCH` on ties.
-   - **Order-Invariant Exact Shapley Attribution** splitting compound breaks to `$0.00` residual with cross-factor interaction isolated on its own row.
-   - **Zero-Digit Template & Fact-ID Copilot** + diplomatic LP-to-GP query letters written deterministically by software.
-4. **Forecast (Monthly Liquidity Utility)** — [`forecast.py`](src/pe_control_tower/core/forecast.py):
-   - Quarterly lifetime management-fee projection (GP revenue schedule & LP lifetime cost drag) off the same `FeeTermSheet`.
-   - **Takahashi–Alexander (2002)** pure-`Decimal` cash-flow & NAV pacing with **Low / Base / High** call bands, historical calibration, walk-forward back-test, and **Next-4Q Portfolio Liquidity View**.
-5. **Control & Agent Ecosystem** — [`pecheck_store.py`](src/pe_control_tower/core/pecheck_store.py), [`inbox_runner.py`](src/pe_control_tower/automation/inbox_runner.py), [`mcp_server.py`](src/pe_control_tower/mcp_server.py), [`SKILL.md`](skills/caliper-pe-verifier/SKILL.md), [`thousand_fund_benchmark.py`](src/pe_control_tower/benchmarks/thousand_fund_benchmark.py):
-   - SQLite `.pecheck` store (`PRAGMA user_version = 3`), **SHA-256 deduplicated Batch Inbox** + quarantine routing, **Four-Eyes Exception Sign-Off** (`preparer != reviewer`), `?anonymize=true` NDA masking, `RunManifest` tamper check, and **Portfolio Roll-Up**.
-   - **Workspace-Sandboxed 5-Tool MCP Server** (`CALIPER_WORKSPACE_DIR` traversal-confined) + portable `skills/caliper-pe-verifier/SKILL.md`.
-   - **1,000-Fund Synthetic Benchmark**: `100.0%` injected-error detection and `0.0%` false-alarm rate (`0.379 ms/fund`).
+- Fees on commitments or invested cost using ACT/365 and ACT/360, including a rate change partway through a quarter.
+- Whole-quarter fees under the quarterly convention.
+- Reading `.xlsx`, `.xlsm` and `.csv` schedules with US or European number formats, with a check that rows add up to the stated total.
+- Cents allocated across investors so that the parts always add up to the whole.
+- Saying "not evaluated" when information is missing, instead of guessing.
+- Exporting an Excel workpaper. Most calculated cells are formulas. The gross fee in a quarter with a rate change is a typed-in value.
 
-## Quickstart Commands
+## What it does not have
+
+- **No login and no team mode.** Data is kept in a SQLite file on your computer. `deploy/docker-compose.team.yml` describes a PostgreSQL setup that was never built.
+- **No proof of two-person approval.** The two names on a sign-off are typed in and only have to differ.
+- **No protection against editing.** Each run stores a checksum of its terms and five summary totals. It does not cover individual lines and it is not signed.
+- **No automatic carryforward.** Unused offsets are saved, but you must enter them yourself in the next quarter.
+- **No AI.** The assistant picks from a few fixed templates.
+
+## Your data
+
+The source contains no network client, and [`tests/test_no_outside_connections.py`](tests/test_no_outside_connections.py) runs a full check with every outside connection refused. The separate browser page in `docs/browser_demo` does download its Python runtime from a public server when you open it.
+
+## Examples
+
+Every fund, investor, administrator and amount in this repository is invented.
+
+Three examples copy the type of error described in public SEC cases. Their amounts are not the firms' own figures. For the real facts, read the SEC's pages:
+
+| Example | Type of error | What the SEC reported |
+|---|---|---|
+| `TZP_2025` | Interest on deferred transaction fees left out of the offset | [$508,877 in disgorgement and interest, $175,000 penalty](https://www.sec.gov/enforcement-litigation/administrative-proceedings/ia-6908-s) |
+| `INSIGHT_2023` | Permanent impairment assessed for the company instead of each security | [$864,958 in disgorgement and interest, $1.5 million penalty](https://www.sec.gov/newsroom/press-releases/2023-112) |
+| `EIC_2022` | Fee basis not reduced after investments were written down | [$678,681 returned plus interest, $175,000 penalty](https://www.sec.gov/newsroom/press-releases/2022-154) |
+
+Two scores in the tool look better than they are. The 1,000-fund benchmark plants errors using the same patterns the solver searches for, so its 100% result says little about real files. The 22-case scorecard mostly tests an older demo calculation, not the one the app uses.
+
+## Run it
 
 ```bash
-# Install editable package with dev dependencies
-pip install -e ".[dev]" --no-build-isolation --no-deps
+pip install -e ".[dev]"
 
-# Launch Caliper Five-Job Workbench (http://127.0.0.1:8000)
-pe-close serve
-
-# Run 1,000-fund synthetic injected-error & false-alarm benchmark
-pe-fee-check benchmark --funds 1000
-
-# Run SEC enforcement fixtures (TZP 2025, Insight 2023, EIC 2022)
-pe-fee-check demo-sec
-
-# Forecast lifetime fees & Takahashi-Alexander Next-4Q liquidity
-pe-fee-check forecast --case TZP_2025 --cash 15000000
-
-# Run SHA-256 deduplicated batch inbox
-pe-fee-check batch --inbox ./workspace/inbox --outbox ./workspace/outbox
-
-# Run 22-case Accounting & Control Eval Scorecard (22/22)
-pe-close eval
-
-# Run full pytest suite (49/49 tests)
-pytest -v
-
-# Start workspace-sandboxed 5-tool MCP server over stdio
-pe-mcp
+pe-close serve            # open http://127.0.0.1:8000
+pytest -v                 # run the tests
+pe-fee-check demo-sec     # run the three SEC-style examples
+pe-fee-check --help       # other commands
 ```
 
-## Public SEC Enforcement Fixtures & Zero-Upload Browser Demo
+## Licence
 
-- **`TZP_2025`** (*TZP Management Associates, LLC*, Aug 2025): Omitted interest on deferred transaction fees (`$120,000.00` variance).
-- **`INSIGHT_2023`** (*Insight Venture Management, LLC*, Jun 2023): Portfolio-company level vs. security-level basis (`$75,000.00` variance).
-- **`EIC_2022`** (*Energy Innovation Capital*, Sep 2022): Missed post-commitment step-down (`$275,000.00` variance).
-- Open [`docs/browser_demo/index.html`](docs/browser_demo/index.html) for the zero-upload Pyodide WebAssembly demo (`USD`/`EUR`/`GBP`).
+MIT, provided as is and without warranty. Caliper is not an audit, a certification or a legal opinion.

@@ -78,7 +78,7 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sec_p = sub.add_parser("demo-sec", help="Run SEC enforcement fixtures (TZP_2025, INSIGHT_2023, EIC_2022)")
+    sec_p = sub.add_parser("demo-sec", help="Run three invented examples based on SEC cases (TZP_2025, INSIGHT_2023, EIC_2022)")
     sec_p.add_argument("--case", default="ALL", help=f"Case ID ({', '.join(SEC_CASE_IDS)}, or ALL)")
 
     ver_p = sub.add_parser("verify", help="Verify a notice (.xlsx/.csv) against a FeeTermSheet JSON")
@@ -89,7 +89,7 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     exp_p = sub.add_parser("explore", help="Profile an Excel/CSV workbook and propose column mappings")
     exp_p.add_argument("--file", required=True, help="Path to .xlsx or .csv workbook")
 
-    proc_p = sub.add_parser("procurement-pack", help="Generate Procurement-in-a-Box security ZIP")
+    proc_p = sub.add_parser("procurement-pack", help="Write notes on how data is handled (.zip)")
     proc_p.add_argument("--out", default=None, help="Output ZIP path")
 
     man_p = sub.add_parser("verify-manifest", help="Verify RunManifest SHA-256 integrity against saved JSON")
@@ -110,7 +110,7 @@ def fee_check_main(argv: list[str] | None = None) -> int:
 
     wild_p = sub.add_parser(
         "validate-wild",
-        help="Validate wild-format Citco, SS&C EU, Alter Domus GBP & Juniper PDF notices end-to-end",
+        help="Check four invented administrator layouts (USD, EUR, GBP and a single-investor PDF) end to end",
     )
     wild_p.add_argument("--out-dir", default=None, help="Output directory for generated notices and live-formula workpapers")
 
@@ -181,7 +181,7 @@ def fee_check_main(argv: list[str] | None = None) -> int:
     if args.command == "procurement-pack":
         out = Path(args.out) if args.out else settings.artifacts_dir / "procurement_in_a_box.zip"
         build_procurement_zip(out)
-        print(f"Procurement-in-a-Box ZIP written to: {out}")
+        print(f"Data handling notes written to: {out}")
         return 0
 
     if args.command == "verify-manifest":

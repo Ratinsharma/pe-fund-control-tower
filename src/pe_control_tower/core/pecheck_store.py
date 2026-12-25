@@ -234,7 +234,7 @@ class PeCheckStore:
                     ts_json,
                 ),
             )
-            # Persist partner ending carryforwards for automatic QoQ rollover
+            # Store ending carryforwards. Nothing reads them back into the next quarter yet.
             for item in report.items:
                 if item.calculation_proof is not None:
                     conn.execute(
@@ -539,7 +539,7 @@ class PeCheckStore:
             for r in rows
         ]
 
-    # --- Four-Eyes Exception Register ---
+    # --- Sign-off register. Names are typed in and must differ; nobody is authenticated. ---
     def record_exception_signoff(
         self,
         *,
