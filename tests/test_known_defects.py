@@ -1,11 +1,7 @@
-"""Defects proven in v0.6.0, one named test each.
+"""Hand-worked fee answers.
 
-Every expected value here is worked out by hand in the test's docstring, never
-taken from the engine. A test marked ``defect`` fails today and is reported as an
-expected failure. Because the mark is strict, fixing the engine turns the test into
-an error until the mark is removed, so a fix cannot go unnoticed.
-
-Tests without the mark are hand-worked answers the engine already gets right.
+Every expected value here is worked out in the test's docstring, never taken from
+the engine. Do not change an expected amount to make a test pass.
 """
 
 from __future__ import annotations
@@ -40,10 +36,6 @@ from pe_control_tower.schemas.verification import (
     VarianceBucket,
     VerificationStatus,
 )
-
-
-def defect(reason: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
 
 
 Q3_2026 = {
@@ -111,7 +103,6 @@ def test_mid_quarter_step_down_act_365():
     assert _expected_fee(_mid_quarter_step_down()) == D("365479.45")
 
 
-@defect("each part of a split quarter is charged as a full quarter")
 def test_mid_quarter_step_down_quarterly_convention():
     """46 + 46 days of a 92-day quarter, commitments throughout.
 
@@ -124,27 +115,29 @@ def test_mid_quarter_step_down_quarterly_convention():
     assert _expected_fee(terms) == D("437500.00")
 
 
-@defect("the printed working for a split quarter does not equal the printed result")
 def test_printed_working_multiplies_out():
     """A reader who multiplies the printed figures must arrive at the printed fee."""
     item = _verify(_mid_quarter_step_down()).items[0]
     gross_lines = [s for s in item.calculation_proof.formula_steps if s.startswith("Gross Fee")]
     printed_total = D("0")
-    shown = None
+    shown_total = D("0")
+    assert gross_lines
     for line in gross_lines:
         m = re.search(r"\$([\d,.]+) × ([\d.]+)% × ([\d.]+) .*= \$([\d,.]+)", line)
+        assert m is not None, line
         base, rate, fraction, shown = (D(g.replace(",", "")) for g in m.groups())
         printed_total += base * rate / 100 * fraction
+        shown_total += shown
     # The fraction is printed to six places, so allow only the error that causes.
-    assert abs(printed_total - shown) < D("3")
+    assert abs(printed_total - shown_total) < D("3")
 
 
 @pytest.mark.parametrize(
     ("start", "end"),
     [
         (date(2026, 1, 1), date(2026, 3, 31)),
-        pytest.param(date(2026, 4, 1), date(2026, 6, 30), marks=defect("30/360 counts 89 days")),
-        pytest.param(date(2026, 7, 1), date(2026, 9, 30), marks=defect("30/360 counts 89 days")),
+        (date(2026, 4, 1), date(2026, 6, 30)),
+        (date(2026, 7, 1), date(2026, 9, 30)),
         (date(2026, 10, 1), date(2026, 12, 31)),
     ],
     ids=["Q1", "Q2", "Q3", "Q4"],
@@ -155,7 +148,6 @@ def test_30_360_quarter_is_90_days(start: date, end: date):
     assert _expected_fee(terms) == D("500000.00")
 
 
-@defect("the quarterly convention charges one quarter whatever the period length")
 def test_half_year_period_is_two_quarters():
     """$100m x 2% x 2/4 = 1,000,000."""
     terms = _terms(
@@ -166,7 +158,6 @@ def test_half_year_period_is_two_quarters():
     assert _expected_fee(terms) == D("1000000.00")
 
 
-@defect("ACT/ACT uses the start year's length for the whole period")
 def test_act_act_across_a_leap_year_boundary():
     """1 Dec 2023 to 29 Feb 2024: 31/365 + 60/366 of a year.
 
@@ -181,7 +172,6 @@ def test_act_act_across_a_leap_year_boundary():
     assert _expected_fee(terms) == D("497731.87")
 
 
-@defect("a part period under the quarterly convention is charged as a full quarter")
 def test_tcw_direct_lending_opening_period():
     """A real fund. Terms from its public filing, FY2016 10-K, SEC CIK 1603480.
 
@@ -204,7 +194,6 @@ def test_tcw_direct_lending_opening_period():
 # --- Offsets ------------------------------------------------------------------
 
 
-@defect("one dollar of deferred interest makes the whole excluded fee offsettable")
 def test_interest_does_not_make_an_excluded_fee_offsettable():
     """A $200,000 fee outside the offset sources, with $1 of offsettable interest: offset is $1."""
     terms = _terms(
@@ -241,13 +230,11 @@ def _omitted_offset():
     return terms, lines, verify_fee_notice(terms, lines)
 
 
-@defect("fee and offset differences are added together and cancel out")
 def test_omitted_offset_is_reported_as_an_overcharge():
     _, _, report = _omitted_offset()
     assert report.total_material_variance == D("100000.00")
 
 
-@defect("the cause of an omitted offset is valued at zero")
 def test_omitted_offset_cause_carries_its_full_value():
     terms, lines, report = _omitted_offset()
     causes = investigate_fee_breaks(terms, lines, report)
@@ -255,7 +242,6 @@ def test_omitted_offset_cause_carries_its_full_value():
     assert abs(cause.shapley.shapley_shares["CF-OFFSET-OMITTED"]) == D("100000.00")
 
 
-@defect("the solver clears a rate override but never a percentage discount")
 def test_ignored_side_letter_discount_is_identified():
     """10% discount: 450,000 due, 500,000 billed. The only cause is the side letter."""
     terms = _terms(
@@ -274,14 +260,12 @@ def test_ignored_side_letter_discount_is_identified():
 # --- Things that must not be reported as verified -----------------------------
 
 
-@defect("the expected call is derived from the total being checked")
 def test_call_above_commitment_is_not_verified():
     """Nobody can be asked for $987,654,321.99 against a $100m commitment."""
     report = _verify(_terms(), _line(ItemCategory.CAPITAL_CALL, "987654321.99"))
     assert report.verification_status != VerificationStatus.VERIFIED
 
 
-@defect("the expected call is derived from the total being checked")
 def test_fund_wide_call_above_commitments_is_not_verified():
     """Two investors, $100m each, both called for $1bn."""
     terms = _terms(
@@ -302,7 +286,6 @@ def test_fund_wide_call_above_commitments_is_not_verified():
     assert verify_fee_notice(terms, lines).verification_status != VerificationStatus.VERIFIED
 
 
-@defect("only five summary totals are hashed, so edited line items pass")
 def test_edited_line_item_fails_the_integrity_check():
     terms = _terms(day_count=DayCountConvention.QUARTERLY_1_4)
     stored = _verify(terms, _line(ItemCategory.MANAGEMENT_FEE, "560000")).model_dump(mode="json")
@@ -314,7 +297,6 @@ def test_edited_line_item_fails_the_integrity_check():
     assert verify_report_manifest(terms.model_dump(mode="json"), stored)["intact"] is False
 
 
-@defect("six cents on $400,000 is called material and a letter is drafted")
 def test_a_few_cents_is_rounding():
     """$80m x 2% / 4 = 400,000. Billed 400,000.06."""
     terms = _terms(
@@ -374,7 +356,6 @@ def _outcome(terms: FeeTermSheet):
     return amounts, bool(said_so)
 
 
-@defect("the setting is accepted, changes nothing, and nobody is told")
 @pytest.mark.parametrize(
     ("setting", "one", "other"),
     [
@@ -408,9 +389,9 @@ def test_a_setting_changes_the_answer_or_says_it_is_not_modelled(setting, one, o
     ("printed", "amount"),
     [
         ("$250,000.00", "250000.00"),
-        pytest.param("$250,000", "250000.00", marks=defect("read as 25,000")),
-        pytest.param("€250.000,00", "250000.00", marks=defect("read as 250.00")),
-        pytest.param("€1.234.567,89", "1234567.89", marks=defect("read as 1.23")),
+        ("$250,000", "250000.00"),
+        ("€250.000,00", "250000.00"),
+        ("€1.234.567,89", "1234567.89"),
     ],
 )
 def test_pdf_amounts_are_read_as_printed(tmp_path: Path, printed: str, amount: str):

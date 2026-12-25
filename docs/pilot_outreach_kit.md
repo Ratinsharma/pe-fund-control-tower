@@ -24,8 +24,8 @@
 >
 > What it does in the 90-second clip below:
 > - Parses an invented multi-tab administrator workbook (`Fee_Allocation_Schedule`, header row 5) and a workbook laid out like the **ILPA Reporting Template v2.0**, with cell citations.
-> - Surfaces **$84,000.00 gross exposure** even when a `+$42k` management-fee overcharge and `-$42k` offset shortfall net to `$0.00`.
-> - Exports a **live-formula `.xlsx` audit workpaper** (`=SUM`, `=ROUND`, `=MIN`, `=MAX`, tying to `0.00`) plus diplomatic GP inquiry drafts and a 7-tool sandboxed MCP server.
+> - Surfaces the **$42,000.00** Northstar fee difference, counted once. The offset shortfall is that same money, not a second $42,000.
+> - Exports a **live-formula `.xlsx` audit workpaper** (`=SUMPRODUCT`, `=ROUND`, `=MIN`, `=MAX`). Most calculated cells are formulas. The gross fee in a quarter with a rate change is typed in. Also diplomatic GP inquiry drafts and a local MCP server with the tools in `mcp_server.py`.
 >
 > *(Test results removed. They did not show that the fees are right.)*
 >
@@ -57,7 +57,7 @@
 ### C. GP Fund Controllers (Pre-Release Check)
 > **Subject:** Pre-release Excel check for admin management-fee schedules
 >
-> Before sending quarterly fee notices out to LPs, **Caliper v0.6.0** (`https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0` — MIT, local-first) cross-checks the administrator's multi-tab allocation sheet against your full LP roster, flags missing partners, splits offsetting breaks into **gross vs. net variance** (e.g., `+$42k` fee overcharge / `-$42k` offset shortfall), and generates a live-formula `.xlsx` tie-out sheet for your review binder.
+> Before sending quarterly fee notices out to LPs, **Caliper v0.6.0** (`https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0` — MIT, local-first) cross-checks the administrator's multi-tab allocation sheet against your full LP roster, flags missing partners, counts a fee-and-offset break once (Northstar is **$42,000.00**), and generates a live-formula `.xlsx` tie-out sheet for your review binder.
 >
 > If you have one scrubbed draft schedule and your internal expected-fee sheet, I'll turn around the side-by-side tie-out in 24 hours for 15 minutes of feedback—no sales pitch, no SaaS login required.
 

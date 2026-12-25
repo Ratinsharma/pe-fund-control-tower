@@ -4,25 +4,37 @@
 
 Caliper checks whether a private fund's management fee was calculated the way the fund's own terms say. You enter the terms, drop in the administrator's schedule, and it recalculates each investor's fee and shows where the two differ. It runs on your own computer.
 
-> **Version 0.6.0 gives wrong answers on some ordinary cases and is being rebuilt. Do not rely on it for a real fund.** The errors are listed below, and each one has a test.
+> **Version number is still 0.6.0.** The 28 recorded fee errors are fixed. Do not rely on it for a real fund until you have checked the terms yourself.
 
 ## Known errors
 
-| Case | Correct | Version 0.6.0 |
-|---|---|---|
-| $100m, rate falls from 2% to 1.5% halfway through the quarter, quarterly convention | $437,500.00 | $875,000.00 |
-| A period shorter or longer than a quarter, quarterly convention | Proportional | Always one full quarter |
-| 30/360, second and third quarters, $100m at 2% | $500,000.00 | $494,444.44 |
-| ACT/ACT across a leap-year boundary | Each year by its own length | The first year's length throughout |
-| Fee not subject to offset, with $1 of deferred interest | $1 offset | The whole fee is offset |
-| Offset left out by the administrator, fee and offset both listed | Full amount | Net difference of $0.00 |
-| Capital call larger than the investor's commitment | Rejected | Can be reported as verified |
-| `$250,000` or `€250.000,00` in a PDF | 250,000 | 25,000 and 250 |
-| Difference of $0.06 on $400,000 | Rounding | Reported as material |
+None of the 28 recorded cases are still wrong. Each answer is worked out by hand in [`tests/test_known_defects.py`](tests/test_known_defects.py). These 28 cases are the ones recorded. They are not proof that no other errors exist.
 
-Ten options are also accepted without having any effect, among them the security-level basis, the rounding policy, billing in advance or arrears, and net asset value as the fee basis.
+### Not modelled
 
-All of these are in [`tests/test_known_defects.py`](tests/test_known_defects.py), with the correct answer worked out by hand. They are marked as expected failures, so a passing test run does **not** mean they are fixed.
+These settings give "not verified":
+
+- NAV as the fee basis
+- Net invested capital separately from invested capital
+- Billing in advance
+- Whether a whole company is impaired
+- Sister funds' books for offsets
+
+The fixes cover period length (quarterly parts, ACT/ACT by year, 30/360 quarters of 90 days), one working line per part of a split quarter, offset interest on an excluded fee, counting a fee and its offset once, side-letter percentage discounts, capital calls that are not checked against the notice's own total, a checksum over the whole report, a few cents of rounding on a large fee, settings that say when they are not modelled, and US and European amounts in a PDF.
+
+## Checked against a real fund
+
+TCW Direct Lending LLC (SEC CIK 1603480) charged 0.375% a quarter (1.5% a year) of aggregate commitments, as if every commitment had been made on the initial closing, 19 September 2014. The quarterly convention on that fund total:
+
+| Year | Caliper | Audited |
+|---|---:|---:|
+| 2014 | $3,493,259.67 | $3,493,000 |
+| 2015 | $35,244,148.44 | $35,244,000 |
+| 2016 | $30,202,047.00 | $30,202,000 |
+
+Each Caliper figure is within $500 of the audited amount. The 10-K states the audited amount in thousands.
+
+Fund total only, not each investor. Years 2014 to 2016, before the fee basis changes. No offsets. Caliper does not work out the late-investor catch-up by itself. That amount was the difference between two runs and was entered as a true-up. The fund has no connection with Caliper.
 
 ## What does work
 
@@ -37,9 +49,10 @@ All of these are in [`tests/test_known_defects.py`](tests/test_known_defects.py)
 
 - **No login and no team mode.** Data is kept in a SQLite file on your computer. `deploy/docker-compose.team.yml` describes a PostgreSQL setup that was never built.
 - **No proof of two-person approval.** The two names on a sign-off are typed in and only have to differ.
-- **No protection against editing.** Each run stores a checksum of its terms and five summary totals. It does not cover individual lines and it is not signed.
+- **No signed checksum.** Each run stores a checksum of the whole report except the checksum fields. An older stored report has an older checksum that does not cover individual lines. The checksum is not signed.
 - **No automatic carryforward.** Unused offsets are saved, but you must enter them yourself in the next quarter.
 - **No AI.** The assistant picks from a few fixed templates.
+- **Distribution and call totals are not checked.** Only the split between investors is checked.
 
 ## Your data
 
@@ -47,7 +60,7 @@ The source contains no network client, and [`tests/test_no_outside_connections.p
 
 ## Examples
 
-Every fund, investor, administrator and amount in this repository is invented.
+Apart from the TCW Direct Lending fund totals above, every fund, investor, administrator and amount in this repository is invented.
 
 Three examples copy the type of error described in public SEC cases. Their amounts are not the firms' own figures. For the real facts, read the SEC's pages:
 
@@ -57,7 +70,7 @@ Three examples copy the type of error described in public SEC cases. Their amoun
 | `INSIGHT_2023` | Permanent impairment assessed for the company instead of each security | [$864,958 in disgorgement and interest, $1.5 million penalty](https://www.sec.gov/newsroom/press-releases/2023-112) |
 | `EIC_2022` | Fee basis not reduced after investments were written down | [$678,681 returned plus interest, $175,000 penalty](https://www.sec.gov/newsroom/press-releases/2022-154) |
 
-Two scores in the tool look better than they are. The 1,000-fund benchmark plants errors using the same patterns the solver searches for, so its 100% result says little about real files. The 22-case scorecard mostly tests an older demo calculation, not the one the app uses.
+Two scores in the tool look better than they are. The synthetic-fund benchmark plants errors using the same patterns the solver searches for, so a perfect score says little about real files. The scorecard mostly tests an older demo calculation, not the one the app uses.
 
 ## Run it
 

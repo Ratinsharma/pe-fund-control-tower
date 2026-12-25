@@ -144,8 +144,8 @@ def _build_wide_usd_case(out_dir: Path) -> tuple[WildAdminCase, Path]:
             notice_filename=path.name,
             expected_status=VerificationStatus.DISAGREEMENTS_FOUND,
             expected_disagreements=6,
-            expected_variance=ZERO,
-            expected_abs_variance=Decimal("84000.00"),
+            expected_variance=Decimal("42000.00"),
+            expected_abs_variance=Decimal("42000.00"),
         ),
         path,
     )

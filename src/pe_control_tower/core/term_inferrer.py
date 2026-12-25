@@ -11,8 +11,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Sequence
 
-from pe_control_tower.core.fee_verifier import _compute_period_fraction
-from pe_control_tower.core.money import ZERO, D, q_cents, q_rate
+from pe_control_tower.core.money import ZERO, D, day_count_fraction, q_cents, q_rate
 from pe_control_tower.schemas.fee_terms import (
     DayCountConvention,
     FeeBasisType,
@@ -103,7 +102,7 @@ def infer_terms_from_past_notices(
                         pre_rates: list[Decimal] = []
                         post_rates: list[Decimal] = []
                         for qn in ordered:
-                            frac = _compute_period_fraction(qn.period_start, qn.period_end, dc.value)
+                            frac = day_count_fraction(qn.period_start, qn.period_end, dc.value)
                             is_post = sd is not None and qn.period_end > sd
                             b_type = b_post if is_post else b_pre
                             fund_basis = total_comm if b_type == FeeBasisType.COMMITTED_CAPITAL else qn.invested_capital
@@ -129,7 +128,7 @@ def infer_terms_from_past_notices(
                         max_err = ZERO
                         tot_err = ZERO
                         for qn in ordered:
-                            frac = _compute_period_fraction(qn.period_start, qn.period_end, dc.value)
+                            frac = day_count_fraction(qn.period_start, qn.period_end, dc.value)
                             is_post = sd is not None and qn.period_end > sd
                             b_type = b_post if is_post else b_pre
                             r_use = r_post if is_post else r_pre
@@ -213,7 +212,7 @@ def infer_terms_from_past_notices(
 
     residuals: list[dict[str, str]] = []
     for qn in ordered:
-        frac = _compute_period_fraction(qn.period_start, qn.period_end, best.day_count.value)
+        frac = day_count_fraction(qn.period_start, qn.period_end, best.day_count.value)
         is_post = best.step_down_date is not None and qn.period_end > best.step_down_date
         b_type = best.fee_basis_post if is_post else best.fee_basis_pre
         r_use = best.annual_rate_post if is_post else best.annual_rate_pre

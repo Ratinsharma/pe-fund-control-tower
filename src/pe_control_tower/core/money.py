@@ -65,35 +65,87 @@ def _is_leap_year(year: int) -> bool:
     return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
 
 
-def day_count_fraction(start_date: date, end_date: date, convention: str = "ACT/365") -> Decimal:
-    """Compute year fraction between two dates using ACT/365, ACT/360, or 30/360.
+def _inclusive_days(start_date: date, end_date: date) -> int:
+    return (end_date - start_date).days + 1
 
-    Note: Inclusive of start_date, exclusive of end_date unless callers pass inclusive +1 day;
-    for standard quarter periods e.g. 2026-07-01 to 2026-09-30 inclusive, callers may pass
-    (end - start).days + 1 or quarter convention. Here we use exact (end_date - start_date).days
-    for ACT/365 and ACT/360, and standard US 30/360 for 30/360.
+
+def _next_day(d: date) -> date:
+    return date.fromordinal(d.toordinal() + 1)
+
+
+def _quarter_bounds(d: date) -> tuple[date, date]:
+    start_month = ((d.month - 1) // 3) * 3 + 1
+    start = date(d.year, start_month, 1)
+    if start_month == 10:
+        end = date(d.year, 12, 31)
+    else:
+        end = date.fromordinal(date(d.year, start_month + 3, 1).toordinal() - 1)
+    return start, end
+
+
+def _quarterly_year_fraction(start_date: date, end_date: date) -> Decimal:
+    """Sum of (days covered / days in that calendar quarter) / 4."""
+    total = ZERO
+    cursor = start_date
+    while cursor <= end_date:
+        _q_start, q_end = _quarter_bounds(cursor)
+        seg_end = end_date if end_date < q_end else q_end
+        covered = _inclusive_days(cursor, seg_end)
+        q_len = _inclusive_days(_q_start, q_end)
+        total += D(covered) / D(q_len) / D(4)
+        cursor = _next_day(seg_end)
+    return total
+
+
+def _act_act_year_fraction(start_date: date, end_date: date) -> Decimal:
+    """Each calendar year contributes its own length."""
+    total = ZERO
+    cursor = start_date
+    while cursor <= end_date:
+        year_end = date(cursor.year, 12, 31)
+        seg_end = end_date if end_date < year_end else year_end
+        year_len = 366 if _is_leap_year(cursor.year) else 365
+        total += D(_inclusive_days(cursor, seg_end)) / D(year_len)
+        cursor = _next_day(seg_end)
+    return total
+
+
+def _thirty_360_day_number(d: date) -> int:
+    """30/360 day number. Day 31 counts as day 30. The first of a month is day 1."""
+    day = 30 if d.day == 31 else d.day
+    return d.year * 360 + d.month * 30 + day
+
+
+def _thirty_360_inclusive_days(start_date: date, end_date: date) -> int:
+    """Inclusive 30/360 days as the difference of two day numbers.
+
+    The count uses the start and the day after the end, so a period split on any
+    day adds back to the whole. A whole month is 30 days, including February.
+    A whole quarter is 90 days.
+    """
+    return _thirty_360_day_number(_next_day(end_date)) - _thirty_360_day_number(start_date)
+
+
+def day_count_fraction(start_date: date, end_date: date, convention: str = "ACT/365") -> Decimal:
+    """Inclusive year fraction for [start_date, end_date].
+
+    QUARTERLY_1_4 sums each calendar quarter's covered days over that quarter's length, then divides by 4.
+    ACT/ACT uses each calendar year's own length. 30/360 is the difference of two day numbers, using the start and the day after the end, so a split period adds up and a whole quarter is 90 days.
+    ACT/365 and ACT/360 use the inclusive day count over a fixed denominator.
     """
     if end_date < start_date:
         raise ValueError(f"end_date ({end_date}) cannot precede start_date ({start_date})")
     conv = convention.strip().upper()
     if conv == "ACT/365":
-        return D((end_date - start_date).days) / D(365)
+        return D(_inclusive_days(start_date, end_date)) / D(365)
     if conv == "ACT/360":
-        return D((end_date - start_date).days) / D(360)
+        return D(_inclusive_days(start_date, end_date)) / D(360)
     if conv == "ACT/ACT":
-        days_in_year = 366 if _is_leap_year(start_date.year) else 365
-        return D((end_date - start_date).days) / D(days_in_year)
+        return _act_act_year_fraction(start_date, end_date)
     if conv == "30/360":
-        d1 = min(start_date.day, 30)
-        d2 = 30 if (end_date.day == 31 and d1 == 30) else end_date.day
-        days = (
-            360 * (end_date.year - start_date.year)
-            + 30 * (end_date.month - start_date.month)
-            + (d2 - d1)
-        )
-        return D(days) / D(360)
+        return D(_thirty_360_inclusive_days(start_date, end_date)) / D(360)
     if conv == "QUARTERLY_1_4":
-        return Decimal("0.25")
+        return _quarterly_year_fraction(start_date, end_date)
     raise ValueError(f"Unsupported day-count convention: {convention}")
 
 

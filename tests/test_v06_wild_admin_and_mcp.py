@@ -82,16 +82,15 @@ def test_wild_admin_cases_end_to_end_and_live_excel(tmp_path: Path):
         if case.case_id == "SAMPLE_WIDE_USD":
             assert rep.material_variance_by_category == {
                 "MANAGEMENT_FEE": Decimal("42000.00"),
-                "FEE_OFFSET": Decimal("-42000.00"),
             }
-            assert any("gross exposure $84,000.00" in line for line in rep.executive_summary)
+            assert any("totaling $42,000.00" in line for line in rep.executive_summary)
 
         wp_path = build_fee_exception_excel(rep, tmp_path / "wp" / f"{case.case_id}.xlsx")
         wb = openpyxl.load_workbook(wp_path, data_only=False)
         ws1 = wb["1_Executive_Summary"]
         ws2 = wb["2_Item_Exceptions"]
         ws3 = wb["3_ILPA_v2_Fee_Schedule"]
-        assert str(ws1["B12"].value).startswith("=SUM('2_Item_Exceptions'!D2:")
+        assert str(ws1["B12"].value).startswith("=SUMPRODUCT('2_Item_Exceptions'!D2:")
         assert str(ws2["F2"].value).startswith("=ROUND(D2-E2,2)")
         assert str(ws3["M2"].value).startswith("=MAX(0,ROUND(F2-I2-K2+L2,2))")
         for ws in (ws1, ws2, ws3):
@@ -276,7 +275,7 @@ def test_controller_signoff_tieout_cli_and_mcp_tool(tmp_path: Path, monkeypatch:
         "inbox/SAMPLE_WIDE_USD_controller_signoff.csv",
     )
     assert mcp_res["status"] == "TIED_TO_PENNY"
-    assert mcp_res["total_abs_material_variance"] == "84000.00"
+    assert mcp_res["total_abs_material_variance"] == "42000.00"
     with pytest.raises(PermissionError):
         tieout_against_controller_sheet("NORTHSTAR-IV", f"inbox/{usd_path.name}", "../outside.csv")
 

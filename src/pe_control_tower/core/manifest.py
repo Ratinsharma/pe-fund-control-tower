@@ -1,7 +1,8 @@
 """Run checksums and fail-closed file hashing.
 
-The checksum covers the terms and five summary totals. It does not cover individual
-lines and it is not signed, so it catches accidental changes to those fields only.
+The checksum covers the whole report except the checksum fields. It is not signed.
+A report stored by an older engine, which hashed only five summary totals, has an
+older checksum that does not cover individual lines.
 """
 
 from __future__ import annotations
@@ -88,44 +89,87 @@ class RunManifest(BaseModel):
         )
 
 
-def verify_report_manifest(
-    terms_payload: dict[str, Any],
-    report_payload: dict[str, Any],
-    input_files: list[Path] | None = None,
-) -> dict[str, Any]:
-    """Recompute the checksum over the stored terms and summary totals and compare it."""
-    file_hashes: dict[str, str] = {}
-    for f in input_files or []:
-        file_hashes[f.name] = sha256_file(f)
+_CHECKSUM_FIELDS = ("manifest_sha256", "manifest_summary")
 
-    summary_payload = {
+
+def _manifest_body(
+    *,
+    run_id: str,
+    engine_version: str,
+    rule_version: str,
+    perspective: str,
+    input_file_hashes: dict[str, str],
+    term_sheet_sha256: str,
+    output_summary_sha256: str,
+) -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "engine_version": engine_version,
+        "rule_version": rule_version,
+        "perspective": perspective,
+        "input_file_hashes": input_file_hashes,
+        "term_sheet_sha256": term_sheet_sha256,
+        "output_summary_sha256": output_summary_sha256,
+    }
+
+
+def _legacy_summary(report_payload: dict[str, Any]) -> dict[str, Any]:
+    """The five totals hashed by reports stored before line coverage."""
+    return {
         "items_checked": report_payload.get("items_checked", 0),
         "disagreements": report_payload.get("disagreement_count", 0),
         "total_reported": str(report_payload.get("total_reported", "0.00")),
         "total_expected": str(report_payload.get("total_expected", "0.00")),
         "total_material_variance": str(report_payload.get("total_material_variance", "0.00")),
     }
-    ts_hash = canonical_sha256(terms_payload)
-    out_hash = canonical_sha256(summary_payload)
+
+
+def verify_report_manifest(
+    terms_payload: dict[str, Any],
+    report_payload: dict[str, Any],
+    input_files: list[Path] | None = None,
+) -> dict[str, Any]:
+    """Recompute the checksum over the whole report, excluding the checksum fields."""
+    file_hashes: dict[str, str] = {}
+    for f in input_files or []:
+        file_hashes[f.name] = sha256_file(f)
+
     manifest_summary = report_payload.get("manifest_summary") or {}
     file_hashes_used = file_hashes if input_files is not None else manifest_summary.get("input_file_hashes", {})
-
-    rebuilt_body = {
-        "run_id": report_payload.get("run_id", ""),
-        "engine_version": manifest_summary.get("engine_version", __version__),
-        "rule_version": terms_payload.get("lpa_version", "LPA-v1.0"),
-        "perspective": terms_payload.get("perspective", report_payload.get("perspective", "")),
-        "input_file_hashes": file_hashes_used,
-        "term_sheet_sha256": ts_hash,
-        "output_summary_sha256": out_hash,
-    }
-    actual_sha = canonical_sha256(rebuilt_body)
+    ts_hash = canonical_sha256(terms_payload)
+    covered = {key: value for key, value in report_payload.items() if key not in _CHECKSUM_FIELDS}
     expected_sha = str(report_payload.get("manifest_sha256", ""))
-    intact = bool(expected_sha) and actual_sha == expected_sha
+
+    def _sha_for(output_payload: dict[str, Any]) -> str:
+        body = _manifest_body(
+            run_id=str(report_payload.get("run_id", "")),
+            engine_version=str(manifest_summary.get("engine_version", __version__)),
+            rule_version=str(terms_payload.get("lpa_version", "LPA-v1.0")),
+            perspective=str(terms_payload.get("perspective", report_payload.get("perspective", ""))),
+            input_file_hashes=file_hashes_used,
+            term_sheet_sha256=ts_hash,
+            output_summary_sha256=canonical_sha256(output_payload),
+        )
+        return canonical_sha256(body)
+
+    actual_sha = _sha_for(covered)
+    if expected_sha and actual_sha == expected_sha:
+        status = "VERIFIED_INTACT"
+        intact = True
+        covers = "the whole report except the checksum fields"
+    elif expected_sha and _sha_for(_legacy_summary(report_payload)) == expected_sha:
+        status = "OLDER_CHECKSUM"
+        intact = False
+        covers = "This report has an older checksum. It does not cover individual lines."
+        actual_sha = expected_sha
+    else:
+        status = "TAMPERED"
+        intact = False
+        covers = "the whole report except the checksum fields"
     return {
-        "status": "VERIFIED_INTACT" if intact else "TAMPERED",
+        "status": status,
         "intact": intact,
-        "covers": "the terms and five summary totals, not individual lines",
+        "covers": covers,
         "expected_sha256": expected_sha,
         "actual_sha256": actual_sha,
         "verified_at_utc": datetime.now(timezone.utc).isoformat(),

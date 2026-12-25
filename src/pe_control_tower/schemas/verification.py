@@ -129,6 +129,8 @@ class FeeVerificationItem(BaseModel):
     source_ref: SourceCellRef | None = None
     sec_pattern_tag: str | None = None
     calculation_proof: CalculationProof | None = None
+    # 1 counts the line, 0 leaves it out, -1 subtracts a credit.
+    counts_in_total: Decimal = Decimal("1")
 
 
 class AuditInquiryLetter(BaseModel):

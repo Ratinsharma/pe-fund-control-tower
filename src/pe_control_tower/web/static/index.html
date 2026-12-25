@@ -259,7 +259,7 @@
                 </div>
                 <div class="mini-stat-row">
                   <span class="muted-text">Reported / Expected</span>
-                  <span class="mono"><span id="statReported">$0.00</span> / <span id="statExpected">$0.00</span></span>
+                  <span class="mono"><span id="statReported">$0.00</span> / <span id="statExpected">$0.00</span> <span id="statUncheckedNote" class="muted-text"></span></span>
                 </div>
               </div>
             </div>
@@ -413,6 +413,14 @@
                     <label for="fBillingTiming">Billing Timing</label>
                     <select id="fBillingTiming"><option value="IN_ARREARS">In Arrears</option><option value="IN_ADVANCE">In Advance</option></select>
                   </div>
+                  <div class="field">
+                    <label for="fFeeLineBasis">Fee line is shown</label>
+                    <select id="fFeeLineBasis">
+                      <option value="">Not stated</option>
+                      <option value="NET">After the offset</option>
+                      <option value="GROSS">Before the offset</option>
+                    </select>
+                  </div>
                   <div class="field"><label for="fOffsetPct">Offset Share (%)</label><input id="fOffsetPct" type="text" class="mono" placeholder="100%" /></div>
                   <div class="field">
                     <label for="fTolerancePreset">Tolerance</label>
@@ -457,7 +465,7 @@
               <div class="panel-head">
                 <div>
                   <h3 class="panel-title">Stored Fee Verification Runs (.pecheck)</h3>
-                  <p class="panel-sub">Past runs, recorded sign-offs and backup. The checksum covers terms and summary totals, not individual lines.</p>
+                  <p class="panel-sub">Past runs, recorded sign-offs and backup. The checksum covers the whole report except the checksum fields, and it is not signed.</p>
                 </div>
                 <div class="inline-controls">
                   <input id="ledgerSearchInput" type="text" placeholder="Filter by Run ID, Fund, or Period..." aria-label="Filter runs" />

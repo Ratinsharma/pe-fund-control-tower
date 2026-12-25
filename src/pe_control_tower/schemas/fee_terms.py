@@ -243,6 +243,9 @@ class FeeTermSheet(BaseModel):
     offset_duplication_rule: OffsetDuplicationRule = (
         OffsetDuplicationRule.NO_DUPLICATION_ACROSS_FUNDS
     )
+    # NET: the fee line is after the offset. GROSS: the fee line is before it.
+    # None: either reading is possible until the notice shows which one it is.
+    fee_line_basis: Literal["NET", "GROSS"] | None = None
     rounding_policy: RoundingPolicy = RoundingPolicy.LARGEST_REMAINDER_FUND_ALLOC
     rounding_tolerance_per_lp: Decimal = Decimal("0.05")
     rounding_tolerance_fund: Decimal = Decimal("0.50")

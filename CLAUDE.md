@@ -4,7 +4,7 @@
 
 `pe-fund-control-tower` (**Caliper**, `v0.6.0`) checks private fund management fees and offsets against the fund's own terms. It is MIT-licensed, runs on one person's computer and has four views: Overview, Notice Intake, Exception Triage, and Funds & Audit Ledger.
 
-**It is being rebuilt.** Version 0.6.0 gives wrong fees on ordinary cases. Each known error has a strict expected-failure test in `tests/test_known_defects.py`. When you fix one, remove its `defect` mark in the same change. Never take an expected value from the engine: work it out by hand and show the working in the test.
+**Recorded fee errors: 0.** The 28 hand-worked cases in `tests/test_known_defects.py` pass. Do not change an expected amount in that file to match the engine. Work a new case out by hand and show the working in the test.
 
 ## Non-Negotiable Engineering Rules
 
@@ -23,7 +23,7 @@
 
 ## Key Commands
 
-- `pytest -v` — Run the full test suite. Expected failures are open defects.
+- `pytest -v` — Run the full test suite. The 28 recorded fee defects are fixed and must stay passing.
 - `pe-fee-check benchmark --funds 1000` — Plants errors using the solver's own patterns, so a 100% result is not evidence of accuracy.
 - `pe-fee-check demo-sec` — Run three invented examples based on SEC cases.
 - `pe-fee-check forecast --case TZP_2025 --cash 15000000` — Lifetime fees & Takahashi–Alexander Next-4Q liquidity forecast.

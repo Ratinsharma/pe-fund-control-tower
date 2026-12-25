@@ -324,7 +324,7 @@ def test_live_formula_excel_workpaper(tmp_path: Path):
     ws3 = wb["3_ILPA_v2_Fee_Schedule"]
 
     assert "Confidential Private Fund" in str(ws1["A1"].value)
-    assert str(ws1["B12"].value).startswith("=SUM('2_Item_Exceptions'!D2:")
+    assert str(ws1["B12"].value).startswith("=SUMPRODUCT('2_Item_Exceptions'!D2:")
     assert str(ws2["F2"].value).startswith("=ROUND(D2-E2,2)")
     assert str(ws3["F2"].value).startswith("=ROUND(C2*D2*E2,2)")
     assert str(ws3["M2"].value).startswith("=MAX(0,ROUND(F2-I2-K2+L2,2))")
