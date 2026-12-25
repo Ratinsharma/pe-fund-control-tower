@@ -7,6 +7,8 @@ description: Pure-Decimal private fund fee, offset, capital-call, recallable dis
 
 Use Caliper whenever an LP analyst, treasury team, GP CFO, fund accountant, or auditor needs **deterministic, zero-float** verification, explanation, or cash-flow forecasting against a Limited Partnership Agreement (`FeeTermSheet`).
 
+**Known errors:** version 0.6.0 gives wrong fees for quarters with a rate change, part periods and half-years under the quarterly convention, for second and third quarters under 30/360, and in other cases listed in `tests/test_known_defects.py`. Tell the user before reporting any result, and never present one as final.
+
 ## Non-Negotiable Rules
 
 1. **Never compute fund math in LLM tokens**: Always delegate arithmetic to Caliper CLI (`pe-fee-check`) or the 7 workspace-sandboxed MCP tools (`pe-mcp`).

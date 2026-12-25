@@ -1,5 +1,7 @@
 # Caliper Pilot Drop Workspace
 
+> **Not ready for real notices.** Version 0.6.0 gives wrong fees on some ordinary cases. See the known errors in the [README](../README.md).
+
 Drop 3–5 anonymized administrator notices and the controller's matching expected-fee sign-off sheet here to execute the real-world acceptance tie-out.
 
 ## Directory Layout

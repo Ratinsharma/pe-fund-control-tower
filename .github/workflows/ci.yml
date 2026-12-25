@@ -25,7 +25,7 @@ jobs:
       - name: Run pytest suite (AST no-float, security, SEC cases, Stage B)
         run: pytest -v
 
-      - name: Run SEC enforcement fixture CLI
+      - name: Run the examples based on SEC cases
         run: pe-fee-check demo-sec
 
       - name: Run 22-case Adversarial & Accounting Eval Scorecard

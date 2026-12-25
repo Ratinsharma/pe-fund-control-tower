@@ -1,8 +1,10 @@
-"""Synthetic reproductions of public SEC private-fund fee enforcement cases.
+"""Invented examples of the kinds of fee error described in three public SEC cases.
 
-Each fixture is calibrated so the deterministic engine catches the exact LPA violation
-(TZP Management Associates Aug 2025, Insight Venture Management Jun 2023,
-Energy Innovation Capital Sep 2022).
+The funds, investors, terms and fee amounts are made up, and were chosen so that the
+engine finds the error. They are not data from the cases and prove nothing about them.
+
+The case reference, repayment and penalty on each fixture are real. Checked against
+sec.gov on 24 December 2026: IA-6908 (TZP), 2023-112 (Insight), 2022-154 (EIC).
 """
 
 from __future__ import annotations

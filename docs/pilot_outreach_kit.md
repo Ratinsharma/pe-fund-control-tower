@@ -1,5 +1,13 @@
 # Caliper v0.6.0 — Pilot Outreach Kit, Launch Post & Demo Script
 
+> **On hold. Do not send or publish anything from this file.** The statements below were written before version 0.6.0 was tested against hand-worked answers. Several were wrong:
+>
+> - The "Citco", "SS&C", "Alter Domus" and "Juniper" files were made up for this project. None came from those firms.
+> - Passing tests did not show correct fees. See the known errors in the [README](../README.md).
+> - The SEC examples use invented amounts.
+> - "Zero hardcoded totals" is not true for a quarter with a rate change.
+> - The run checksum does not cover individual lines, and "offline proof" showed a fixed value, not a measurement.
+
 > **Live Release:** `https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0`  
 > **Repository:** `https://github.com/Ratinsharma/pe-fund-control-tower`  
 > **Positioning:** Caliper is a free, MIT-licensed, 100% local pure-`Decimal` private fund management-fee & offset verification workbench that outputs a live-formula `.xlsx` audit workpaper. It is **not** a NAV release gate, legal opinion, or administrator replacement.
@@ -8,18 +16,18 @@
 
 ## 1. LinkedIn Launch Post (Pair with `caliper_v0.6.0_demo.mp4` + Release Link)
 
-> **Draft post (copy & paste — attach `caliper_v0.6.0_demo.mp4` from the `v0.6.0` GitHub Release):**
+> **Draft post (on hold — was to attach `caliper_v0.6.0_demo.mp4` from the `v0.6.0` GitHub Release):**
 >
 > Most private equity fee checkers break the second a real administrator spreadsheet lands in your inbox—cover pages, offset row-5 headers, accounting dash zeros (`-`), legal entity names, and footnotes sitting below the total.
 >
 > I just shipped **Caliper v0.6.0** (MIT-licensed, 100% offline, pure 28-digit `Decimal` Python—zero LLM math, zero data leaving your machine).
 >
 > What it does in the 90-second clip below:
-> - Parses a messy multi-tab **Citco** workbook (`Fee_Allocation_Schedule`, header row 5) and the unmodified official **ILPA Reporting Template v2.0** from `ilpa.org` with exact cell citations (`E25` / `E24`) and zero warnings.
+> - Parses an invented multi-tab administrator workbook (`Fee_Allocation_Schedule`, header row 5) and a workbook laid out like the **ILPA Reporting Template v2.0**, with cell citations.
 > - Surfaces **$84,000.00 gross exposure** even when a `+$42k` management-fee overcharge and `-$42k` offset shortfall net to `$0.00`.
-> - Exports a **live-formula `.xlsx` audit workpaper** (`=SUM`, `=ROUND`, `=MIN`, `=MAX`, tying to `0.00`—zero hardcoded totals) plus diplomatic GP inquiry drafts and a 7-tool sandboxed MCP server.
+> - Exports a **live-formula `.xlsx` audit workpaper** (`=SUM`, `=ROUND`, `=MIN`, `=MAX`, tying to `0.00`) plus diplomatic GP inquiry drafts and a 7-tool sandboxed MCP server.
 >
-> Tested across **57/57 automated checks**, **4/4 wild-format admin notices** (Citco, SS&C EU, Alter Domus GBP, Juniper single-LP PDF), **3/3 SEC enforcement benchmarks**, and **`TIED_TO_PENNY`** tie-outs against both Citco and the official ILPA v2.0 template.
+> *(Test results removed. They did not show that the fees are right.)*
 >
 > **Pilot offer (no SaaS login, no sales pitch):** If you're a fractional PE CFO, fund-finance consultant, GP controller, or LP ops analyst, send **one anonymized fee notice from last quarter** (or run it locally via `pe-fee-check pilot-tieout`) and I'll return a live-formula `.xlsx` tie-out workbook within 24 hours in exchange for 15 minutes of honest feedback.
 >
@@ -33,9 +41,9 @@
 ## 2. Copy-Paste Outreach Messages (10–15 Direct Pilots)
 
 ### A. Fractional PE CFOs & Fund-Finance Consultants
-> **Subject:** Free offline tie-out for Citco / SS&C / Alter Domus fee notices
+> **Subject:** Free offline tie-out for administrator fee notices
 >
-> Quick offer: I open-sourced **Caliper v0.6.0** (`https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0` — MIT, 100% offline, pure-`Decimal` Python) to recalculate quarterly management fees, offsets, side-letter discounts, and excused-deal allocations from messy admin `.xlsx`/`.csv`/`.pdf` schedules straight into a **live-formula Excel audit workpaper** (`=ROUND`, `=MIN`, `=MAX`, zero hardcoded totals).
+> Quick offer: I open-sourced **Caliper v0.6.0** (`https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0` — MIT, 100% offline, pure-`Decimal` Python) to recalculate quarterly management fees, offsets, side-letter discounts, and excused-deal allocations from messy admin `.xlsx`/`.csv`/`.pdf` schedules straight into a **live-formula Excel audit workpaper** (`=ROUND`, `=MIN`, `=MAX`).
 >
 > If you send **one anonymized fee notice from last quarter** (or run it locally via `pe-fee-check pilot-tieout`), I'll return the live-formula tie-out workbook within 24 hours in exchange for 15 minutes of honest feedback on what broke or felt missing.
 
@@ -114,4 +122,4 @@
 
 ## 6. Synced 90-Second Demo Script
 
-See [demo_script_v0.6.0.md](file:///c:/Users/ratin/Desktop/finance/docs/demo_script_v0.6.0.md) for the exact chapter-by-chapter narration script matched to `caliper_v0.6.0_demo.mp4` (built-in captions included; optional voiceover via StillNote/OBS).
+See [demo_script_v0.6.0.md](demo_script_v0.6.0.md) for the exact chapter-by-chapter narration script matched to `caliper_v0.6.0_demo.mp4` (built-in captions included; optional voiceover via StillNote/OBS).

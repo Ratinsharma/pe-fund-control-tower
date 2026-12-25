@@ -1,4 +1,4 @@
-"""Dual-mode storage protocol (Solo Local SQLite vs. Self-Hosted Team VPC Postgres)."""
+"""Storage contract. SQLite is the only implementation."""
 
 from __future__ import annotations
 

@@ -254,7 +254,7 @@ function renderFundSelectorOptions() {
   clear(sel);
 
   const gSec = el("optgroup");
-  gSec.label = anonymizeMode ? "Confidential Benchmarks" : "SEC Enforcement Benchmarks";
+  gSec.label = anonymizeMode ? "Confidential Benchmarks" : "Examples based on SEC cases";
   secCasesCache.forEach((c) => {
     const label = anonymizeMode ? `Confidential Benchmark (${c.case_id})` : `${c.title} (${c.case_id})`;
     const o = el("option", null, label);
@@ -468,7 +468,7 @@ async function handleUpload(file, overrides = {}) {
               chk, el("span", "mono", maskPartner(row.partner_id)), row.category,
               numCell(fmtMoney(row.reported_amount, row.currency)), `p.${row.page_number}`,
               el("span", "mono muted-text", maskText(row.verbatim_quote, row.partner_id)),
-              pill(row.value_in_quote_verified ? "Verified" : "Check", row.value_in_quote_verified ? "pass" : "warn"),
+              pill(row.value_in_quote_verified ? "Digits found" : "Check", row.value_in_quote_verified ? "neutral" : "warn"),
             ];
           })
         )
@@ -750,7 +750,7 @@ async function renderSelectedTriageDetail(item) {
   const signBtn = document.getElementById("signoffActiveBreakBtn");
   if (signBtn) {
     signBtn.disabled = alreadySigned;
-    signBtn.textContent = alreadySigned ? "Signed Off (Locked)" : "Sign Off (4-Eyes)";
+    signBtn.textContent = alreadySigned ? "Sign-off recorded" : "Record sign-off";
   }
 
   const head = document.getElementById("selectedItemHeader");
@@ -790,7 +790,7 @@ async function renderSelectedTriageDetail(item) {
   sCard.appendChild(el("span", "section-eyebrow", "Source Cell & LPA Quote Provenance"));
   const srcText = item.source_ref
     ? `${anonymizeMode ? "confidential_notice" : item.source_ref.file_name} → ${item.source_ref.sheet_name}!${item.source_ref.cell_ref} (Raw: ${item.source_ref.raw_value})`
-    : "Built-in SEC Synthetic Benchmark / Manual Entry";
+    : "Built-in invented example / manual entry";
   sCard.appendChild(el("p", "mono top-gap", srcText));
   sCard.appendChild(el("p", "muted-text top-gap", `Clause: ${item.lpa_clause_ref}`));
   srcHost.appendChild(sCard);
@@ -1124,13 +1124,11 @@ function renderLedgerRunsTable(query = "") {
           updateRailBadges();
           switchView("exceptionsView");
         });
-        const verBtn = el("button", "mini-action", "Verify Hash");
+        const verBtn = el("button", "mini-action", "Check totals");
         verBtn.type = "button";
         verBtn.addEventListener("click", async () => {
           const res = await apiFetch(`/api/runs/${encodeURIComponent(r.run_id)}/verify-manifest`, { method: "POST" });
-          const exp = String(res.expected_sha256 || "").slice(0, 12);
-          const act = String(res.actual_sha256 || "").slice(0, 12);
-          toast(`Manifest ${res.status} (${exp} vs ${act})`);
+          toast(res.covers ? `Checksum ${res.intact ? "matches" : "does not match"}. It covers ${res.covers}.` : "No terms were stored, so there is no checksum to compare.");
         });
         acts.appendChild(openBtn);
         acts.appendChild(verBtn);
@@ -1186,7 +1184,7 @@ async function loadSettingsView() {
   [
     ["Engine Version", data.version],
     ["Storage Mode", data.deployment_mode],
-    ["Local Only (0 LLM Math)", String(data.local_only)],
+    ["AI provider", data.llm_provider],
     ["State Store", data.sqlite_path],
   ].forEach(([k, v]) => {
     const row = el("div", "mini-stat-row top-gap");
@@ -1206,9 +1204,8 @@ async function openOfflineProofModal() {
   [
     ["Engine Version", data.engine_version],
     ["Storage Mode", data.deployment_mode],
-    ["Local-Only Residency", String(data.local_only)],
-    ["LLM Provider", `${data.llm_provider} (zero LLM ledger math)`],
-    ["Outbound Requests", String(data.outbound_network_requests)],
+    ["AI provider", data.llm_provider],
+    ["Network", data.network_check],
     ["CSP Policy", data.csp_policy],
   ].forEach(([k, v]) => {
     const r = el("div", "mini-stat-row top-gap");
@@ -1475,7 +1472,7 @@ function init() {
     await apiFetch("/api/control/signoff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ run_id: activeReport.run_id, item_id: brk.item_id, fund_id: activeReport.fund_id, status: "APPROVED", preparer: prep, reviewer: rev, note: "4-eyes signoff" }),
+      body: JSON.stringify({ run_id: activeReport.run_id, item_id: brk.item_id, fund_id: activeReport.fund_id, status: "APPROVED", preparer: prep, reviewer: rev, note: "Names typed by the user, not authenticated" }),
     });
     await loadAuditLedger();
     renderSelectedTriageDetail(brk);

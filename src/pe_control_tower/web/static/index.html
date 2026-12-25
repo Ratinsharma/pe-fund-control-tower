@@ -58,9 +58,9 @@
       </nav>
 
       <div class="rail-foot">
-        <button id="offlineProofBtn" class="local-badge-btn" type="button" title="Verify offline / zero-egress architecture">
+        <button id="offlineProofBtn" class="local-badge-btn" type="button" title="Where your data is kept">
           <span class="pulse-ring"></span>
-          <span>100% Local · 0 LLM Math</span>
+          <span>Runs on this computer</span>
         </button>
         <div class="rail-version mono muted-text">v0.6.0 · MIT Open Core</div>
       </div>
@@ -121,8 +121,8 @@
             <div class="panel-card">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">SEC Enforcement Benchmarks</h2>
-                  <p class="panel-sub">Run public SEC fee-and-offset cases to inspect pure-Decimal recalculation &amp; Excel workpapers.</p>
+                  <h2 class="panel-title">Examples based on SEC cases</h2>
+                  <p class="panel-sub">Invented funds and amounts that copy the type of error in each case. Not the firms' own data.</p>
                 </div>
               </div>
               <div id="benchmarkStack" class="benchmark-stack top-gap"></div>
@@ -286,9 +286,9 @@
                 <div class="panel-head">
                   <span class="section-eyebrow">Step-by-Step Pure-Decimal Lineage &amp; Day-Count What-If</span>
                   <div class="inline-controls no-print">
-                    <input id="ctrlPreparerInput" type="text" value="Analyst_1" placeholder="Preparer ID" aria-label="Preparer ID" />
-                    <input id="ctrlReviewerInput" type="text" value="LP_Analyst_2" placeholder="Reviewer ID" aria-label="Reviewer ID" />
-                    <button id="signoffActiveBreakBtn" class="btn btn-primary btn-sm" type="button">Sign Off (4-Eyes)</button>
+                    <input id="ctrlPreparerInput" type="text" placeholder="Prepared by" aria-label="Preparer ID" />
+                    <input id="ctrlReviewerInput" type="text" placeholder="Reviewed by" aria-label="Reviewer ID" />
+                    <button id="signoffActiveBreakBtn" class="btn btn-primary btn-sm" type="button">Record sign-off</button>
                   </div>
                 </div>
                 <div id="centerProofDetail" class="top-gap"></div>
@@ -343,7 +343,7 @@
           <div class="page-head">
             <div>
               <h1 class="page-title">Funds &amp; Audit Ledger</h1>
-              <p class="page-sub">Manage saved funds, edit LPA terms &amp; partner rosters, and inspect tamper-evident verification runs.</p>
+              <p class="page-sub">Manage saved funds, edit LPA terms &amp; partner rosters, and open past verification runs.</p>
             </div>
             <div class="inline-controls">
               <button id="fundsOpenNewBtn" class="btn btn-primary btn-sm" type="button">+ New Fund (Guided Setup)</button>
@@ -457,20 +457,21 @@
               <div class="panel-head">
                 <div>
                   <h3 class="panel-title">Stored Fee Verification Runs (.pecheck)</h3>
-                  <p class="panel-sub">Tamper-evident SHA-256 run manifests, maker-checker exception sign-offs, and portable `.pecheck` backup.</p>
+                  <p class="panel-sub">Past runs, recorded sign-offs and backup. The checksum covers terms and summary totals, not individual lines.</p>
                 </div>
                 <div class="inline-controls">
                   <input id="ledgerSearchInput" type="text" placeholder="Filter by Run ID, Fund, or Period..." aria-label="Filter runs" />
                   <button id="exportWorkspaceBtn" class="btn btn-secondary btn-sm" type="button">Export Workspace (.json)</button>
                   <label class="btn btn-secondary btn-sm" for="importWorkspaceInput">Import Workspace</label>
                   <input id="importWorkspaceInput" type="file" accept=".json" class="hidden" />
-                  <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Procurement Pack (.zip)</a>
+                  <a class="btn btn-primary btn-sm" href="/api/procurement/bundle.zip">Data handling notes (.zip)</a>
                 </div>
               </div>
               <div id="ledgerRunsTable" class="table-wrap top-gap"></div>
 
               <div class="sub-block top-gap">
-                <h3 class="panel-title">Four-Eyes Exception Sign-Off Register</h3>
+                <h3 class="panel-title">Recorded sign-offs</h3>
+                <p class="panel-sub">Names are typed in, not checked. Caliper has no login, so this does not prove that two people approved.</p>
                 <div id="controlSignoffsTable" class="table-wrap top-gap"></div>
               </div>
 
@@ -484,7 +485,7 @@
 
         <footer class="workspace-footer">
           <span><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied fee terms. MIT Open Source, provided as is without warranty.</span>
-          <span class="mono muted-text">Caliper v0.6.0 · 28-Digit Decimal · Pure Offline Engine</span>
+          <span class="mono muted-text">Caliper v0.6.0 · known calculation errors, see README</span>
         </footer>
       </main>
     </div>
@@ -550,13 +551,13 @@
     </div>
   </aside>
 
-  <!-- Offline / Zero-Egress Proof Modal -->
-  <div id="offlineModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-label="Local-Only Architecture Proof">
+  <!-- Where your data is kept -->
+  <div id="offlineModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-label="Where your data is kept">
     <div class="cmd-card offline-card">
       <div class="drawer-head">
         <div>
-          <h3 class="drawer-title">Local-Only &amp; Zero-Egress Verification</h3>
-          <p class="drawer-sub">Live runtime telemetry from this instance</p>
+          <h3 class="drawer-title">Where your data is kept</h3>
+          <p class="drawer-sub">Settings of this copy of Caliper</p>
         </div>
         <button id="offlineCloseBtn" class="icon-btn" type="button" aria-label="Close modal"><span data-icon="close"></span></button>
       </div>

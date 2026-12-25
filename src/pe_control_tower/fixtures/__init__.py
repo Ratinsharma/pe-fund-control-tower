@@ -1,4 +1,4 @@
-"""Public SEC enforcement test fixtures (TZP 2025, Insight 2023, EIC 2022)."""
+"""Invented examples of the fee errors described in three public SEC cases."""
 
 from pe_control_tower.fixtures.sec_cases import (
     SEC_CASE_IDS,

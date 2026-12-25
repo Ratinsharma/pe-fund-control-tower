@@ -1,4 +1,8 @@
-"""Cryptographic RunManifest & fail-closed file hashing."""
+"""Run checksums and fail-closed file hashing.
+
+The checksum covers the terms and five summary totals. It does not cover individual
+lines and it is not signed, so it catches accidental changes to those fields only.
+"""
 
 from __future__ import annotations
 
@@ -31,7 +35,7 @@ def sha256_file(path: Path) -> str:
 
 
 class RunManifest(BaseModel):
-    """Immutable provenance record for every verification or close run."""
+    """Provenance record for a verification or close run."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -89,7 +93,7 @@ def verify_report_manifest(
     report_payload: dict[str, Any],
     input_files: list[Path] | None = None,
 ) -> dict[str, Any]:
-    """Recompute RunManifest SHA-256 over stored terms + report summary to detect tampering."""
+    """Recompute the checksum over the stored terms and summary totals and compare it."""
     file_hashes: dict[str, str] = {}
     for f in input_files or []:
         file_hashes[f.name] = sha256_file(f)
@@ -121,6 +125,7 @@ def verify_report_manifest(
     return {
         "status": "VERIFIED_INTACT" if intact else "TAMPERED",
         "intact": intact,
+        "covers": "the terms and five summary totals, not individual lines",
         "expected_sha256": expected_sha,
         "actual_sha256": actual_sha,
         "verified_at_utc": datetime.now(timezone.utc).isoformat(),

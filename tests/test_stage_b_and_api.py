@@ -79,7 +79,7 @@ def test_micro_tools_and_procurement_zip(tmp_path: Path):
     zip_path = build_procurement_zip(tmp_path / "proc.zip")
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
-        assert "01_Local_Only_Architecture_Attestation.md" in names
+        assert "01_How_Data_Is_Handled.md" in names
         assert "02_CWE1236_and_No_Float_AST_Evidence.md" in names
 
 

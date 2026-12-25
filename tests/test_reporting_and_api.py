@@ -54,7 +54,7 @@ def test_fastapi_workpaper_and_ilpa_end_to_end(tmp_path: Path):
         assert lp01_pdf.exists()
         doc = fitz.open(str(lp01_pdf))
         assert len(doc) >= 1
-        assert "CalPERS Alternative Investments" in doc[0].get_text("text")
+        assert "Sample Public Retirement Fund" in doc[0].get_text("text")
 
         # Stress slider & hallucination endpoints
         r_stress = client.get("/api/waterfall/stress?nav_multiplier=1.20")

@@ -1,4 +1,4 @@
-"""Wild admin notice validation (Citco, SS&C EU, Alter Domus GBP, Juniper PDF) & 6-tool MCP tests."""
+"""Invented administrator layouts (wide USD, EU CSV, GBP, single-investor PDF) & 6-tool MCP tests."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def test_wild_admin_cases_end_to_end_and_live_excel(tmp_path: Path):
         assert rep.total_abs_material_variance == case.expected_abs_variance, case.case_id
         assert rep.missing_partner_ids == [], case.case_id
 
-        if case.case_id == "CITCO_BUYOUT_IV":
+        if case.case_id == "SAMPLE_WIDE_USD":
             assert rep.material_variance_by_category == {
                 "MANAGEMENT_FEE": Decimal("42000.00"),
                 "FEE_OFFSET": Decimal("-42000.00"),
@@ -105,14 +105,14 @@ def test_total_prefix_partner_not_dropped_and_duplicate_name_fails_closed(tmp_pa
     csv_p = tmp_path / "total_energies.csv"
     csv_p.write_text(
         "Investor Name,Commitment Amount,Net Management Fee\n"
-        "TotalEnergies Pension,50000000.00,250000.00\n"
+        "TotalSample Pension,50000000.00,250000.00\n"
         "Total All Partners,50000000.00,250000.00\n"
         "Note 1: Trailing footnote,0.00,0.00\n",
         encoding="utf-8",
     )
     imp = import_notice_file(csv_p)
     assert len(imp.items) == 1
-    assert imp.items[0].partner_id == "TotalEnergies Pension"
+    assert imp.items[0].partner_id == "TotalSample Pension"
     assert imp.subtotal_tied is True
 
     # Duplicate normalized partner_name must fail closed to AMBIGUOUS_MATCH
@@ -130,7 +130,7 @@ def test_total_prefix_partner_not_dropped_and_duplicate_name_fails_closed(tmp_pa
     assert BlockingFlag.AMBIGUOUS_MATCH in rep.items[0].blocking_flags
 
 
-def test_api_upload_wild_citco_and_ssc_eu(tmp_path: Path):
+def test_api_upload_wide_usd_and_eu_csv(tmp_path: Path):
     cases = {c.case_id: p for c, p in generate_wild_admin_cases(tmp_path / "wild")}
     cfg = Settings(
         project_root=Path.cwd(),
@@ -143,26 +143,26 @@ def test_api_upload_wild_citco_and_ssc_eu(tmp_path: Path):
     try:
         client = TestClient(app)
 
-        citco_bytes = cases["CITCO_BUYOUT_IV"].read_bytes()
-        r_citco = client.post(
+        usd_bytes = cases["SAMPLE_WIDE_USD"].read_bytes()
+        r_usd = client.post(
             "/api/workbook/explore-upload",
-            files={"file": (cases["CITCO_BUYOUT_IV"].name, citco_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={"file": (cases["SAMPLE_WIDE_USD"].name, usd_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         )
-        assert r_citco.status_code == 200
-        body = r_citco.json()
+        assert r_usd.status_code == 200
+        body = r_usd.json()
         assert body["profile"]["suggested_mapping"].get("reported_amount") is None
         assert body["profile"]["suggested_mapping"]["net_fee"] == "Net Management Fee"
         assert body["import"]["subtotal_tied"] is True
         assert body["import"]["sheet_used"] == "Fee_Allocation_Schedule"
         assert body["import"]["header_row_used"] == 5
 
-        ssc_bytes = cases["SSC_EUROPA_EU"].read_bytes()
-        r_ssc = client.post(
+        eur_bytes = cases["SAMPLE_EU_CSV"].read_bytes()
+        r_eur = client.post(
             "/api/workbook/explore-upload",
-            files={"file": (cases["SSC_EUROPA_EU"].name, ssc_bytes, "text/csv")},
+            files={"file": (cases["SAMPLE_EU_CSV"].name, eur_bytes, "text/csv")},
         )
-        assert r_ssc.status_code == 200
-        s_body = r_ssc.json()
+        assert r_eur.status_code == 200
+        s_body = r_eur.json()
         assert s_body["import"]["detected_locale"] == "EU"
         assert s_body["import"]["subtotal_tied"] is True
         assert len(s_body["import"]["items"]) == 3
@@ -170,7 +170,7 @@ def test_api_upload_wild_citco_and_ssc_eu(tmp_path: Path):
         app.dependency_overrides.clear()
 
 
-def test_mcp_six_tools_register_wild_citco_and_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_mcp_six_tools_register_sample_and_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ws = tmp_path / "workspace"
     ws.mkdir()
     monkeypatch.setenv("CALIPER_WORKSPACE_DIR", str(ws))
@@ -188,10 +188,10 @@ def test_mcp_six_tools_register_wild_citco_and_idempotency(tmp_path: Path, monke
         resolve_sandboxed_path("../../escape.xlsx", ws)
 
     cases = generate_wild_admin_cases(ws / "inbox")
-    citco_case, citco_path = cases[0]
-    rel_notice = f"inbox/{citco_path.name}"
+    usd_case, usd_path = cases[0]
+    rel_notice = f"inbox/{usd_path.name}"
 
-    reg = register_fund_terms(citco_case.term_sheet.model_dump(mode="json"))
+    reg = register_fund_terms(usd_case.term_sheet.model_dump(mode="json"))
     assert reg["saved"] is True
     assert reg["fund_id"] == "NORTHSTAR-IV"
 
@@ -268,26 +268,26 @@ def test_controller_signoff_tieout_cli_and_mcp_tool(tmp_path: Path, monkeypatch:
         assert res.mismatch_count == 0
 
     # 2. MCP tool #7 + sandbox traversal rejection
-    citco_case, citco_path = cases[0]
-    register_fund_terms(citco_case.term_sheet.model_dump(mode="json"))
+    usd_case, usd_path = cases[0]
+    register_fund_terms(usd_case.term_sheet.model_dump(mode="json"))
     mcp_res = tieout_against_controller_sheet(
         "NORTHSTAR-IV",
-        f"inbox/{citco_path.name}",
-        "inbox/CITCO_BUYOUT_IV_controller_signoff.csv",
+        f"inbox/{usd_path.name}",
+        "inbox/SAMPLE_WIDE_USD_controller_signoff.csv",
     )
     assert mcp_res["status"] == "TIED_TO_PENNY"
     assert mcp_res["total_abs_material_variance"] == "84000.00"
     with pytest.raises(PermissionError):
-        tieout_against_controller_sheet("NORTHSTAR-IV", f"inbox/{citco_path.name}", "../outside.csv")
+        tieout_against_controller_sheet("NORTHSTAR-IV", f"inbox/{usd_path.name}", "../outside.csv")
 
     # 3. CLI pilot-tieout returns 0 on match, 2 on $100 mismatch
-    terms_json = tmp_path / "citco_terms.json"
-    terms_json.write_text(citco_case.term_sheet.model_dump_json(), encoding="utf-8")
-    good_signoff = ws / "inbox" / "CITCO_BUYOUT_IV_controller_signoff.csv"
+    terms_json = tmp_path / "sample_terms.json"
+    terms_json.write_text(usd_case.term_sheet.model_dump_json(), encoding="utf-8")
+    good_signoff = ws / "inbox" / "SAMPLE_WIDE_USD_controller_signoff.csv"
     rc_ok = fee_check_main([
         "pilot-tieout",
         "--terms", str(terms_json),
-        "--notice", str(citco_path),
+        "--notice", str(usd_path),
         "--signoff", str(good_signoff),
         "--out-dir", str(tmp_path / "cli_out"),
     ])
@@ -301,7 +301,7 @@ def test_controller_signoff_tieout_cli_and_mcp_tool(tmp_path: Path, monkeypatch:
     rc_bad = fee_check_main([
         "pilot-tieout",
         "--terms", str(terms_json),
-        "--notice", str(citco_path),
+        "--notice", str(usd_path),
         "--signoff", str(bad_signoff),
         "--out-dir", str(tmp_path / "cli_out"),
     ])

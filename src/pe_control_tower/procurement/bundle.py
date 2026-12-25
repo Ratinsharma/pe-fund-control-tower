@@ -1,4 +1,4 @@
-"""Generate a self-serve Procurement-in-a-Box ZIP for IT/vendor-risk review."""
+"""Notes on how the software handles data, as a ZIP."""
 
 from __future__ import annotations
 
@@ -10,16 +10,25 @@ from pe_control_tower import __version__
 
 
 def build_procurement_zip(out_zip_path: Path, sample_manifest: dict | None = None) -> Path:
-    """Create a downloadable Procurement-in-a-Box ZIP with architecture & security attestations."""
+    """Create a ZIP describing how the software handles data. It is not an attestation."""
     out = Path(out_zip_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    arch_md = f"""# Local-Only Architecture Attestation (pe-fund-control-tower v{__version__})
+    arch_md = f"""# How Caliper handles data (pe-fund-control-tower v{__version__})
 
-- **Execution Model**: 100% local-first on the user's workstation or private VPC.
-- **Data Residency**: Zero client financial documents, LP names, or fee figures are uploaded to external servers.
-- **AI Isolation**: `LLM_PROVIDER` defaults to `"none"`. Optional AI rule synthesis strips all digits before generating AST templates.
-- **Deterministic Core**: All monetary math uses `decimal.Decimal` (zero `float` enforced by AST CI tests).
+Written by the project itself. No outside party has reviewed it.
+
+- **Where it runs**: on the user's own computer, for one person at a time.
+- **Where data goes**: nowhere else. The source contains no network client, and the test suite fails if the app opens a connection to another computer.
+- **AI**: none is called.
+- **Arithmetic**: money uses `decimal.Decimal`. A test fails if `float` appears in `core/`.
+
+## What it does not have
+
+- No login, user accounts or access control. Anyone who can reach the port can use it.
+- No encryption of the local database file.
+- No proof that two people approved an exception. Names are typed in.
+- Known calculation errors, listed in `tests/test_known_defects.py`.
 """
 
     cwe_md = """# CWE-1236 & No-Float AST Security Controls
@@ -42,13 +51,13 @@ This software does not provide an audit, attestation, certification, or legal op
             "engine_version": __version__,
             "rule_version": "LPA-v1.0",
             "perspective": "GP_PRE_RELEASE",
-            "note": "Every run emits a cryptographic SHA-256 RunManifest.",
+            "note": "Each run stores a SHA-256 checksum of its terms and five summary totals.",
         },
         indent=2,
     )
 
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("01_Local_Only_Architecture_Attestation.md", arch_md)
+        zf.writestr("01_How_Data_Is_Handled.md", arch_md)
         zf.writestr("02_CWE1236_and_No_Float_AST_Evidence.md", cwe_md)
         zf.writestr("03_Non_Reliance_Terms_of_Use.md", terms_md)
         zf.writestr("04_Sample_RunManifest.json", manifest_json)
