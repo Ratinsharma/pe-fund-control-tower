@@ -47,3 +47,4 @@ export {
   ZERO,
   type Rat,
 } from "./rational.ts";
+export { CAUSE_NOT_IDENTIFIED, describeCauses } from "./causes.ts";

@@ -109,10 +109,19 @@ class DisclosureRequestItem(BaseModel):
     reason: str
 
 
+def _drop_unproven_label(data: object) -> object:
+    """Reports saved before causes were tested carry a guessed label. Drop it, do not keep it."""
+    if isinstance(data, dict) and "sec_pattern_tag" in data:
+        return {k: v for k, v in data.items() if k != "sec_pattern_tag"}
+    return data
+
+
 class FeeVerificationItem(BaseModel):
     """Single-item verification result with strict epistemic coverage & variance bucket."""
 
     model_config = ConfigDict(extra="forbid")
+
+    _drop_old_label = model_validator(mode="before")(_drop_unproven_label)
 
     item_id: str
     partner_id: str
@@ -127,7 +136,7 @@ class FeeVerificationItem(BaseModel):
     lpa_clause_ref: str = ""
     explanation: str = ""
     source_ref: SourceCellRef | None = None
-    sec_pattern_tag: str | None = None
+    cause_code: str | None = None
     calculation_proof: CalculationProof | None = None
     # 1 counts the line, 0 leaves it out, -1 subtracts a credit.
     counts_in_total: Decimal = Decimal("1")
@@ -138,10 +147,12 @@ class AuditInquiryLetter(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    _drop_old_label = model_validator(mode="before")(_drop_unproven_label)
+
     inquiry_id: str
     subject: str
     partner_id: str
-    sec_pattern_tag: str | None = None
+    cause_code: str | None = None
     dollar_impact: Decimal
     lpa_clause_ref: str
     body_markdown: str

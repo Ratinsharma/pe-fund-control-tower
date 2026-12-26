@@ -380,6 +380,16 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
       reason: "Net invested capital is not modelled separately from invested capital.",
     });
   }
+  if (
+    activeBases.has("INVESTED_CAPITAL") &&
+    !deals.some((d) => cmpRat(d.lpaBasisAmount, ZERO) > 0)
+  ) {
+    issues.push({
+      field: "portfolio_fee_items.lpa_basis_amount",
+      value: "",
+      reason: "Invested capital is missing. This period's fee is charged on it, so the fee is not known.",
+    });
+  }
   if (activeBases.has("NAV")) {
     issues.push({
       field: "fee_basis_post_step_down",
