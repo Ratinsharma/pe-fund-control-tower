@@ -46,6 +46,8 @@ export interface BillVersion {
   savedBy: string;
   fileName: string;
   totalReported: string;
+  /** Which terms version (period) this bill was loaded against. Absent on older files. */
+  termsVersion?: number;
   items: NoticeLineItemInput[];
 }
 

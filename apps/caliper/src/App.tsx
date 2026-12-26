@@ -7,6 +7,7 @@ import {
   type NoticeVerificationReport,
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
+import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { startNextPeriod } from "./nextPeriod.ts";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
@@ -268,6 +269,7 @@ export function App() {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [historyTerms, setHistoryTerms] = useState<number | null>(null);
   const [historyBill, setHistoryBill] = useState<number | null>(null);
+  const [compareBillVer, setCompareBillVer] = useState<number | null>(null);
 
   const terms: TermsVersion = ws.termsVersions.find((v) => v.version === ws.activeTermsVersion) ?? ws.termsVersions[0]!;
   const bill: BillVersion | null = ws.billVersions.find((v) => v.version === ws.activeBillVersion) ?? null;
@@ -416,6 +418,7 @@ export function App() {
       savedBy: who,
       fileName,
       totalReported: res.totalCents ?? "0.00",
+      termsVersion: ws.activeTermsVersion,
       items: res.items,
     };
     await act(
@@ -1108,6 +1111,61 @@ export function App() {
                       </table>
                     </div>
                   </section>
+                  {bill && (() => {
+                    const priors = eligiblePriorBills(ws.billVersions, ws.activeTermsVersion, bill.version);
+                    if (priors.length === 0) return null;
+                    const chosen =
+                      priors.find((b) => b.version === compareBillVer) ?? priors[0]!;
+                    const compRows = compareBills(chosen, bill, report);
+                    return (
+                      <section className="card stack">
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <h2 style={{ margin: 0 }}>Compare with an earlier bill</h2>
+                          <label className="field" style={{ minWidth: 220 }}>
+                            <span className="field-label">Compare with</span>
+                            <select
+                              value={chosen.version}
+                              onChange={(e) => setCompareBillVer(Number(e.target.value))}
+                            >
+                              {priors.map((p) => (
+                                <option key={p.version} value={p.version}>
+                                  Bill v{p.version} ({p.fileName})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="table-wrap">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Line</th>
+                                <th className="num">First bill</th>
+                                <th className="num">New bill</th>
+                                <th className="num">Change</th>
+                                <th className="num">Difference remaining</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {compRows.map((row) => (
+                                <tr key={row.key}>
+                                  <td>
+                                    {row.label}
+                                    {row.status === "ADDED" && <span className="tag plain" style={{ marginLeft: 6 }}>Added</span>}
+                                    {row.status === "REMOVED" && <span className="tag plain" style={{ marginLeft: 6 }}>Removed</span>}
+                                  </td>
+                                  <td className="num">{row.oldAmount !== null ? fmt(row.oldAmount) : "—"}</td>
+                                  <td className="num">{row.newAmount !== null ? fmt(row.newAmount) : "—"}</td>
+                                  <td className="num">{row.change !== null ? fmt(row.change) : "Not certain"}</td>
+                                  <td className="num">{row.remainingDifference !== null ? fmt(row.remainingDifference) : "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </section>
+                    );
+                  })()}
                   {adminMessage && chainOk && (
                     <section className="card stack">
                       <div className="row" style={{ justifyContent: "space-between" }}>
