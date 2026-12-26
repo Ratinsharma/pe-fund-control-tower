@@ -12,6 +12,19 @@ import {
   type StepDownTrigger,
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv } from "./csv.ts";
+import { parseBillWorkbook, parseInvestorsWorkbook } from "./xlsxImport.ts";
+import {
+  generatePkceSession,
+  verifyIdTokenLocally,
+  type IdentityProvider,
+  type VerifiedIdentityClaim,
+} from "./identity.ts";
+import {
+  buildRfc3161Request,
+  checkReceiptMatchesImprint,
+  downloadBinaryFile,
+  type TimestampAnchor,
+} from "./timestamping.ts";
 import {
   appendLogEntry,
   downloadWorkspaceFile,
@@ -130,6 +143,13 @@ export function App() {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [historyTermsView, setHistoryTermsView] = useState<number | null>(null);
   const [historyBillView, setHistoryBillView] = useState<number | null>(null);
+  const [verifiedClaim, setVerifiedClaim] = useState<VerifiedIdentityClaim | null>(null);
+  const [ssoProvider, setSsoProvider] = useState<IdentityProvider>("ENTRA_ID");
+  const [ssoClientId, setSsoClientId] = useState("");
+  const [ssoIssuer, setSsoIssuer] = useState("");
+  const [ssoJwt, setSsoJwt] = useState("");
+  const [ssoJwks, setSsoJwks] = useState("");
+  const [tsAnchor, setTsAnchor] = useState<TimestampAnchor | null>(null);
 
   const activeTermsVer: TermsVersion =
     ws.termsVersions.find((v) => v.version === ws.activeTermsVersion) ?? ws.termsVersions[0]!;
@@ -333,6 +353,140 @@ export function App() {
       }),
     );
     setBannerMsg(`Loaded ${parsed.items.length} investor(s) from CSV.`);
+  }
+
+  async function handleInvestorsFile(file: File) {
+    if (/\.(xlsx|xls)$/i.test(file.name)) {
+      setErrorMsg(null);
+      const parsed = parseInvestorsWorkbook(await file.arrayBuffer());
+      if (!parsed.ok) {
+        setErrorMsg(parsed.error.message);
+        return;
+      }
+      await mutateWithLog(
+        "LOAD_INVESTORS_XLSX",
+        `${activeTermsVer.terms.partners?.length ?? 0} investors`,
+        `${parsed.items.length} investors (${file.name}, sheet ${parsed.sheetName ?? "1"})`,
+        (prev) => ({
+          ...prev,
+          termsVersions: prev.termsVersions.map((tv) =>
+            tv.version === prev.activeTermsVersion
+              ? { ...tv, terms: { ...tv.terms, partners: parsed.items } }
+              : tv,
+          ),
+        }),
+      );
+      setBannerMsg(`Loaded ${parsed.items.length} investor(s) from ${file.name} (sheet "${parsed.sheetName ?? ""}").`);
+      return;
+    }
+    await handleInvestorsCsv(await file.text());
+  }
+
+  async function handleBillFile(file: File) {
+    if (/\.(xlsx|xls)$/i.test(file.name)) {
+      setErrorMsg(null);
+      if (isSigned) {
+        setErrorMsg("This quarter is signed. Reopen it from History & Versions before loading a new bill.");
+        return;
+      }
+      const parsed = parseBillWorkbook(await file.arrayBuffer());
+      if (!parsed.ok) {
+        setErrorMsg(parsed.error.message);
+        return;
+      }
+      const nextVer = ws.billVersions.length > 0 ? Math.max(...ws.billVersions.map((b) => b.version)) + 1 : 1;
+      const bill: BillVersion = {
+        version: nextVer,
+        savedAt: new Date().toISOString(),
+        savedBy: actor,
+        fileName: `${file.name} (${parsed.sheetName ?? "Sheet1"})`,
+        totalReported: parsed.totalCents ?? "0.00",
+        items: parsed.items,
+      };
+      await mutateWithLog(
+        "LOAD_BILL_XLSX",
+        ws.activeBillVersion ? `v${ws.activeBillVersion}` : "none",
+        `v${nextVer} (${bill.fileName}, ${parsed.items.length} lines, total ${bill.totalReported})`,
+        (prev) => ({
+          ...prev,
+          activeBillVersion: nextVer,
+          billVersions: [...prev.billVersions, bill],
+        }),
+      );
+      setBannerMsg(`Loaded bill v${nextVer} from ${bill.fileName} (${parsed.items.length} line(s), total ${fmtMoney(activeTermsVer.terms.currency ?? "USD", bill.totalReported)}).`);
+      setView("results");
+      return;
+    }
+    await handleBillCsv(await file.text(), file.name);
+  }
+
+  async function exportTimestampRequest() {
+    setErrorMsg(null);
+    if (ws.log.length === 0) {
+      setErrorMsg("No log entries yet to timestamp.");
+      return;
+    }
+    const tip = ws.log[ws.log.length - 1]!;
+    const { tsqBytes, anchor } = await buildRfc3161Request(tip.hash, tip.seq);
+    setTsAnchor(anchor);
+    downloadBinaryFile(tsqBytes, `${activeTermsVer.terms.fund_id}-seq${tip.seq}.tsq`);
+    setBannerMsg(`Exported RFC 3161 request (.tsq) containing only the 32-byte SHA-256 fingerprint of log entry #${tip.seq}.`);
+  }
+
+  async function importTimestampReceipt(file: File) {
+    setErrorMsg(null);
+    if (!tsAnchor) {
+      setErrorMsg("Export a .tsq timestamp request first before importing a .tsr receipt.");
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const check = await checkReceiptMatchesImprint(bytes, tsAnchor.imprintSha256Hex);
+    if (!check.matches) {
+      setErrorMsg(`Receipt ${file.name} does NOT match log entry #${tsAnchor.seq} fingerprint (${tsAnchor.imprintSha256Hex.slice(0, 12)}…).`);
+      return;
+    }
+    const updated: TimestampAnchor = {
+      ...tsAnchor,
+      receiptFileName: file.name,
+      receiptSha256Hex: check.receiptSha256Hex,
+      verifiedMatch: true,
+    };
+    setTsAnchor(updated);
+    await mutateWithLog(
+      "ATTACH_TIMESTAMP_RECEIPT",
+      `seq #${tsAnchor.seq}: unanchored`,
+      `seq #${tsAnchor.seq}: ${file.name} (sha256 ${check.receiptSha256Hex.slice(0, 12)}…)`,
+      (prev) => prev,
+    );
+    setBannerMsg(`Receipt ${file.name} matches log entry #${tsAnchor.seq} SHA-256 imprint.`);
+  }
+
+  async function verifyLocalSsoToken() {
+    setErrorMsg(null);
+    const res = await verifyIdTokenLocally(ssoJwt, ssoJwks, {
+      provider: ssoProvider,
+      clientId: ssoClientId,
+      issuer: ssoIssuer,
+    });
+    if (!res.ok) {
+      setVerifiedClaim(null);
+      setErrorMsg(`Identity verification failed: ${res.reason}`);
+      return;
+    }
+    setVerifiedClaim(res.claim);
+    setActor(res.claim.name || res.claim.email);
+    await mutateWithLog(
+      "VERIFY_SSO_IDENTITY",
+      "NOT_VERIFIED",
+      `${res.claim.provider}: ${res.claim.email || res.claim.sub}`,
+      (prev) => prev,
+    );
+    setBannerMsg(`Verified identity locally via RS256: ${res.claim.email || res.claim.sub}.`);
+  }
+
+  async function preparePkceChallenge() {
+    const pkce = await generatePkceSession();
+    setBannerMsg(`Generated local PKCE S256 challenge (${pkce.challenge.slice(0, 16)}…) with nonce (${pkce.nonce.slice(0, 12)}…). Use your registered owner IdP page to obtain an ID token.`);
   }
 
   async function handleBillCsv(text: string, fileName: string) {
@@ -555,7 +709,7 @@ export function App() {
 
         <div className="rail-meta">
           <div>
-            <strong>Identity:</strong> not verified
+            <strong>Identity:</strong> {verifiedClaim ? `verified (${verifiedClaim.email || verifiedClaim.sub})` : "not verified"}
           </div>
           <div>
             <strong>Mode:</strong> Local browser only
@@ -608,8 +762,12 @@ export function App() {
         </div>
 
         <div className="stack">
-          <div className="banner warn">
-            <strong>Identity: not verified.</strong> Typed names are recorded locally in the append-only log, not proven by SSO. Fund data never leaves this computer.
+          <div className={`banner ${verifiedClaim ? "ok" : "warn"}`}>
+            {verifiedClaim ? (
+              <><strong>Identity verified locally:</strong> {verifiedClaim.email || verifiedClaim.sub} ({verifiedClaim.provider}, RS256 signature verified against pinned JWKS). Fund data never leaves this computer.</>
+            ) : (
+              <><strong>Identity: not verified.</strong> Typed names are recorded locally in the append-only log, not proven by SSO. Fund data never leaves this computer.</>
+            )}
           </div>
 
           {!chainCheck.ok && (
@@ -851,14 +1009,14 @@ export function App() {
                 </p>
                 <div className="row" style={{ marginBottom: 10 }}>
                   <label className="btn">
-                    Upload Investors CSV
+                    Upload Investors (CSV / Excel)
                     <input
                       type="file"
-                      accept=".csv,text/csv"
+                      accept=".csv,text/csv,.xlsx,.xls"
                       style={{ display: "none" }}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
-                        if (f) await handleInvestorsCsv(await f.text());
+                        if (f) await handleInvestorsFile(f);
                         e.currentTarget.value = "";
                       }}
                     />
@@ -904,20 +1062,20 @@ export function App() {
 
           {view === "bill" && (
             <div className="card stack">
-              <h2>Load administrator fee bill (CSV)</h2>
+              <h2>Load administrator fee bill (CSV / Excel)</h2>
               <p className="muted small">
-                Required columns: <span className="mono">partner_id,reported_amount</span>. Optional: <span className="mono">item_id,partner_name,category,deal_id,description</span>. If a <span className="mono">TOTAL</span> row is present, the entire file is rejected unless all rows add up exactly to it.
+                Required columns: <span className="mono">partner_id,reported_amount</span>. Optional: <span className="mono">item_id,partner_name,category,deal_id,description</span>. Accepts <span className="mono">.csv</span>, <span className="mono">.xlsx</span>, and <span className="mono">.xls</span>. If a <span className="mono">TOTAL</span> row is present, the entire file is rejected unless all rows add up exactly to it.
               </p>
               <div className="row">
                 <label className="btn primary">
-                  Upload Bill CSV
+                  Upload Bill (CSV / Excel)
                   <input
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".csv,text/csv,.xlsx,.xls"
                     style={{ display: "none" }}
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
-                      if (f) await handleBillCsv(await f.text(), f.name);
+                      if (f) await handleBillFile(f);
                       e.currentTarget.value = "";
                     }}
                   />
@@ -1131,6 +1289,77 @@ export function App() {
                     </div>
                   );
                 })()}
+              </div>
+
+              <div className="card stack">
+                <h2>RFC 3161 Log Timestamping (fingerprint only)</h2>
+                <p className="small muted">
+                  Exports a binary <span className="mono">.tsq</span> request containing only the 32-byte SHA-256 fingerprint of the latest log entry hash. Zero fund data leaves this computer.
+                </p>
+                <div className="row">
+                  <button className="btn" disabled={ws.log.length === 0} onClick={() => void exportTimestampRequest()}>
+                    Export .tsq Request
+                  </button>
+                  <label className="btn" style={{ cursor: tsAnchor ? "pointer" : "not-allowed", opacity: tsAnchor ? 1 : 0.6 }}>
+                    Import .tsr Receipt
+                    <input
+                      type="file"
+                      accept=".tsr,.der,application/timestamp-reply"
+                      style={{ display: "none" }}
+                      disabled={!tsAnchor}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) await importTimestampReceipt(f);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+                {tsAnchor && (
+                  <div className="step-box small">
+                    <strong>Entry #{tsAnchor.seq}</strong> · imprint <span className="mono">{tsAnchor.imprintSha256Hex.slice(0, 20)}…</span> · {tsAnchor.verifiedMatch ? `Receipt matched (${tsAnchor.receiptFileName})` : "Awaiting .tsr receipt"}
+                  </div>
+                )}
+              </div>
+
+              <div className="card stack">
+                <h2>Local SSO Identity Check (Stage 4, offline JWKS)</h2>
+                <p className="small muted">
+                  Verifies an RS256 ID token locally against a pinned JWKS JSON snapshot using Web Crypto. Zero network calls are made by this app.
+                </p>
+                <div className="term-grid">
+                  <div className="field">
+                    <label>Provider</label>
+                    <select value={ssoProvider} onChange={(e) => setSsoProvider(e.target.value as IdentityProvider)}>
+                      <option value="ENTRA_ID">Microsoft Entra ID</option>
+                      <option value="GOOGLE_WORKSPACE">Google Workspace</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Owner Client ID (audience)</label>
+                    <input value={ssoClientId} placeholder="app-client-id" onChange={(e) => setSsoClientId(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>Expected Issuer</label>
+                    <input value={ssoIssuer} placeholder="issuer claim" onChange={(e) => setSsoIssuer(e.target.value)} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>ID Token (JWT)</label>
+                  <textarea value={ssoJwt} placeholder="eyJ..." onChange={(e) => setSsoJwt(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Pinned JWKS JSON</label>
+                  <textarea value={ssoJwks} placeholder='{"keys":[...]}' onChange={(e) => setSsoJwks(e.target.value)} />
+                </div>
+                <div className="row">
+                  <button className="btn" onClick={() => void preparePkceChallenge()}>
+                    Generate PKCE Challenge
+                  </button>
+                  <button className="btn primary" disabled={!ssoJwt.trim() || !ssoJwks.trim()} onClick={() => void verifyLocalSsoToken()}>
+                    Verify ID Token Locally
+                  </button>
+                </div>
               </div>
 
               <div className="card">
