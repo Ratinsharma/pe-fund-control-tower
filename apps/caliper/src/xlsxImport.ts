@@ -1,20 +1,29 @@
 /**
  * Browser-side Excel (.xlsx / .xls) importer backed by SheetJS (`xlsx`).
- * Converts the chosen worksheet to RFC-4180 CSV text and delegates to the
- * strict exact-cent parsers in `./csv.ts` so TOTAL-row checks and exact BigInt
- * rounding are guaranteed identical to CSV uploads.
+ * Uses dynamic `import("xlsx")` so the spreadsheet library is code-split into
+ * its own chunk and only loaded when the controller opens an Excel file.
+ * Delegates parsed CSV text to `./csv.ts` so exact-cent BigInt rounding and
+ * TOTAL-row rejection remain identical to CSV uploads.
  */
 
-import * as XLSX from "xlsx";
 import { parseBillCsv, parseInvestorsCsv, type CsvResult } from "./csv.ts";
 import type { NoticeLineItemInput, PartnerFeeOverrideInput } from "@caliper/engine";
 
-export function listWorkbookSheets(buffer: ArrayBuffer): string[] {
+async function loadXlsx() {
+  return import("xlsx");
+}
+
+export async function listWorkbookSheets(buffer: ArrayBuffer): Promise<string[]> {
+  const XLSX = await loadXlsx();
   const wb = XLSX.read(buffer, { type: "array", raw: true });
   return [...wb.SheetNames];
 }
 
-export function sheetToCsvText(buffer: ArrayBuffer, sheetName?: string): { sheetName: string; csv: string } {
+export async function sheetToCsvText(
+  buffer: ArrayBuffer,
+  sheetName?: string,
+): Promise<{ sheetName: string; csv: string }> {
+  const XLSX = await loadXlsx();
   const wb = XLSX.read(buffer, { type: "array", raw: true });
   const target = sheetName && wb.SheetNames.includes(sheetName) ? sheetName : wb.SheetNames[0];
   if (!target) {
@@ -28,12 +37,12 @@ export function sheetToCsvText(buffer: ArrayBuffer, sheetName?: string): { sheet
   return { sheetName: target, csv };
 }
 
-export function parseInvestorsWorkbook(
+export async function parseInvestorsWorkbook(
   buffer: ArrayBuffer,
   sheetName?: string,
-): CsvResult<PartnerFeeOverrideInput> & { sheetName?: string } {
+): Promise<CsvResult<PartnerFeeOverrideInput> & { sheetName?: string }> {
   try {
-    const { sheetName: used, csv } = sheetToCsvText(buffer, sheetName);
+    const { sheetName: used, csv } = await sheetToCsvText(buffer, sheetName);
     const res = parseInvestorsCsv(csv);
     return { ...res, sheetName: used };
   } catch (err) {
@@ -47,12 +56,12 @@ export function parseInvestorsWorkbook(
   }
 }
 
-export function parseBillWorkbook(
+export async function parseBillWorkbook(
   buffer: ArrayBuffer,
   sheetName?: string,
-): CsvResult<NoticeLineItemInput> & { sheetName?: string } {
+): Promise<CsvResult<NoticeLineItemInput> & { sheetName?: string }> {
   try {
-    const { sheetName: used, csv } = sheetToCsvText(buffer, sheetName);
+    const { sheetName: used, csv } = await sheetToCsvText(buffer, sheetName);
     const res = parseBillCsv(csv);
     return { ...res, sheetName: used };
   } catch (err) {

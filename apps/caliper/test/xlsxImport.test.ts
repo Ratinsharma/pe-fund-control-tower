@@ -6,17 +6,16 @@ function makeWorkbookBuffer(rows: unknown[][], sheetName = "Notice"): ArrayBuffe
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet(rows);
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  const out = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
-  return out;
+  return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }
 
 describe("Excel (.xlsx) importer", () => {
-  test("imports investors workbook with exact cents", () => {
+  test("imports investors workbook with exact cents", async () => {
     const buf = makeWorkbookBuffer([
       ["partner_id", "partner_name", "commitment_usd", "fee_discount_pct"],
       ["LP-02", "Harbor Pension", 100000000, 0.05],
     ]);
-    const res = parseInvestorsWorkbook(buf);
+    const res = await parseInvestorsWorkbook(buf);
     expect(res.ok).toBe(true);
     expect(res.sheetName).toBe("Notice");
     if (res.ok) {
@@ -26,14 +25,14 @@ describe("Excel (.xlsx) importer", () => {
     }
   });
 
-  test("rejects entire bill workbook when rows do not sum to TOTAL row", () => {
+  test("rejects entire bill workbook when rows do not sum to TOTAL row", async () => {
     const buf = makeWorkbookBuffer([
       ["item_id", "partner_id", "category", "reported_amount"],
       ["L-1", "LP-01", "MANAGEMENT_FEE", "200000.00"],
       ["L-2", "LP-02", "MANAGEMENT_FEE", "304109.59"],
       ["TOTAL", "TOTAL", "MANAGEMENT_FEE", "504109.60"],
     ]);
-    const res = parseBillWorkbook(buf);
+    const res = await parseBillWorkbook(buf);
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.error.row).toBe(4);
