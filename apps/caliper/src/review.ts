@@ -8,6 +8,7 @@ import {
   type FeeTermSheetInput,
   type NoticeVerificationItem,
   type NoticeVerificationReport,
+  type PeriodFeeResult,
 } from "@caliper/engine";
 import { preparePeriod, type Problem } from "./facts.ts";
 import { currentDecision, type BillVersion, type FundWorkspaceFile, type TermsVersion } from "./ledger.ts";
@@ -42,6 +43,8 @@ export interface Review {
   unconfirmed: TermKey[];
   /** Null unless every input is known, confirmed and modelled. */
   report: NoticeVerificationReport | null;
+  /** Expected fee calculation when all terms are confirmed and no problems remain. */
+  expected: PeriodFeeResult | null;
 }
 
 export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): Review {
@@ -58,7 +61,7 @@ export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): R
         "This bill includes a late-investor catch-up line, but you did not answer Yes to the late-investor question.",
     });
   }
-  if (problems.length > 0) return { problems, unconfirmed, report: null };
+  if (problems.length > 0) return { problems, unconfirmed, report: null, expected: null };
   try {
     const calc = computePeriodFees(terms);
     if (calc.status === "NOT_MODELLED") {
@@ -66,14 +69,21 @@ export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): R
         problems: calc.notModelled.map((n) => ({ id: n.field, message: n.reason })),
         unconfirmed,
         report: null,
+        expected: null,
       };
     }
+    const expected = unconfirmed.length === 0 ? calc : null;
     const report =
       bill && bill.items.length > 0 && unconfirmed.length === 0 ? verifyFeeNotice(terms, bill.items) : null;
-    return { problems, unconfirmed, report };
+    return { problems, unconfirmed, report, expected };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { problems: [{ id: "terms", message: `Cannot calculate: ${message}.` }], unconfirmed, report: null };
+    return {
+      problems: [{ id: "terms", message: `Cannot calculate: ${message}.` }],
+      unconfirmed,
+      report: null,
+      expected: null,
+    };
   }
 }
 

@@ -262,6 +262,7 @@ export function App() {
   const [billText, setBillText] = useState("");
   const [investorText, setInvestorText] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedExpectedId, setSelectedExpectedId] = useState<string | null>(null);
   const [decisionNote, setDecisionNote] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [historyTerms, setHistoryTerms] = useState<number | null>(null);
@@ -958,6 +959,52 @@ export function App() {
             <>
               <Problems messages={stops} />
               {!bill && <div className="banner">No bill is loaded yet.</div>}
+              {!report && review.expected && (
+                <section className="card">
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+                    <h2>Expected fee, no bill checked</h2>
+                    <span className="tag plain">Cannot be signed off without a bill</span>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Investor</th>
+                          <th className="num">Expected fee</th>
+                          <th className="num">Credit used</th>
+                          <th className="num">Credit left over</th>
+                          <th className="num">Waiver</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {review.expected.partners.map((p) => (
+                          <tr key={p.partnerId}>
+                            <td className="mono">{p.partnerId}</td>
+                            <td className="num">{fmt(p.netFee)}</td>
+                            <td className="num">{fmt(p.appliedOffset)}</td>
+                            <td className="num">{fmt(p.carryforwardOut)}</td>
+                            <td className="num">{fmt(p.waiverApplied)}</td>
+                            <td className="num">
+                              <button className="btn" onClick={() => setSelectedExpectedId(p.partnerId)}>
+                                Working
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        <tr>
+                          <td><strong>Total</strong></td>
+                          <td className="num"><strong>{fmt(review.expected.totalNetFee)}</strong></td>
+                          <td className="num"><strong>{fmt(review.expected.totalAppliedOffset)}</strong></td>
+                          <td className="num"><strong>{fmt(review.expected.totalCarryforwardOut)}</strong></td>
+                          <td className="num"><strong>{fmt(review.expected.totalWaiverApplied)}</strong></td>
+                          <td></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
               {report && (
                 <>
                   <section className="card">
@@ -1158,6 +1205,35 @@ export function App() {
         </div>
       </main>
 
+      {selectedExpectedId && review.expected && (() => {
+        const p = review.expected.partners.find((x) => x.partnerId === selectedExpectedId);
+        if (!p) return null;
+        return (
+          <div className="drawer-backdrop" onClick={() => setSelectedExpectedId(null)}>
+            <div className="drawer" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h2>{p.partnerId}: expected fee working</h2>
+                <button className="btn" autoFocus onClick={() => setSelectedExpectedId(null)}>
+                  Close
+                </button>
+              </div>
+              <p className="small muted">Expected fee, no bill checked. {p.clauseRef}</p>
+              <div className="stack">
+                {p.working.map((step, i) => (
+                  <div className="step-box" key={i}>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <strong>{step.outputField}</strong>
+                      <strong>{step.result}</strong>
+                    </div>
+                    <div className="small muted">{step.operation}</div>
+                    <div className="small mono">{JSON.stringify(step.inputs)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {selected && (
         <div className="drawer-backdrop" onClick={() => setSelectedId(null)}>
           <div className="drawer" role="dialog" aria-modal="true" aria-label={`${selected.partnerId} working`} onClick={(e) => e.stopPropagation()}>
