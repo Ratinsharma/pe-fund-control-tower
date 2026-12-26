@@ -123,7 +123,9 @@ describe("missing invested capital", () => {
     expect(res.status).toBe("NOT_MODELLED");
     expect(res.partners).toEqual([]);
     expect(res.notModelled[0]!.reason).toContain("Invested capital is missing");
-    expect(check(terms, "82191.78").report.status).toBe("DISAGREEMENTS_FOUND");
+    const { report, item } = check(terms, "82191.78");
+    expect(report.status).toBe("NOT_EVALUATED");
+    expect(item).toMatchObject({ expectedAmount: null, variance: null, partnerWorking: null });
   });
 
   test("does not matter while the fee is on commitments", () => {

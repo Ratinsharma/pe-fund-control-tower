@@ -78,6 +78,8 @@ def build_fee_exception_excel(
         if report.items
         else report.total_expected
     )
+    if report.items and all(it.expected_amount is None for it in report.items):
+        signed_expected = "Not known"
     summary_rows = [
         ("Items Checked", f"=COUNTA('2_Item_Exceptions'!A2:A{last_item_row})" if report.items else 0),
         ("VERIFIED_FULL", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"VERIFIED_FULL\")" if report.items else 0),

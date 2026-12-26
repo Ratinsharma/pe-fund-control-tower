@@ -164,3 +164,43 @@ describe("terms that would give a silent wrong answer", () => {
     expect(periodLabel("2026-12-31", "2026-07-01")).toBe("Period dates not valid");
   });
 });
+
+describe("known answers from the review, entered the way a user would", () => {
+  const PARTNER = [{ partner_id: "LP-01", commitment_usd: "100000000" }];
+  const stepped = {
+    ...TERMS,
+    fee_basis_pre_step_down: "COMMITTED_CAPITAL",
+    fee_basis_post_step_down: "INVESTED_CAPITAL",
+    annual_fee_rate_post: "0.02",
+    step_down_trigger: "INVESTMENT_PERIOD_END",
+    partners: PARTNER,
+  } as FeeTermSheetInput;
+  const deal = (cost: string, patch: Partial<InvestmentRow> = {}) => ({ ...DEAL, purchaseDate: "2010-01-01", cost, ...patch });
+
+  test("after the investment period", () => {
+    const terms = { ...TERMS, period_start: "2026-10-01", period_end: "2026-12-31", annual_fee_rate_pre: "0.015" };
+    expect(fee(facts({ investments: [deal("60000000")] }), terms)).toBe("226849.32");
+  });
+
+  test("written-off investment left in", () => {
+    const terms = { ...TERMS, period_start: "2014-07-01", period_end: "2014-12-31" };
+    const off = deal("3410000", { security: "B", writtenDown: "3410000", writtenDownDate: "2014-06-30" });
+    expect(fee(facts({ investments: [deal("100000000"), off] }), terms)).toBe("1008219.18");
+  });
+
+  test("step-down missed", () => {
+    const terms = { ...stepped, period_start: "2020-01-01", period_end: "2020-03-31", step_down_date: "2020-01-15" };
+    expect(fee(facts({ investments: [deal("60000000")] }), terms)).toBe("332054.79");
+  });
+
+  test("offset missed", () => {
+    const terms = {
+      ...TERMS,
+      period_start: "2026-04-01",
+      period_end: "2026-06-30",
+      fee_basis_pre_step_down: "COMMITTED_CAPITAL",
+    } as FeeTermSheetInput;
+    const income = { ...INCOME, creditDate: "2026-05-15", amount: "100000" };
+    expect(fee(facts({ offsetAnswer: "YES", companyFees: [income] }), terms)).toBe("398630.14");
+  });
+});

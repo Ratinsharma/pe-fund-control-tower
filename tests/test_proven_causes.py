@@ -2,8 +2,12 @@
 
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+
+from openpyxl import load_workbook
 
 from pe_control_tower.core.fee_verifier import verify_fee_notice
+from pe_control_tower.reporting.exception_report import build_fee_exception_excel
 from pe_control_tower.schemas.fee_terms import (
     FeeTermSheet,
     PartnerFeeOverride,
@@ -70,6 +74,18 @@ def test_missing_invested_capital_is_never_verified() -> None:
     report = _check(_terms(portfolio_fee_items=[]), "82191.78")
     assert report.verification_status != VerificationStatus.VERIFIED
     assert any("Invested capital is missing" in w for w in report.warnings)
+    item = report.items[0]
+    assert (item.expected_amount, item.variance, item.calculation_proof) == (None, None, None)
+    assert "Not known" in item.explanation
+    assert report.audit_inquiry_letters == []
+
+
+def test_missing_invested_capital_gives_no_figure_in_excel(tmp_path: Path) -> None:
+    terms = _terms(portfolio_fee_items=[])
+    path = build_fee_exception_excel(_check(terms, "504109.59"), tmp_path / "out.xlsx")
+    book = load_workbook(path)
+    rows = {r[0]: r[1] for r in book["1_Executive_Summary"].iter_rows(values_only=True) if r[0]}
+    assert rows["Total Expected (USD)"] == "Not known"
 
 
 def test_guessed_label_in_old_reports_is_dropped() -> None:
@@ -77,3 +93,28 @@ def test_guessed_label_in_old_reports_is_dropped() -> None:
     saved.pop("cause_code")
     saved["sec_pattern_tag"] = "SEC_INSIGHT_2023_SECURITY_LEVEL_BASIS"
     assert FeeVerificationItem.model_validate(saved).cause_code is None
+
+
+def test_what_if_table_shows_no_figure_without_invested_capital() -> None:
+    from fastapi.testclient import TestClient
+
+    from pe_control_tower.web.app import app
+
+    terms = _terms(portfolio_fee_items=[])
+    line = _check(terms, "504109.59").items[0]
+    body = {
+        "term_sheet": terms.model_dump(mode="json"),
+        "notice_items": [
+            {
+                "item_id": line.item_id,
+                "partner_id": line.partner_id,
+                "category": line.category.value,
+                "reported_amount": "504109.59",
+            }
+        ],
+    }
+    response = TestClient(app).post("/api/fees/what-if-convention", json=body)
+    assert response.status_code == 200
+    rows = response.json()["conventions"]
+    assert rows
+    assert all(r["total_expected"] is None and r["total_material_variance"] is None for r in rows)

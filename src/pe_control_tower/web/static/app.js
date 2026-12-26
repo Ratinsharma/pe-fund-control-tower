@@ -619,7 +619,9 @@ function renderExceptionsWorkbench() {
       ? `${fmtMoney(r.total_abs_material_variance, curr)} gross (${fmtMoney(r.total_material_variance, curr)} net)`
       : fmtMoney(r.total_material_variance, curr);
   document.getElementById("statReported").textContent = fmtMoney(r.total_reported, curr);
-  document.getElementById("statExpected").textContent = fmtMoney(r.total_expected, curr);
+  const nothingChecked = (r.items || []).length > 0 && r.items.every((it) => it.expected_amount == null);
+  document.getElementById("statExpected").textContent = nothingChecked ? "Not known" : fmtMoney(r.total_expected, curr);
+  if (nothingChecked) document.getElementById("spotlightVariance").textContent = "Not known";
   const uncheckedLines = (r.items || []).filter(
     (it) => it.expected_amount == null || it.coverage_status === "NOT_EVALUATED"
   );
@@ -818,8 +820,8 @@ async function renderSelectedTriageDetail(item) {
           ["Convention", { label: "LPA Expected", num: true }, { label: "Variance", num: true }],
           (wi.conventions || []).map((s) => [
             el("span", "mono", s.convention),
-            numCell(fmtMoney(s.total_expected, curr)),
-            numCell(fmtMoney(s.total_material_variance, curr)),
+            numCell(s.total_expected === null ? "Not known" : fmtMoney(s.total_expected, curr)),
+            numCell(s.total_material_variance === null ? "Not known" : fmtMoney(s.total_material_variance, curr)),
           ])
         )
       );

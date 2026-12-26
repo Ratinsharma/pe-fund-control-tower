@@ -118,6 +118,38 @@ def _offsettable_amount(item: PortfolioCompanyFeeInput, terms: FeeTermSheet) -> 
     return None
 
 
+def _invested_capital_missing(terms: FeeTermSheet) -> bool:
+    """True when this period's fee is charged on invested capital and none was given."""
+    return FeeBasisType.INVESTED_CAPITAL in _active_fee_bases(terms) and not any(
+        item.lpa_basis_amount > ZERO for item in terms.portfolio_fee_items
+    )
+
+
+def _without_fee_figures(items: list[FeeVerificationItem]) -> list[FeeVerificationItem]:
+    """Remove every expected fee and offset. A missing input is not a zero."""
+    kept: list[FeeVerificationItem] = []
+    for item in items:
+        fee_line = item.category in (ItemCategory.MANAGEMENT_FEE, ItemCategory.FEE_OFFSET)
+        if not fee_line or BlockingFlag.AMBIGUOUS_MATCH in item.blocking_flags:
+            kept.append(item)
+        elif not item.item_id.startswith("MISSING-OFFSET-"):
+            kept.append(
+                item.model_copy(
+                    update={
+                        "expected_amount": None,
+                        "variance": None,
+                        "abs_variance": None,
+                        "coverage_status": CoverageStatus.NOT_EVALUATED,
+                        "variance_bucket": VarianceBucket.UNVERIFIED,
+                        "cause_code": None,
+                        "calculation_proof": None,
+                        "explanation": "Not known: invested capital is missing. This period's fee is charged on it.",
+                    }
+                )
+            )
+    return kept
+
+
 def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
     """Warn when a setting leaves the result short of a full check."""
     warnings: list[str] = []
@@ -141,9 +173,7 @@ def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
         warnings.append(
             "Net invested capital is not modelled separately from invested capital. Result is not verified."
         )
-    if FeeBasisType.INVESTED_CAPITAL in active and not any(
-        item.lpa_basis_amount > ZERO for item in terms.portfolio_fee_items
-    ):
+    if _invested_capital_missing(terms):
         warnings.append(
             "Invested capital is missing. This period's fee is charged on it, so the fee is not known. Result is not verified."
         )
@@ -1290,6 +1320,9 @@ def verify_fee_notice(
                     calculation_proof=proofs.get(pid),
                 )
             )
+
+    if _invested_capital_missing(terms):
+        prelim_items = _without_fee_figures(prelim_items)
 
     # Diplomatic, relationship-safe LP-to-GP Audit Inquiry Memoranda (NEVER include internal SEC_* tags)
     letters: list[AuditInquiryLetter] = []

@@ -185,6 +185,30 @@ function computeUnfundedCents(
   return raw;
 }
 
+/** Removes every expected fee and offset. A missing input is not a zero. */
+function withoutFeeFigures(items: NoticeVerificationItem[]): NoticeVerificationItem[] {
+  const reason = "Not known: invested capital is missing. This period's fee is charged on it.";
+  return items
+    .filter((it) => !it.itemId.startsWith("MISSING-OFFSET-"))
+    .map((it) => {
+      const feeLine = it.category === "MANAGEMENT_FEE" || it.category === "FEE_OFFSET";
+      if (!feeLine || it.blockingFlags.includes("AMBIGUOUS_MATCH")) return it;
+      return {
+        ...it,
+        expectedAmount: null,
+        variance: null,
+        absVariance: null,
+        toleranceUsed: null,
+        coverageStatus: "NOT_EVALUATED",
+        varianceBucket: "UNVERIFIED",
+        explanation: reason,
+        plainCause: reason,
+        causeCode: null,
+        partnerWorking: null,
+      };
+    });
+}
+
 /**
  * Compares administrator notice lines against calculated fees following
  * Python `verify_fee_notice`.
@@ -350,7 +374,7 @@ export function verifyFeeNotice(
       .map((h) => h.code);
   };
 
-  const prelimItems: NoticeVerificationItem[] = [];
+  let prelimItems: NoticeVerificationItem[] = [];
   const unknownPartnerSet = new Set<string>();
   let roundingCandidateSum = 0n;
 
@@ -785,6 +809,10 @@ export function verifyFeeNotice(
         partnerWorking: cp,
       });
     }
+  }
+
+  if (notModelled.some((n) => n.field === "portfolio_fee_items.lpa_basis_amount")) {
+    prelimItems = withoutFeeFigures(prelimItems);
   }
 
   // Assign countsInTotal and compute totals
