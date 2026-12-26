@@ -8,6 +8,7 @@ import {
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
+import { startNextPeriod } from "./nextPeriod.ts";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import {
   currentDecision,
@@ -425,6 +426,23 @@ export function App() {
     );
     say(`Loaded bill v${version}: ${res.items.length} line(s), total ${fmt(next.totalReported)}.`);
     setView("results");
+  }
+
+  async function handleStartNextPeriod() {
+    if (!isSigned || !chainOk) return;
+    setError(null);
+    try {
+      const next = await startNextPeriod(ws, who);
+      replace(next);
+      setSelectedId(null);
+      setSelectedExpectedId(null);
+      setHistoryTerms(null);
+      setHistoryBill(null);
+      setView("setup");
+      say("Started the next period with unused credits carried forward. The signed period stays unchanged in History.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function newTermsVersion(action: string, message: (v: number) => string) {
@@ -1015,7 +1033,12 @@ export function App() {
                       </div>
                       <div className="row">
                         {isSigned ? (
-                          <span className={`tag ${chainOk ? "plain" : "over"}`}>{chainOk ? "Signed off, name not proven" : signedLabel}</span>
+                          <>
+                            <span className={`tag ${chainOk ? "plain" : "over"}`}>{chainOk ? "Signed off, name not proven" : signedLabel}</span>
+                            <button className="btn" disabled={!chainOk} onClick={() => void handleStartNextPeriod()}>
+                              Start next period
+                            </button>
+                          </>
                         ) : (
                           <>
                             {blocker && <span className="small muted">{blocker}</span>}
@@ -1108,14 +1131,19 @@ export function App() {
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <h2>Versions</h2>
                   {isSigned && (
-                    <button
-                      className="btn"
-                      onClick={() =>
-                        void newTermsVersion("REOPEN_PERIOD", (v) => `Reopened as terms v${v}. The signed version is unchanged.`)
-                      }
-                    >
-                      Reopen as new version
-                    </button>
+                    <div className="row">
+                      <button className="btn primary" disabled={!chainOk} onClick={() => void handleStartNextPeriod()}>
+                        Start next period
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={() =>
+                          void newTermsVersion("REOPEN_PERIOD", (v) => `Reopened as terms v${v}. The signed version is unchanged.`)
+                        }
+                      >
+                        Reopen as new version
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="row">

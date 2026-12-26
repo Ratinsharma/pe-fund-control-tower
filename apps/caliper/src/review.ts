@@ -61,6 +61,12 @@ export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): R
         "This bill includes a late-investor catch-up line, but you did not answer Yes to the late-investor question.",
     });
   }
+  if (version.version > 1 && version.facts.agreementChanged === "") {
+    problems.push({
+      id: "agreement_changed",
+      message: "Not answered: has the agreement changed since the last period?",
+    });
+  }
   if (problems.length > 0) return { problems, unconfirmed, report: null, expected: null };
   try {
     const calc = computePeriodFees(terms);

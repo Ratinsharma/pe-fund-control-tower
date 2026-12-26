@@ -68,6 +68,8 @@ export interface PeriodFacts {
   waiverSharedByCommitment: YesNoNotSure;
   /** Part 1c: whether the bill includes late-investor catch-up charges. */
   lateInvestorAnswer: YesNoNotSure;
+  /** Part 3: whether the agreement changed since the last period (optional on first period). */
+  agreementChanged?: YesNoNotSure;
   investments: InvestmentRow[];
   companyFees: CompanyFeeRow[];
 }
@@ -438,6 +440,13 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     add(
       "offset",
       "The investor list brings forward an offset credit, but you answered that the agreement has no such credit.",
+    );
+  }
+
+  if (facts.agreementChanged === "YES" || facts.agreementChanged === "NOT_SURE") {
+    add(
+      "agreement_changed",
+      "The agreement may have changed since the last period. Confirm all terms again before checking.",
     );
   }
 

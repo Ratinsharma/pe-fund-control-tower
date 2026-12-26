@@ -117,6 +117,25 @@ export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: Panel
     <section className="card stack" aria-labelledby="period-questions-title">
       <h2 id="period-questions-title">Questions for this period</h2>
       <div className="term-grid">
+        {facts.agreementChanged !== undefined && (
+          <div className="term-card">
+            <label className="field">
+              <span className="field-label">Has the agreement changed since the last period?</span>
+              <select
+                value={facts.agreementChanged}
+                disabled={disabled}
+                onChange={(e) =>
+                  onChange({ agreementChanged: e.target.value as PeriodFacts["agreementChanged"] })
+                }
+              >
+                <option value="">Choose</option>
+                <option value="NO">No</option>
+                <option value="YES">Yes</option>
+                <option value="NOT_SURE">Not sure</option>
+              </select>
+            </label>
+          </div>
+        )}
         {usesInvestedCapital(terms) && (
           <div className="term-card">
             <label className="field">
