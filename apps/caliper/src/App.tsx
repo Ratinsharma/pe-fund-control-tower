@@ -14,6 +14,7 @@ import {
 import { parseBillCsv, parseInvestorsCsv } from "./csv.ts";
 import { parseBillWorkbook, parseInvestorsWorkbook } from "./xlsxImport.ts";
 import {
+  buildPkceAuthorizeUrl,
   generatePkceSession,
   verifyIdTokenLocally,
   type IdentityProvider,
@@ -144,11 +145,19 @@ export function App() {
   const [historyTermsView, setHistoryTermsView] = useState<number | null>(null);
   const [historyBillView, setHistoryBillView] = useState<number | null>(null);
   const [verifiedClaim, setVerifiedClaim] = useState<VerifiedIdentityClaim | null>(null);
-  const [ssoProvider, setSsoProvider] = useState<IdentityProvider>("ENTRA_ID");
-  const [ssoClientId, setSsoClientId] = useState("");
+  const [ssoProvider, setSsoProvider] = useState<IdentityProvider>("GOOGLE_WORKSPACE");
+  const [ssoClientId, setSsoClientId] = useState(
+    "689785814111-0848v4s7icn7r638o4vuh4gkftsavolr.apps.googleusercontent.com",
+  );
   const [ssoIssuer, setSsoIssuer] = useState("");
+  const [ssoAuthorizeEndpoint, setSsoAuthorizeEndpoint] = useState("");
+  const [ssoRedirectUri, setSsoRedirectUri] = useState(
+    () => (typeof window !== "undefined" ? `${window.location.origin}/` : ""),
+  );
+  const [ssoAuthUrl, setSsoAuthUrl] = useState("");
   const [ssoJwt, setSsoJwt] = useState("");
   const [ssoJwks, setSsoJwks] = useState("");
+  const [tsaMode, setTsaMode] = useState<"MANUAL" | "RELAY">("MANUAL");
   const [tsAnchor, setTsAnchor] = useState<TimestampAnchor | null>(null);
 
   const activeTermsVer: TermsVersion =
@@ -358,7 +367,7 @@ export function App() {
   async function handleInvestorsFile(file: File) {
     if (/\.(xlsx|xls)$/i.test(file.name)) {
       setErrorMsg(null);
-      const parsed = parseInvestorsWorkbook(await file.arrayBuffer());
+      const parsed = await parseInvestorsWorkbook(await file.arrayBuffer());
       if (!parsed.ok) {
         setErrorMsg(parsed.error.message);
         return;
@@ -389,7 +398,7 @@ export function App() {
         setErrorMsg("This quarter is signed. Reopen it from History & Versions before loading a new bill.");
         return;
       }
-      const parsed = parseBillWorkbook(await file.arrayBuffer());
+      const parsed = await parseBillWorkbook(await file.arrayBuffer());
       if (!parsed.ok) {
         setErrorMsg(parsed.error.message);
         return;
@@ -485,8 +494,30 @@ export function App() {
   }
 
   async function preparePkceChallenge() {
+    setErrorMsg(null);
     const pkce = await generatePkceSession();
-    setBannerMsg(`Generated local PKCE S256 challenge (${pkce.challenge.slice(0, 16)}…) with nonce (${pkce.nonce.slice(0, 12)}…). Use your registered owner IdP page to obtain an ID token.`);
+    if (ssoAuthorizeEndpoint.trim() && ssoClientId.trim() && ssoRedirectUri.trim()) {
+      try {
+        const url = buildPkceAuthorizeUrl(
+          {
+            provider: ssoProvider,
+            clientId: ssoClientId,
+            issuer: ssoIssuer,
+            authorizeEndpoint: ssoAuthorizeEndpoint,
+            redirectUri: ssoRedirectUri,
+          },
+          pkce,
+        );
+        setSsoAuthUrl(url);
+        setBannerMsg(`Built PKCE S256 sign-in URL for ${ssoProvider}. Open it in your separate auth window (no fund data is sent).`);
+        return;
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    setSsoAuthUrl("");
+    setBannerMsg(`Generated local PKCE S256 challenge (${pkce.challenge.slice(0, 16)}…) with nonce (${pkce.nonce.slice(0, 12)}…). Enter authorizeEndpoint, clientId, and redirectUri to build the full sign-in URL.`);
   }
 
   async function handleBillCsv(text: string, fileName: string) {
@@ -1296,6 +1327,13 @@ export function App() {
                 <p className="small muted">
                   Exports a binary <span className="mono">.tsq</span> request containing only the 32-byte SHA-256 fingerprint of the latest log entry hash. Zero fund data leaves this computer.
                 </p>
+                <div className="field" style={{ maxWidth: 320 }}>
+                  <label>Workflow mode</label>
+                  <select value={tsaMode} onChange={(e) => setTsaMode(e.target.value as "MANUAL" | "RELAY")}>
+                    <option value="MANUAL">Manual .tsq / .tsr file exchange (offline)</option>
+                    <option value="RELAY">Owner-hosted relay (submit exported .tsq externally)</option>
+                  </select>
+                </div>
                 <div className="row">
                   <button className="btn" disabled={ws.log.length === 0} onClick={() => void exportTimestampRequest()}>
                     Export .tsq Request
@@ -1343,7 +1381,18 @@ export function App() {
                     <label>Expected Issuer</label>
                     <input value={ssoIssuer} placeholder="issuer claim" onChange={(e) => setSsoIssuer(e.target.value)} />
                   </div>
+                  <div className="field">
+                    <label>Authorize Endpoint (owner-supplied)</label>
+                    <input value={ssoAuthorizeEndpoint} placeholder="Registered IdP authorize URL" onChange={(e) => setSsoAuthorizeEndpoint(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label>Redirect URI (owner-supplied)</label>
+                    <input value={ssoRedirectUri} placeholder="Registered SPA redirect URI" onChange={(e) => setSsoRedirectUri(e.target.value)} />
+                  </div>
                 </div>
+                {ssoAuthUrl && (
+                  <div className="step-box small mono">{ssoAuthUrl}</div>
+                )}
                 <div className="field">
                   <label>ID Token (JWT)</label>
                   <textarea value={ssoJwt} placeholder="eyJ..." onChange={(e) => setSsoJwt(e.target.value)} />
