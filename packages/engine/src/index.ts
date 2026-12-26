@@ -1,5 +1,14 @@
 export * from "./types.ts";
 export { computePeriodFees, computePeriodFeesForComparison, detectNotModelled } from "./feeEngine.ts";
+export {
+  verifyFeeNotice,
+  type BlockingFlag,
+  type CoverageStatus,
+  type NoticeVerificationItem,
+  type NoticeVerificationReport,
+  type VarianceBucket,
+  type VerificationStatus,
+} from "./noticeVerifier.ts";
 export { allocateCents, type Weight } from "./allocate.ts";
 export {
   cmpYmd,

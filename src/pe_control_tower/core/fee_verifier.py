@@ -19,8 +19,10 @@ from pe_control_tower.core.money import (
     ZERO,
     D,
     day_count_fraction,
+    day_count_fraction_exact,
     largest_remainder_allocate,
     q_cents,
+    q_cents_exact,
 )
 from pe_control_tower.core.rule_interpreter import (
     eval_rule_node,
@@ -391,6 +393,9 @@ def _compute_partner_fee_and_offset_pool(
     full_fraction = day_count_fraction(
         terms.period_start, terms.period_end, terms.day_count.value
     )
+    full_fraction_exact = day_count_fraction_exact(
+        terms.period_start, terms.period_end, terms.day_count.value
+    )
     csym = currency_symbol(terms.currency)
 
     for p in terms.partners:
@@ -421,8 +426,10 @@ def _compute_partner_fee_and_offset_pool(
 
         if is_split_quarter and terms.step_down_date is not None:
             f1 = day_count_fraction(terms.period_start, terms.step_down_date, terms.day_count.value)
+            f1_exact = day_count_fraction_exact(terms.period_start, terms.step_down_date, terms.day_count.value)
             post_start = date.fromordinal(terms.step_down_date.toordinal() + 1)
             f2 = day_count_fraction(post_start, terms.period_end, terms.day_count.value)
+            f2_exact = day_count_fraction_exact(post_start, terms.period_end, terms.day_count.value)
             b1 = (
                 p.commitment_usd
                 if terms.fee_basis_pre_step_down == FeeBasisType.COMMITTED_CAPITAL
@@ -433,8 +440,8 @@ def _compute_partner_fee_and_offset_pool(
                 if terms.fee_basis_post_step_down == FeeBasisType.COMMITTED_CAPITAL
                 else post_invested
             )
-            g1 = q_cents(b1 * rate_pre * f1)
-            g2 = q_cents(b2 * rate_post * f2)
+            g1 = q_cents_exact(b1, rate_pre, f1_exact)
+            g2 = q_cents_exact(b2, rate_post, f2_exact)
             gross = q_cents(g1 + g2)
             basis_used = b2
             basis_type_str = f"SPLIT ({terms.fee_basis_pre_step_down.value} -> {terms.fee_basis_post_step_down.value})"
@@ -452,7 +459,7 @@ def _compute_partner_fee_and_offset_pool(
             )
             basis_type_str = terms.fee_basis_post_step_down.value
             rate_used = rate_post
-            gross = q_cents(basis_used * rate_used * full_fraction)
+            gross = q_cents_exact(basis_used, rate_used, full_fraction_exact)
             gross_lines = [
                 _gross_line(csym, basis_used, rate_used, full_fraction, terms.day_count.value, gross)
             ]
@@ -465,7 +472,7 @@ def _compute_partner_fee_and_offset_pool(
             )
             basis_type_str = terms.fee_basis_pre_step_down.value
             rate_used = rate_pre
-            gross = q_cents(basis_used * rate_used * full_fraction)
+            gross = q_cents_exact(basis_used, rate_used, full_fraction_exact)
             gross_lines = [
                 _gross_line(csym, basis_used, rate_used, full_fraction, terms.day_count.value, gross)
             ]

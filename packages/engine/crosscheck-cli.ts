@@ -5,6 +5,7 @@
  */
 
 import { computePeriodFeesForComparison } from "./src/feeEngine.ts";
+import { verifyFeeNotice } from "./src/noticeVerifier.ts";
 import type { FeeTermSheetInput, NoticeLineItemInput } from "./src/types.ts";
 
 interface CrosscheckRequest {
@@ -43,6 +44,10 @@ async function main(): Promise<void> {
     try {
       const req = JSON.parse(trimmed) as CrosscheckRequest;
       const result = computePeriodFeesForComparison(req.terms);
+      const noticeReport =
+        req.notice && req.notice.length > 0
+          ? verifyFeeNotice(req.terms, req.notice)
+          : null;
       outChunks.push(
         JSON.stringify({
           ok: true,
@@ -71,6 +76,35 @@ async function main(): Promise<void> {
             net_fee: p.netFee,
             fee_line_gross: p.feeLineGross,
           })),
+          notice_report: noticeReport
+            ? {
+                verification_status: noticeReport.status,
+                missing_partner_ids: noticeReport.missingPartnerIds,
+                items_checked: noticeReport.itemsChecked,
+                verified_full_count: noticeReport.verifiedFullCount,
+                rounding_delta_count: noticeReport.roundingDeltaCount,
+                disagreement_count: noticeReport.disagreementCount,
+                partial_count: noticeReport.partialCount,
+                not_evaluated_count: noticeReport.notEvaluatedCount,
+                total_reported: noticeReport.totalReported,
+                total_expected: noticeReport.totalExpected,
+                total_material_variance: noticeReport.totalMaterialVariance,
+                total_abs_material_variance: noticeReport.totalAbsMaterialVariance,
+                total_rounding_delta: noticeReport.totalRoundingDelta,
+                items: noticeReport.items.map((it) => ({
+                  item_id: it.itemId,
+                  partner_id: it.partnerId,
+                  category: it.category,
+                  reported_amount: it.reportedAmount,
+                  expected_amount: it.expectedAmount,
+                  variance: it.variance,
+                  coverage_status: it.coverageStatus,
+                  variance_bucket: it.varianceBucket,
+                  sec_pattern_tag: it.secPatternTag,
+                  counts_in_total: it.countsInTotal,
+                })),
+              }
+            : null,
         }),
       );
     } catch (err) {
