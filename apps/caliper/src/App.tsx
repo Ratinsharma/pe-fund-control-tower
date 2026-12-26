@@ -7,6 +7,7 @@ import {
   type NoticeVerificationReport,
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
+import { AuditorRecord } from "./AuditorRecord.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { startNextPeriod } from "./nextPeriod.ts";
@@ -661,6 +662,7 @@ export function App() {
   const inspectedBill = ws.billVersions.find((v) => v.version === (historyBill ?? ws.activeBillVersion));
 
   return (
+    <>
     <div className="shell">
       <aside className="rail">
         <div className="brand">
@@ -711,6 +713,9 @@ export function App() {
           <div className="row">
             <button className="btn" onClick={() => void loadSample()}>
               Load sample
+            </button>
+            <button className="btn" onClick={() => window.print()}>
+              Print record
             </button>
             <button className="btn" onClick={() => void saveFile()}>
               Save fund file
@@ -1419,5 +1424,16 @@ export function App() {
         </div>
       )}
     </div>
+      <AuditorRecord
+        ws={ws}
+        terms={terms}
+        bill={bill}
+        report={report}
+        expected={review.expected}
+        chainOk={chainOk}
+        isSigned={isSigned}
+        fmt={fmt}
+      />
+    </>
   );
 }
