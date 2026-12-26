@@ -277,6 +277,7 @@ export function App() {
   const review = useMemo(() => reviewPeriod(terms, bill), [terms, bill]);
   const { report, unconfirmed } = review;
   const chainOk = chain.ok && !ws.integrityFailure;
+  const signedLabel = chainOk ? "Signed off" : "Sign-off not valid, file was changed";
   const blocker = signOffBlocker(ws, report, chainOk);
   const openLines = report ? report.items.filter((i) => needsDecision(i) && !currentDecision(ws, i)).length : 0;
   const adminMessage = useMemo(() => (report ? adminMessageFor(report) : ""), [report]);
@@ -659,7 +660,14 @@ export function App() {
         </nav>
         <div className="rail-meta">
           <Field label="Your name" hint="Typed names are recorded, not proven.">
-            <input value={actor} onFocus={() => void run(who)} onChange={(e) => setActor(e.target.value)} />
+            <input
+              value={actor}
+              onChange={(e) => {
+                // Anything typed so far belongs to the previous name.
+                void run(who);
+                setActor(e.target.value);
+              }}
+            />
           </Field>
           <div>
             <strong>Identity:</strong> not verified
@@ -679,7 +687,7 @@ export function App() {
             <h1>{terms.terms.fund_name}</h1>
             <p className="muted small">
               {terms.terms.period_label} · Terms v{ws.activeTermsVersion} · Bill{" "}
-              {ws.activeBillVersion ? `v${ws.activeBillVersion}` : "not loaded"} · {isSigned ? "Signed off" : "Draft"}
+              {ws.activeBillVersion ? `v${ws.activeBillVersion}` : "not loaded"} · {isSigned ? signedLabel : "Draft"}
               {unsaved ? " · Not saved" : ""}
             </p>
           </div>
@@ -719,7 +727,7 @@ export function App() {
                     ["Billed total", report && fmt(report.totalReported)],
                     ["Expected total", report && fmt(report.totalExpected)],
                     ["Difference", report && fmt(report.totalMaterialVariance)],
-                    ["Status", isSigned ? "Signed off" : report && REPORT_STATUS[report.status].label],
+                    ["Status", isSigned ? signedLabel : report && REPORT_STATUS[report.status].label],
                   ] as const
                 ).map(([label, value]) => (
                   <div className="kpi" key={label}>
@@ -957,7 +965,7 @@ export function App() {
                       </div>
                       <div className="row">
                         {isSigned ? (
-                          <span className="tag plain">Signed off, name not proven</span>
+                          <span className={`tag ${chainOk ? "plain" : "over"}`}>{chainOk ? "Signed off, name not proven" : signedLabel}</span>
                         ) : (
                           <>
                             {blocker && <span className="small muted">{blocker}</span>}
@@ -1027,7 +1035,7 @@ export function App() {
                       </table>
                     </div>
                   </section>
-                  {adminMessage && (
+                  {adminMessage && chainOk && (
                     <section className="card stack">
                       <div className="row" style={{ justifyContent: "space-between" }}>
                         <h2>Message to administrator</h2>
