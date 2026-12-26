@@ -145,11 +145,15 @@ export function App() {
   const [historyTermsView, setHistoryTermsView] = useState<number | null>(null);
   const [historyBillView, setHistoryBillView] = useState<number | null>(null);
   const [verifiedClaim, setVerifiedClaim] = useState<VerifiedIdentityClaim | null>(null);
-  const [ssoProvider, setSsoProvider] = useState<IdentityProvider>("ENTRA_ID");
-  const [ssoClientId, setSsoClientId] = useState("");
+  const [ssoProvider, setSsoProvider] = useState<IdentityProvider>("GOOGLE_WORKSPACE");
+  const [ssoClientId, setSsoClientId] = useState(
+    "689785814111-0848v4s7icn7r638o4vuh4gkftsavolr.apps.googleusercontent.com",
+  );
   const [ssoIssuer, setSsoIssuer] = useState("");
   const [ssoAuthorizeEndpoint, setSsoAuthorizeEndpoint] = useState("");
-  const [ssoRedirectUri, setSsoRedirectUri] = useState("");
+  const [ssoRedirectUri, setSsoRedirectUri] = useState(
+    () => (typeof window !== "undefined" ? `${window.location.origin}/` : ""),
+  );
   const [ssoAuthUrl, setSsoAuthUrl] = useState("");
   const [ssoJwt, setSsoJwt] = useState("");
   const [ssoJwks, setSsoJwks] = useState("");
