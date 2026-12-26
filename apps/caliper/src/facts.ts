@@ -443,13 +443,6 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     );
   }
 
-  if (facts.agreementChanged === "YES" || facts.agreementChanged === "NOT_SURE") {
-    add(
-      "agreement_changed",
-      "The agreement may have changed since the last period. Confirm all terms again before checking.",
-    );
-  }
-
   return {
     terms: {
       ...terms,

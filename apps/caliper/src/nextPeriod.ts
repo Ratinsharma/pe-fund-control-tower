@@ -35,10 +35,10 @@ export function nextPeriodDates(oldStart: string, oldEnd: string): { start: stri
   };
 }
 
-export async function startNextPeriod(
+export function buildNextPeriod(
   ws: FundWorkspaceFile,
   who: string,
-): Promise<FundWorkspaceFile> {
+): { nextWs: FundWorkspaceFile; oldValue: string; newValue: string } {
   const active = ws.termsVersions.find((v) => v.version === ws.activeTermsVersion);
   if (!active) throw new Error("No active terms version found.");
   const isSigned = ws.signOffs.some(
@@ -110,17 +110,22 @@ export async function startNextPeriod(
     },
   };
 
-  const nextWs: FundWorkspaceFile = {
-    ...ws,
-    activeTermsVersion: nextVersion,
-    activeBillVersion: 0,
-    termsVersions: [...ws.termsVersions, newTermsVersion],
+  return {
+    nextWs: {
+      ...ws,
+      activeTermsVersion: nextVersion,
+      activeBillVersion: 0,
+      termsVersions: [...ws.termsVersions, newTermsVersion],
+    },
+    oldValue: `${oldLabel} (v${active.version})`,
+    newValue: `${newLabel} (v${nextVersion}), credit carried ${formatCents(totalCarriedCents)}`,
   };
-  return record(
-    nextWs,
-    who,
-    "START_NEXT_PERIOD",
-    `${oldLabel} (v${active.version})`,
-    `${newLabel} (v${nextVersion}), credit carried ${formatCents(totalCarriedCents)}`,
-  );
+}
+
+export async function startNextPeriod(
+  ws: FundWorkspaceFile,
+  who: string,
+): Promise<FundWorkspaceFile> {
+  const { nextWs, oldValue, newValue } = buildNextPeriod(ws, who);
+  return record(nextWs, who, "START_NEXT_PERIOD", oldValue, newValue);
 }

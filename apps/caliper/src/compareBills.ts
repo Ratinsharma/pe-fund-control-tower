@@ -1,11 +1,11 @@
 /**
  * Part 4: Compare a corrected bill against an earlier bill from the same period.
- * Matches by (partnerId, category, deal_id), never by line number.
+ * Matches by normalized (partnerId, category, deal_id), never by line number.
  * Duplicate keys are marked "Not certain" — never guessed.
  */
 
 import { formatCents, parseDecimal, ratToCents, type NoticeVerificationReport } from "@caliper/engine";
-import type { BillVersion } from "./ledger.ts";
+import type { BillVersion, TermsVersion } from "./ledger.ts";
 
 export interface BillComparisonRow {
   key: string;
@@ -22,8 +22,16 @@ function toCents(raw: string): bigint | null {
   return r ? ratToCents(r) : null;
 }
 
+function normId(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 function lineKey(partnerId: string, category: string, dealId?: string): string {
-  return `${partnerId.trim()}\u0000${category.trim().toUpperCase()}\u0000${(dealId ?? "").trim()}`;
+  return `${normId(partnerId)}\u0000${category.trim().toUpperCase()}\u0000${normId(dealId ?? "")}`;
+}
+
+function baseKey(partnerId: string, category: string): string {
+  return `${normId(partnerId)}\u0000${category.trim().toUpperCase()}`;
 }
 
 function lineLabel(partnerId: string, category: string, dealId?: string): string {
@@ -31,19 +39,41 @@ function lineLabel(partnerId: string, category: string, dealId?: string): string
   return dealId?.trim() ? `${partnerId}, ${cat} (${dealId.trim()})` : `${partnerId}, ${cat}`;
 }
 
-/** Earlier bills belonging to the same terms version as the active bill. */
+/**
+ * Earlier bills belonging to the same period (same start/end dates via their
+ * termsVersion, or same activeTermsVersion when reopened).
+ * Bills from a different period are excluded.
+ */
 export function eligiblePriorBills(
   bills: readonly BillVersion[],
   activeTermsVersion: number,
   activeBillVersion: number,
+  termsVersions?: readonly TermsVersion[],
 ): BillVersion[] {
+  const activeTv = termsVersions?.find((tv) => tv.version === activeTermsVersion);
+  const byVer = new Map<number, TermsVersion>();
+  if (termsVersions) {
+    for (const tv of termsVersions) byVer.set(tv.version, tv);
+  }
+  const hasOnlyOnePeriod =
+    termsVersions !== undefined &&
+    new Set(termsVersions.map((tv) => `${tv.terms.period_start}|${tv.terms.period_end}`)).size <= 1;
+
   return bills
-    .filter(
-      (b) =>
-        b.version < activeBillVersion &&
-        b.termsVersion !== undefined &&
-        b.termsVersion === activeTermsVersion,
-    )
+    .filter((b) => {
+      if (b.version >= activeBillVersion) return false;
+      if (b.termsVersion === activeTermsVersion) return true;
+      if (b.termsVersion !== undefined && activeTv) {
+        const bTv = byVer.get(b.termsVersion);
+        if (!bTv) return false;
+        return (
+          bTv.terms.period_start === activeTv.terms.period_start &&
+          bTv.terms.period_end === activeTv.terms.period_end
+        );
+      }
+      if (b.termsVersion === undefined && hasOnlyOnePeriod) return true;
+      return false;
+    })
     .sort((a, b) => b.version - a.version);
 }
 
@@ -63,17 +93,30 @@ export function compareBills(
   }
   for (const item of newBill.items) {
     const k = lineKey(item.partner_id, item.category, item.deal_id);
-    labels.set(k, lineLabel(item.partner_id, item.category, item.deal_id));
+    if (!labels.has(k)) labels.set(k, lineLabel(item.partner_id, item.category, item.deal_id));
     newGroups.set(k, [...(newGroups.get(k) ?? []), item]);
   }
 
   const remainingByKey = new Map<string, string | null>();
+  const remainingByBase = new Map<string, string | null>();
+  const baseCounts = new Map<string, number>();
   if (report) {
     for (const ri of report.items) {
-      const k = lineKey(ri.partnerId, ri.category, "");
-      remainingByKey.set(k, ri.variance);
+      const itemRef = newBill.items.find((bi) => bi.item_id === ri.itemId);
+      const ek = lineKey(ri.partnerId, ri.category, itemRef?.deal_id);
+      remainingByKey.set(ek, ri.variance);
+      const bk = baseKey(ri.partnerId, ri.category);
+      baseCounts.set(bk, (baseCounts.get(bk) ?? 0) + 1);
+      remainingByBase.set(bk, ri.variance);
     }
   }
+
+  const remainingFor = (k: string, partnerId: string, category: string): string | null => {
+    if (remainingByKey.has(k)) return remainingByKey.get(k) ?? null;
+    const bk = baseKey(partnerId, category);
+    if (baseCounts.get(bk) === 1) return remainingByBase.get(bk) ?? null;
+    return null;
+  };
 
   const rows: BillComparisonRow[] = [];
   const allKeys = [...new Set([...oldGroups.keys(), ...newGroups.keys()])];
@@ -82,6 +125,7 @@ export function compareBills(
     const o = oldGroups.get(k) ?? [];
     const n = newGroups.get(k) ?? [];
     const label = labels.get(k) ?? k;
+    const refItem = n[0] ?? o[0];
 
     if (o.length > 1 || n.length > 1) {
       rows.push({
@@ -100,6 +144,7 @@ export function compareBills(
     const newItem = n[0] ?? null;
     const oldCents = oldItem ? toCents(String(oldItem.reported_amount)) : null;
     const newCents = newItem ? toCents(String(newItem.reported_amount)) : null;
+    const rem = refItem ? remainingFor(k, refItem.partner_id, refItem.category) : null;
 
     if (oldItem && newItem && oldCents !== null && newCents !== null) {
       rows.push({
@@ -109,7 +154,7 @@ export function compareBills(
         oldAmount: formatCents(oldCents),
         newAmount: formatCents(newCents),
         change: formatCents(newCents - oldCents),
-        remainingDifference: remainingByKey.get(k) ?? null,
+        remainingDifference: rem,
       });
     } else if (!oldItem && newItem && newCents !== null) {
       rows.push({
@@ -119,7 +164,7 @@ export function compareBills(
         oldAmount: null,
         newAmount: formatCents(newCents),
         change: formatCents(newCents),
-        remainingDifference: remainingByKey.get(k) ?? null,
+        remainingDifference: rem,
       });
     } else if (oldItem && !newItem && oldCents !== null) {
       rows.push({

@@ -1,6 +1,7 @@
 /**
  * Part 5: Printable auditor record using browser print + `@media print`.
  * Zero libraries. Readable in black and white. No table row cut between pages.
+ * Plain words only — no internal enum codes or invented agreement citations.
  */
 
 import type { NoticeVerificationReport, PeriodFeeResult } from "@caliper/engine";
@@ -11,7 +12,7 @@ import {
   type FundWorkspaceFile,
   type TermsVersion,
 } from "./ledger.ts";
-import { requiredTermKeys, TERM_LABELS } from "./review.ts";
+import { requiredTermKeys, TERM_LABELS, type TermKey } from "./review.ts";
 
 interface AuditorRecordProps {
   ws: FundWorkspaceFile;
@@ -22,6 +23,84 @@ interface AuditorRecordProps {
   chainOk: boolean;
   isSigned: boolean;
   fmt: (raw: string | null | undefined) => string;
+}
+
+const PLAIN_BASIS: Record<string, string> = {
+  COMMITTED_CAPITAL: "Committed capital",
+  INVESTED_CAPITAL: "Invested capital",
+  NET_INVESTED_CAPITAL: "Net invested capital",
+  NAV: "Net asset value",
+};
+
+const PLAIN_TRIGGER: Record<string, string> = {
+  NONE: "No step-down",
+  INVESTMENT_PERIOD_END: "End of investment period",
+  COMMITMENT_EXPIRY_DATE: "Commitment expiry date",
+  SUCCESSOR_FUND_CLOSE: "Successor fund close",
+};
+
+const PLAIN_DAY_COUNT: Record<string, string> = {
+  "ACT/365": "Actual days / 365",
+  "ACT/360": "Actual days / 360",
+  "ACT/ACT": "Actual days / actual year length",
+  "30/360": "30-day months / 360",
+  QUARTERLY_1_4: "One quarter (1/4 of year)",
+};
+
+const PLAIN_CATEGORY: Record<string, string> = {
+  MANAGEMENT_FEE: "Management fee",
+  FEE_OFFSET: "Fee offset credit",
+  CAPITAL_CALL: "Capital call",
+  DISTRIBUTION: "Distribution",
+  RECALLABLE_DISTRIBUTION: "Recallable distribution",
+  EQUALIZATION_PRINCIPAL: "Late-investor catch-up",
+  EQUALIZATION_INTEREST: "Late-investor catch-up interest",
+};
+
+const PLAIN_ANSWER: Record<string, string> = {
+  YES: "Yes",
+  NO: "No",
+  NOT_SURE: "Not sure",
+  DAILY: "Yes, from that day",
+  FIRST_DAY: "No, first day of the period",
+  "": "Not answered",
+};
+
+const PLAIN_STEP_FIELD: Record<string, string> = {
+  grossFeeBeforeDiscount: "Fee before discount",
+  discountAmount: "Discount",
+  grossFee: "Fee before credits",
+  currentOffsetShare: "Share of this period's credit",
+  priorCarryforwardIn: "Credit carried in",
+  appliedOffset: "Credit used",
+  carryforwardOut: "Credit left over",
+  waiverApplied: "Fee waiver",
+  trueUpAdjustment: "Prior-period adjustment",
+  netFee: "Expected fee",
+  feeLineGross: "Fee before offset",
+};
+
+const PLAIN_DECISION: Record<string, string> = {
+  ACCEPT: "Accepted as billed",
+  DISPUTE: "Disputed",
+  ASK_ADMIN: "Ask administrator",
+};
+
+function plainTermValue(key: TermKey, terms: TermsVersion): string {
+  if (key === "offset_rule") return PLAIN_ANSWER[terms.facts.offsetAnswer] ?? "Not answered";
+  const raw = String((terms.terms as unknown as Record<string, unknown>)[key] ?? "");
+  if (key === "fee_basis_pre_step_down" || key === "fee_basis_post_step_down") {
+    return PLAIN_BASIS[raw] ?? raw;
+  }
+  if (key === "step_down_trigger") return PLAIN_TRIGGER[raw] ?? raw;
+  if (key === "day_count") return PLAIN_DAY_COUNT[raw] ?? raw;
+  return raw || "—";
+}
+
+function sourceCitation(terms: TermsVersion, key: string): string {
+  const src = terms.sources[key];
+  if (!src?.document) return "No source entered";
+  return src.page ? `${src.document}, p. ${src.page}` : src.document;
 }
 
 export function AuditorRecord({
@@ -79,14 +158,10 @@ export function AuditorRecord({
           <tbody>
             {termKeys.map((key) => {
               const src = terms.sources[key];
-              const rawVal =
-                key === "offset_rule"
-                  ? terms.facts.offsetAnswer || "Not answered"
-                  : String((terms.terms as unknown as Record<string, unknown>)[key] ?? "");
               return (
                 <tr key={key}>
                   <td>{TERM_LABELS[key]}</td>
-                  <td>{rawVal || "—"}</td>
+                  <td>{plainTermValue(key, terms)}</td>
                   <td>{src?.document || "—"}</td>
                   <td>{src?.page || "—"}</td>
                   <td>{src?.confirmed ? src.confirmedBy || "Confirmed" : "Not confirmed"}</td>
@@ -94,6 +169,50 @@ export function AuditorRecord({
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="print-section">
+        <h2>Answers for this period</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Answer</th>
+            </tr>
+          </thead>
+          <tbody>
+            {terms.facts.agreementChanged !== undefined && (
+              <tr>
+                <td>Has the agreement changed since the last period?</td>
+                <td>{PLAIN_ANSWER[terms.facts.agreementChanged] ?? "Not answered"}</td>
+              </tr>
+            )}
+            <tr>
+              <td>How invested capital is measured</td>
+              <td>{PLAIN_ANSWER[terms.facts.investedTiming] ?? "Not answered"}</td>
+            </tr>
+            <tr>
+              <td>Did the manager waive any of this period's fee?</td>
+              <td>
+                {PLAIN_ANSWER[terms.facts.waiverAnswer] ?? "Not answered"}
+                {terms.facts.waiverAnswer === "YES" && terms.facts.waiverAmount
+                  ? ` (${fmt(terms.facts.waiverAmount)}, shared by commitment: ${PLAIN_ANSWER[terms.facts.waiverSharedByCommitment] ?? "Not answered"}, source: ${terms.facts.waiverDocument || "missing"}, p. ${terms.facts.waiverPage || "missing"})`
+                  : ""}
+              </td>
+            </tr>
+            <tr>
+              <td>Does this bill include a late-investor catch-up charge?</td>
+              <td>{PLAIN_ANSWER[terms.facts.lateInvestorAnswer] ?? "Not answered"}</td>
+            </tr>
+            <tr>
+              <td>Does portfolio-company income reduce the fee?</td>
+              <td>
+                {PLAIN_ANSWER[terms.facts.offsetAnswer] ?? "Not answered"}
+                {terms.facts.noIncomeThisPeriod ? " (no income this period)" : ""}
+              </td>
+            </tr>
           </tbody>
         </table>
       </section>
@@ -190,16 +309,6 @@ export function AuditorRecord({
         </section>
       )}
 
-      {terms.facts.waiverAnswer === "YES" && (
-        <section className="print-section">
-          <h2>Fee waiver</h2>
-          <p>
-            Amount: {fmt(terms.facts.waiverAmount)} · Source: {terms.facts.waiverDocument}, p.{" "}
-            {terms.facts.waiverPage} · Shared by commitment: {terms.facts.waiverSharedByCommitment}
-          </p>
-        </section>
-      )}
-
       <section className="print-section">
         <h2>{report ? "Bill check lines and working" : "Expected fee, no bill checked"}</h2>
         {report ? (
@@ -222,7 +331,7 @@ export function AuditorRecord({
                   <tbody>
                     <tr>
                       <td>{item.partnerId}</td>
-                      <td>{item.category}</td>
+                      <td>{PLAIN_CATEGORY[item.category] ?? item.category}</td>
                       <td className="num">{fmt(item.reportedAmount)}</td>
                       <td className="num">{item.expectedAmount !== null ? fmt(item.expectedAmount) : "—"}</td>
                       <td className="num">{item.variance !== null ? fmt(item.variance) : "—"}</td>
@@ -234,15 +343,27 @@ export function AuditorRecord({
                   <div className="print-working">
                     {item.partnerWorking.working.map((st, idx) => (
                       <div key={idx}>
-                        <strong>{st.outputField}</strong>: {st.operation} = <strong>{st.result}</strong>{" "}
-                        ({st.clauseRef})
+                        <strong>{PLAIN_STEP_FIELD[st.outputField] ?? st.outputField}</strong>:{" "}
+                        {st.operation} = <strong>{st.result}</strong>
+                        <div className="print-inputs">
+                          Inputs:{" "}
+                          {Object.entries(st.inputs)
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join(", ")}
+                        </div>
                       </div>
                     ))}
+                    <div className="print-inputs">
+                      Source: {sourceCitation(terms, "fee_basis_pre_step_down")}
+                      {terms.terms.step_down_trigger !== "NONE"
+                        ? `; step-down: ${sourceCitation(terms, "step_down_date")}`
+                        : ""}
+                    </div>
                   </div>
                 )}
                 {dec && (
                   <p className="print-decision">
-                    Decision: <strong>{dec.action}</strong> by {dec.decidedBy} at{" "}
+                    Decision: <strong>{PLAIN_DECISION[dec.action] ?? dec.action}</strong> by {dec.decidedBy} at{" "}
                     {dec.decidedAt.slice(0, 19)}
                     {dec.note ? ` — "${dec.note}"` : ""}
                     {dec.secondApprover

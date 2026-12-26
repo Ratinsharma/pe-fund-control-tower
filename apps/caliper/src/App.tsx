@@ -10,7 +10,7 @@ import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { AuditorRecord } from "./AuditorRecord.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
-import { startNextPeriod } from "./nextPeriod.ts";
+import { buildNextPeriod } from "./nextPeriod.ts";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import {
   currentDecision,
@@ -185,6 +185,7 @@ function sampleWorkspace(savedBy: string): FundWorkspaceFile {
         savedBy,
         fileName: "sample_q3_2026_bill.csv",
         totalReported: "504109.59",
+        termsVersion: 1,
         items: SAMPLE_BILL,
       },
     ],
@@ -307,11 +308,16 @@ export function App() {
   }, [unsaved]);
 
   useEffect(() => {
-    if (!selectedId) return;
-    const close = (e: KeyboardEvent) => e.key === "Escape" && setSelectedId(null);
+    if (!selectedId && !selectedExpectedId) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedId(null);
+        setSelectedExpectedId(null);
+      }
+    };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [selectedId]);
+  }, [selectedId, selectedExpectedId]);
 
   const who = actor.trim() || "Name not given";
 
@@ -374,7 +380,23 @@ export function App() {
 
   function updateFacts(patch: Partial<PeriodFacts>) {
     if (closed()) return;
-    edit(patchActive((tv) => ({ ...tv, facts: { ...tv.facts, ...patch } })));
+    edit(
+      patchActive((tv) => {
+        const agreementNeedsReconfirm =
+          patch.agreementChanged !== undefined &&
+          (patch.agreementChanged === "YES" || patch.agreementChanged === "NOT_SURE") &&
+          patch.agreementChanged !== tv.facts.agreementChanged;
+        const nextSources = agreementNeedsReconfirm
+          ? Object.fromEntries(
+              Object.entries(tv.sources).map(([k, s]) => [
+                k,
+                { document: s.document, page: s.page, confirmed: false },
+              ]),
+            )
+          : tv.sources;
+        return { ...tv, sources: nextSources, facts: { ...tv.facts, ...patch } };
+      }),
+    );
   }
 
   function answerOffset(answer: OffsetAnswer) {
@@ -436,14 +458,14 @@ export function App() {
     if (!isSigned || !chainOk) return;
     setError(null);
     try {
-      const next = await startNextPeriod(ws, who);
-      replace(next);
+      const { nextWs, oldValue, newValue } = buildNextPeriod(ws, who);
+      await act("START_NEXT_PERIOD", oldValue, newValue, () => nextWs);
       setSelectedId(null);
       setSelectedExpectedId(null);
       setHistoryTerms(null);
       setHistoryBill(null);
       setView("setup");
-      say("Started the next period with unused credits carried forward. The signed period stays unchanged in History.");
+      say("Started the next period with unused credits carried forward. The signed period stays unchanged in History. Remember to save the file.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -983,6 +1005,14 @@ export function App() {
 
           {view === "results" && (
             <>
+              {isSigned &&
+                (!terms.facts.investedTiming || !terms.facts.waiverAnswer || !terms.facts.lateInvestorAnswer) && (
+                  <div className="banner warn">
+                    <strong>Signed before the new questions existed.</strong> This period's sign-off stays intact
+                    {bill ? ` (bill v${bill.version}, ${fmt(bill.totalReported)})` : ""}. Its figures are not
+                    recalculated as if the new questions had been answered.
+                  </div>
+                )}
               <Problems messages={stops} />
               {!bill && <div className="banner">No bill is loaded yet.</div>}
               {!report && review.expected && (
@@ -1117,7 +1147,12 @@ export function App() {
                     </div>
                   </section>
                   {bill && (() => {
-                    const priors = eligiblePriorBills(ws.billVersions, ws.activeTermsVersion, bill.version);
+                    const priors = eligiblePriorBills(
+                      ws.billVersions,
+                      ws.activeTermsVersion,
+                      bill.version,
+                      ws.termsVersions,
+                    );
                     if (priors.length === 0) return null;
                     const chosen =
                       priors.find((b) => b.version === compareBillVer) ?? priors[0]!;
