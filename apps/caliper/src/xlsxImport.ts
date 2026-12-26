@@ -1,76 +1,19 @@
-/**
- * Browser-side Excel (.xlsx / .xls) importer backed by SheetJS (`xlsx`).
- * Uses dynamic `import("xlsx")` so the spreadsheet library is code-split into
- * its own chunk and only loaded when the controller opens an Excel file.
- * Delegates parsed CSV text to `./csv.ts` so exact-cent BigInt rounding and
- * TOTAL-row rejection remain identical to CSV uploads.
- */
+/** Reads an .xlsx sheet and hands it to the CSV parsers, so both follow the same rules. */
 
-import { parseBillCsv, parseInvestorsCsv, type CsvResult } from "./csv.ts";
-import type { NoticeLineItemInput, PartnerFeeOverrideInput } from "@caliper/engine";
+import type { CsvResult } from "./csv.ts";
+import { readXlsx, rowsToCsv } from "./xlsxReader.ts";
 
-async function loadXlsx() {
-  return import("xlsx");
-}
-
-export async function listWorkbookSheets(buffer: ArrayBuffer): Promise<string[]> {
-  const XLSX = await loadXlsx();
-  const wb = XLSX.read(buffer, { type: "array", raw: true });
-  return [...wb.SheetNames];
-}
-
-export async function sheetToCsvText(
+export async function parseWorkbook<T>(
   buffer: ArrayBuffer,
+  parse: (csv: string) => CsvResult<T>,
   sheetName?: string,
-): Promise<{ sheetName: string; csv: string }> {
-  const XLSX = await loadXlsx();
-  const wb = XLSX.read(buffer, { type: "array", raw: true });
-  const target = sheetName && wb.SheetNames.includes(sheetName) ? sheetName : wb.SheetNames[0];
-  if (!target) {
-    throw new Error("Workbook contains no sheets.");
-  }
-  const sheet = wb.Sheets[target];
-  if (!sheet) {
-    throw new Error(`Worksheet "${target}" could not be read.`);
-  }
-  const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
-  return { sheetName: target, csv };
-}
-
-export async function parseInvestorsWorkbook(
-  buffer: ArrayBuffer,
-  sheetName?: string,
-): Promise<CsvResult<PartnerFeeOverrideInput> & { sheetName?: string }> {
+): Promise<CsvResult<T> & { sheetName?: string }> {
   try {
-    const { sheetName: used, csv } = await sheetToCsvText(buffer, sheetName);
-    const res = parseInvestorsCsv(csv);
-    return { ...res, sheetName: used };
+    const sheet = await readXlsx(buffer, sheetName);
+    return { ...parse(rowsToCsv(sheet.rows)), sheetName: sheet.sheetName };
   } catch (err) {
-    return {
-      ok: false,
-      error: {
-        row: 1,
-        message: `Could not read Excel workbook: ${err instanceof Error ? err.message : String(err)}`,
-      },
-    };
-  }
-}
-
-export async function parseBillWorkbook(
-  buffer: ArrayBuffer,
-  sheetName?: string,
-): Promise<CsvResult<NoticeLineItemInput> & { sheetName?: string }> {
-  try {
-    const { sheetName: used, csv } = await sheetToCsvText(buffer, sheetName);
-    const res = parseBillCsv(csv);
-    return { ...res, sheetName: used };
-  } catch (err) {
-    return {
-      ok: false,
-      error: {
-        row: 1,
-        message: `Could not read Excel workbook: ${err instanceof Error ? err.message : String(err)}`,
-      },
-    };
+    // A damaged file makes the byte reader throw a RangeError, which means nothing to a user.
+    const reason = err instanceof RangeError ? "The file is damaged." : err instanceof Error ? err.message : String(err);
+    return { ok: false, error: { row: 1, message: `Could not read the Excel file. ${reason}` } };
   }
 }

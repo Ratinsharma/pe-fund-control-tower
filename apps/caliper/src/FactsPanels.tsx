@@ -1,0 +1,347 @@
+import { useState } from "react";
+import type { FeeTermSheetInput, PortfolioFeeType } from "@caliper/engine";
+import { parseCompanyFeesCsv, parseInvestmentsCsv, readTypedAmount, type CsvResult } from "./csv.ts";
+import {
+  companyFeeError,
+  FEE_TYPE_LABELS,
+  feesInPeriod,
+  hasNonPayingInvestors,
+  investmentError,
+  usesInvestedCapital,
+  type CompanyFeeRow,
+  type InvestmentRow,
+  type PeriodFacts,
+} from "./facts.ts";
+import { parseWorkbook } from "./xlsxImport.ts";
+
+const EMPTY_INVESTMENT: InvestmentRow = {
+  company: "",
+  security: "",
+  purchaseDate: "",
+  cost: "",
+  soldCost: "",
+  soldDate: "",
+  writtenDown: "",
+  writtenDownDate: "",
+  document: "",
+  page: "",
+};
+
+const EMPTY_FEE: CompanyFeeRow = {
+  creditDate: "",
+  company: "",
+  feeType: "MONITORING",
+  amount: "",
+  document: "",
+  page: "",
+};
+
+interface PanelProps {
+  terms: FeeTermSheetInput;
+  facts: PeriodFacts;
+  disabled: boolean;
+  fmt: (raw: string) => string;
+  onChange: (patch: Partial<PeriodFacts>) => void;
+  onImport: (patch: Partial<PeriodFacts>, what: string) => void;
+  onError: (message: string | null) => void;
+}
+
+async function readFile<T>(file: File, parse: (csv: string) => CsvResult<T>): Promise<CsvResult<T>> {
+  return /\.xlsx$/i.test(file.name) ? parseWorkbook(await file.arrayBuffer(), parse) : parse(await file.text());
+}
+
+function Text(props: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  type?: "text" | "date";
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label className="field">
+      <span className="field-label">{props.label}</span>
+      <input
+        type={props.type ?? "text"}
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
+/** Upload or paste. Used by both lists. */
+function ImportBar(props: { label: string; example: string; disabled: boolean; onText: (t: string) => void; onFile: (f: File) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <details>
+      <summary>Load from a file or paste rows</summary>
+      <div className="stack" style={{ marginTop: 10 }}>
+        <p className="small muted">
+          Loading replaces the list. Dates are written YYYY-MM-DD.
+        </p>
+        <label className="field">
+          <span className="field-label">{props.label} file (.csv or .xlsx)</span>
+          <input
+            type="file"
+            accept=".csv,text/csv,.xlsx"
+            disabled={props.disabled}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) props.onFile(f);
+              e.currentTarget.value = "";
+            }}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Or paste rows</span>
+          <textarea placeholder={props.example} value={text} disabled={props.disabled} onChange={(e) => setText(e.target.value)} />
+        </label>
+        <div>
+          <button className="btn" disabled={props.disabled || !text.trim()} onClick={() => props.onText(text)}>
+            Load pasted rows
+          </button>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImport, onError }: PanelProps) {
+  const [draft, setDraft] = useState(EMPTY_INVESTMENT);
+  const set = (patch: Partial<InvestmentRow>) => setDraft((d) => ({ ...d, ...patch }));
+
+  const accept = (res: CsvResult<InvestmentRow>, from: string) => {
+    onError(res.ok ? null : res.error.message);
+    if (res.ok) onImport({ investments: res.items }, `${res.items.length} investment(s) from ${from}`);
+  };
+  const addRow = () => {
+    const row: InvestmentRow = {
+      ...draft,
+      cost: readTypedAmount(draft.cost),
+      soldCost: readTypedAmount(draft.soldCost),
+      writtenDown: readTypedAmount(draft.writtenDown),
+    };
+    const error = investmentError(row);
+    onError(error);
+    if (error) return;
+    onChange({ investments: [...facts.investments, row] });
+    setDraft({ ...EMPTY_INVESTMENT, document: row.document });
+  };
+
+  return (
+    <section className="card stack" aria-labelledby="investments-title">
+      <div>
+        <h2 id="investments-title">Investments</h2>
+        <p className="muted small">
+          {usesInvestedCapital(terms)
+            ? "This period's fee is charged on invested capital, so these costs decide the answer."
+            : "Not used for this period: the fee is charged on commitments."}{" "}
+          The purchase day counts. From the day of a sale or write-down, the lower amount is used. Enter a write-down only if the agreement lowers the fee for it.
+        </p>
+      </div>
+
+      {hasNonPayingInvestors(terms) && (
+        <label className="field" style={{ maxWidth: 460 }}>
+          <span className="field-label">Do these costs include the share of investors who pay no fee?</span>
+          <select
+            value={facts.costIncludesNonPaying}
+            disabled={disabled}
+            onChange={(e) => onChange({ costIncludesNonPaying: e.target.value as PeriodFacts["costIncludesNonPaying"] })}
+          >
+            <option value="">Choose</option>
+            <option value="YES">Yes, they are the whole fund's costs</option>
+            <option value="NO">No, only the share of investors who pay</option>
+          </select>
+        </label>
+      )}
+
+      {facts.investments.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Security</th>
+                <th>Bought</th>
+                <th className="num">Cost</th>
+                <th className="num">Cost of part sold</th>
+                <th className="num">Written down</th>
+                <th>Source</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {facts.investments.map((r, i) => (
+                <tr key={i}>
+                  <td>{r.company}</td>
+                  <td>{r.security}</td>
+                  <td>{r.purchaseDate}</td>
+                  <td className="num">{fmt(r.cost)}</td>
+                  <td className="num">
+                    {r.soldDate ? fmt(r.soldCost) : "None"}
+                    {r.soldDate && <div className="small muted">{r.soldDate}</div>}
+                  </td>
+                  <td className="num">
+                    {r.writtenDownDate ? fmt(r.writtenDown) : "None"}
+                    {r.writtenDownDate && <div className="small muted">{r.writtenDownDate}</div>}
+                  </td>
+                  <td>
+                    {r.document}, p. {r.page}
+                  </td>
+                  <td className="num">
+                    <button
+                      className="btn"
+                      disabled={disabled}
+                      aria-label={`Remove ${r.company} ${r.security}`}
+                      onClick={() => onChange({ investments: facts.investments.filter((_, j) => j !== i) })}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="entry-grid">
+        <Text label="Company" value={draft.company} disabled={disabled} onChange={(v) => set({ company: v })} />
+        <Text label="Security (optional)" value={draft.security} disabled={disabled} onChange={(v) => set({ security: v })} />
+        <Text label="Purchase date" type="date" value={draft.purchaseDate} disabled={disabled} onChange={(v) => set({ purchaseDate: v })} />
+        <Text label="Cost" value={draft.cost} disabled={disabled} onChange={(v) => set({ cost: v })} />
+        <Text label="Cost of part sold" value={draft.soldCost} disabled={disabled} onChange={(v) => set({ soldCost: v })} />
+        <Text label="Sale date" type="date" value={draft.soldDate} disabled={disabled} onChange={(v) => set({ soldDate: v })} />
+        <Text label="Amount written down" value={draft.writtenDown} disabled={disabled} onChange={(v) => set({ writtenDown: v })} />
+        <Text label="Write-down date" type="date" value={draft.writtenDownDate} disabled={disabled} onChange={(v) => set({ writtenDownDate: v })} />
+        <Text label="Document" value={draft.document} disabled={disabled} onChange={(v) => set({ document: v })} />
+        <Text label="Page" value={draft.page} disabled={disabled} onChange={(v) => set({ page: v })} />
+      </div>
+      <div>
+        <button className="btn" disabled={disabled} onClick={addRow}>
+          Add investment
+        </button>
+      </div>
+      <ImportBar
+        label="Investments"
+        example={"company,security,purchase_date,cost,sold_cost,sold_date,written_down,written_down_date,document,page\nMeridian,Series A,2024-03-01,60000000.00,,,,,Schedule of investments,3"}
+        disabled={disabled}
+        onText={(t) => accept(parseInvestmentsCsv(t), "pasted rows")}
+        onFile={(f) => void readFile(f, parseInvestmentsCsv).then((r) => accept(r, f.name))}
+      />
+    </section>
+  );
+}
+
+export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onImport, onError }: PanelProps) {
+  const [draft, setDraft] = useState(EMPTY_FEE);
+  const set = (patch: Partial<CompanyFeeRow>) => setDraft((d) => ({ ...d, ...patch }));
+  const counted = new Set(feesInPeriod(terms, facts));
+
+  const accept = (res: CsvResult<CompanyFeeRow>, from: string) => {
+    onError(res.ok ? null : res.error.message);
+    if (res.ok) onImport({ companyFees: res.items }, `${res.items.length} amount(s) from ${from}`);
+  };
+  const addRow = () => {
+    const row = { ...draft, amount: readTypedAmount(draft.amount) };
+    const error = companyFeeError(row);
+    onError(error);
+    if (error) return;
+    onChange({ companyFees: [...facts.companyFees, row] });
+    setDraft({ ...EMPTY_FEE, document: row.document });
+  };
+
+  return (
+    <section className="card stack" aria-labelledby="income-title">
+      <div>
+        <h2 id="income-title">Income from portfolio companies</h2>
+        <p className="muted small">
+          Enter only this fund's share, for investors who pay the fee. Use the date from which the agreement gives them
+          credit. Only dates inside the period count.
+        </p>
+      </div>
+      <label className="confirm-check">
+        <input
+          type="checkbox"
+          checked={facts.noIncomeThisPeriod}
+          disabled={disabled}
+          onChange={(e) => onChange({ noIncomeThisPeriod: e.target.checked })}
+        />
+        <span>There was no such income in this period</span>
+      </label>
+
+      {facts.companyFees.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Company</th>
+                <th>Type</th>
+                <th className="num">Amount</th>
+                <th>Counts this period</th>
+                <th>Source</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {facts.companyFees.map((r, i) => (
+                <tr key={i}>
+                  <td>{r.creditDate}</td>
+                  <td>{r.company}</td>
+                  <td>{FEE_TYPE_LABELS[r.feeType]}</td>
+                  <td className="num">{fmt(r.amount)}</td>
+                  <td>{counted.has(r) ? "Yes" : "No, outside the period"}</td>
+                  <td>
+                    {r.document}, p. {r.page}
+                  </td>
+                  <td className="num">
+                    <button
+                      className="btn"
+                      disabled={disabled}
+                      aria-label={`Remove ${r.company} ${r.creditDate}`}
+                      onClick={() => onChange({ companyFees: facts.companyFees.filter((_, j) => j !== i) })}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="entry-grid">
+        <Text label="Date" type="date" value={draft.creditDate} disabled={disabled} onChange={(v) => set({ creditDate: v })} />
+        <Text label="Company" value={draft.company} disabled={disabled} onChange={(v) => set({ company: v })} />
+        <label className="field">
+          <span className="field-label">Type</span>
+          <select value={draft.feeType} disabled={disabled} onChange={(e) => set({ feeType: e.target.value as PortfolioFeeType })}>
+            {Object.entries(FEE_TYPE_LABELS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Text label="Amount" value={draft.amount} disabled={disabled} onChange={(v) => set({ amount: v })} />
+        <Text label="Document" value={draft.document} disabled={disabled} onChange={(v) => set({ document: v })} />
+        <Text label="Page" value={draft.page} disabled={disabled} onChange={(v) => set({ page: v })} />
+      </div>
+      <div>
+        <button className="btn" disabled={disabled} onClick={addRow}>
+          Add amount
+        </button>
+      </div>
+      <ImportBar
+        label="Portfolio-company income"
+        example={"date,company,type,amount,document,page\n2026-05-15,Meridian,monitoring,100000.00,Fee schedule Q2,2"}
+        disabled={disabled}
+        onText={(t) => accept(parseCompanyFeesCsv(t), "pasted rows")}
+        onFile={(f) => void readFile(f, parseCompanyFeesCsv).then((r) => accept(r, f.name))}
+      />
+    </section>
+  );
+}

@@ -1,10 +1,14 @@
 /**
- * Stage 3: Append-only SHA-256 hash-chained history, versioned snapshots,
- * file save/open verification, and WebAuthn passkey approval helper.
- * Zero external dependencies — uses browser Web Crypto & WebAuthn only.
+ * The fund file: versioned terms and bills, decisions, sign-offs, and a log.
+ *
+ * Each log entry carries a hash of everything else in the file at that moment
+ * and the hash of the entry before it. This detects accidental and partial
+ * edits. It does not stop someone who rebuilds the whole file, and it does not
+ * prove who typed a name.
  */
 
 import type { FeeTermSheetInput, NoticeLineItemInput } from "@caliper/engine";
+import type { PeriodFacts } from "./facts.ts";
 
 export interface LogEntry {
   seq: number;
@@ -13,6 +17,8 @@ export interface LogEntry {
   action: string;
   oldValue: string;
   newValue: string;
+  /** Hash of the whole file except this log, right after the entry was made. */
+  stateHash: string;
   prevHash: string;
   hash: string;
 }
@@ -31,6 +37,7 @@ export interface TermsVersion {
   savedBy: string;
   terms: FeeTermSheetInput;
   sources: Record<string, TermSourceRef>;
+  facts: PeriodFacts;
 }
 
 export interface BillVersion {
@@ -50,22 +57,25 @@ export interface LineDecision {
   note: string;
   decidedBy: string;
   decidedAt: string;
+  /** What was decided on. If any of these change, the decision no longer counts. */
+  termsVersion: number;
+  billVersion: number;
+  reported: string;
+  expected: string | null;
   secondApprover?: string;
   secondApprovedAt?: string;
-  passkeyCredentialId?: string;
 }
 
 export interface QuarterSignOff {
   version: number;
   signedBy: string;
   signedAt: string;
-  passkeyCredentialId?: string;
   termsVersion: number;
   billVersion: number;
 }
 
 export interface FundWorkspaceFile {
-  schemaVersion: 1;
+  schemaVersion: 2;
   identityStatus: "NOT_VERIFIED";
   approvalLimitUsd: string;
   activeTermsVersion: number;
@@ -75,6 +85,8 @@ export interface FundWorkspaceFile {
   decisions: Record<string, LineDecision>;
   signOffs: QuarterSignOff[];
   reopenedFromVersion?: number;
+  /** Set when this file once failed its check. It stays, and it blocks sign-off. */
+  integrityFailure?: string;
   log: LogEntry[];
 }
 
@@ -88,6 +100,7 @@ function canonicalPayload(entry: Omit<LogEntry, "hash">): string {
     entry.action,
     entry.oldValue,
     entry.newValue,
+    entry.stateHash,
     entry.prevHash,
   ]);
 }
@@ -106,14 +119,96 @@ export async function appendLogEntry(
   action: string,
   oldValue: string,
   newValue: string,
+  stateHash: string,
   when = new Date().toISOString(),
 ): Promise<LogEntry[]> {
   const prev = log.length > 0 ? log[log.length - 1]! : null;
   const seq = prev ? prev.seq + 1 : 1;
   const prevHash = prev ? prev.hash : GENESIS_HASH;
-  const base: Omit<LogEntry, "hash"> = { seq, who, when, action, oldValue, newValue, prevHash };
+  const base: Omit<LogEntry, "hash"> = { seq, who, when, action, oldValue, newValue, stateHash, prevHash };
   const hash = await sha256Hex(canonicalPayload(base));
   return [...log, { ...base, hash }];
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** Same content gives the same text, whatever order the keys were written in. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v ?? null)).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function hashState(ws: FundWorkspaceFile): Promise<string> {
+  return sha256Hex(canonicalJson({ ...ws, log: null }));
+}
+
+function flatten(value: unknown, path: string, out: Map<string, string>): void {
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+    if (entries.length === 0) out.set(path, Array.isArray(value) ? "[]" : "{}");
+    for (const [k, v] of entries) flatten(v, path ? `${path}.${k}` : k, out);
+  } else {
+    out.set(path, JSON.stringify(value as Json));
+  }
+}
+
+/** Every field that differs, with its old and new value. Null when nothing does. */
+export function describeChanges(
+  before: FundWorkspaceFile,
+  after: FundWorkspaceFile,
+): { oldValue: string; newValue: string } | null {
+  const a = new Map<string, string>();
+  const b = new Map<string, string>();
+  flatten({ ...before, log: undefined }, "", a);
+  flatten({ ...after, log: undefined }, "", b);
+  const changed = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k));
+  if (changed.length === 0) return null;
+  const show = (m: Map<string, string>) => changed.map((k) => `${k} = ${m.get(k) ?? "(none)"}`).join("; ");
+  return { oldValue: show(a), newValue: show(b) };
+}
+
+/** Adds an entry for `next`, hashing the file as it will be after the action. */
+export async function record(
+  next: FundWorkspaceFile,
+  who: string,
+  action: string,
+  oldValue: string,
+  newValue: string,
+): Promise<FundWorkspaceFile> {
+  const log = await appendLogEntry(next.log, who, action, oldValue, newValue, await hashState(next));
+  return { ...next, log };
+}
+
+/** Logs typed changes made since `logged`, which have no entry of their own yet. */
+export async function recordEdits(
+  logged: FundWorkspaceFile,
+  current: FundWorkspaceFile,
+  who: string,
+): Promise<FundWorkspaceFile> {
+  const changes = describeChanges(logged, current);
+  return changes ? record(current, who, "EDIT", changes.oldValue, changes.newValue) : current;
+}
+
+/** The decision for a line, only if it was made on exactly these figures and versions. */
+export function currentDecision(
+  ws: FundWorkspaceFile,
+  item: { itemId: string; reportedAmount: string; expectedAmount: string | null },
+): LineDecision | null {
+  const d = Object.hasOwn(ws.decisions, item.itemId) ? ws.decisions[item.itemId]! : null;
+  return d &&
+    d.termsVersion === ws.activeTermsVersion &&
+    d.billVersion === ws.activeBillVersion &&
+    d.reported === item.reportedAmount &&
+    d.expected === item.expectedAmount
+    ? d
+    : null;
 }
 
 export interface ChainCheckResult {
@@ -151,6 +246,7 @@ export async function verifyChain(log: readonly LogEntry[]): Promise<ChainCheckR
         action: entry.action,
         oldValue: entry.oldValue,
         newValue: entry.newValue,
+        stateHash: entry.stateHash,
         prevHash: entry.prevHash,
       }),
     );
@@ -170,62 +266,65 @@ export async function verifyChain(log: readonly LogEntry[]): Promise<ChainCheckR
   };
 }
 
-export interface PasskeySignResult {
-  signed: boolean;
-  credentialId?: string;
-  message: string;
+/** Checks the log and that the rest of the file is what the last entry recorded. */
+export async function verifyWorkspace(ws: FundWorkspaceFile): Promise<ChainCheckResult> {
+  if (ws.log.length === 0) {
+    return { ok: false, message: "The file has no history, so its contents cannot be checked." };
+  }
+  const chain = await verifyChain(ws.log);
+  if (!chain.ok) return chain;
+  const last = ws.log[ws.log.length - 1]!;
+  if (last.stateHash !== (await hashState(ws))) {
+    return {
+      ok: false,
+      message: `Terms, bills, decisions, sign-offs or limits were changed outside Caliper after entry #${last.seq}.`,
+    };
+  }
+  return chain;
 }
 
-/**
- * Attempts to sign an approval payload with a WebAuthn passkey (platform or roaming).
- * Returns an honest non-error status when running on a browser/device without WebAuthn support.
- */
-export async function signApprovalWithPasskey(
-  label: string,
-  userDisplayName: string,
-): Promise<PasskeySignResult> {
-  if (typeof window === "undefined" || !("PublicKeyCredential" in window) || !navigator.credentials) {
-    return {
-      signed: false,
-      message: "Passkey (WebAuthn) is not available in this browser; approval recorded without passkey signature.",
-    };
-  }
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** Reads a saved file. Throws in plain words when it is not one this version can open. */
+export function parseWorkspaceFile(text: string): FundWorkspaceFile {
+  let raw: unknown;
   try {
-    const challenge = crypto.getRandomValues(new Uint8Array(32));
-    const userId = crypto.getRandomValues(new Uint8Array(16));
-    const cred = await navigator.credentials.create({
-      publicKey: {
-        challenge,
-        rp: { name: "Caliper Local Workbench" },
-        user: {
-          id: userId,
-          name: userDisplayName || "local-controller",
-          displayName: userDisplayName || "Local Controller",
-        },
-        pubKeyCredParams: [
-          { type: "public-key", alg: -7 },
-          { type: "public-key", alg: -257 },
-        ],
-        timeout: 30000,
-        authenticatorSelection: {
-          userVerification: "preferred",
-        },
-      },
-    });
-    if (!cred) {
-      return { signed: false, message: `Passkey prompt cancelled for ${label}.` };
-    }
-    return {
-      signed: true,
-      credentialId: cred.id,
-      message: `Signed with passkey (${cred.id.slice(0, 12)}...).`,
-    };
-  } catch (err) {
-    return {
-      signed: false,
-      message: `Passkey not completed (${err instanceof Error ? err.message : String(err)}).`,
-    };
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("This is not a Caliper fund file.");
   }
+  if (!isRecord(raw)) throw new Error("This is not a Caliper fund file.");
+  if (raw.schemaVersion === 1) {
+    throw new Error(
+      "This file was saved by an earlier test version, which did not protect its figures against changes. Enter the fund again.",
+    );
+  }
+  const versions = (v: unknown, field: string) =>
+    Array.isArray(v) && v.every((x) => isRecord(x) && typeof x.version === "number" && field in x);
+  const complete =
+    raw.schemaVersion === 2 &&
+    versions(raw.termsVersions, "terms") &&
+    (raw.termsVersions as Record<string, unknown>[]).every(
+      (t) =>
+        isRecord(t.terms) &&
+        isRecord(t.sources) &&
+        isRecord(t.facts) &&
+        Array.isArray(t.facts.investments) &&
+        Array.isArray(t.facts.companyFees),
+    ) &&
+    (raw.termsVersions as Record<string, unknown>[]).some((t) => t.version === raw.activeTermsVersion) &&
+    versions(raw.billVersions, "items") &&
+    (raw.billVersions as Record<string, unknown>[]).every((b) => Array.isArray(b.items)) &&
+    isRecord(raw.decisions) &&
+    Array.isArray(raw.signOffs) &&
+    raw.signOffs.every(isRecord) &&
+    typeof raw.approvalLimitUsd === "string" &&
+    Array.isArray(raw.log) &&
+    raw.log.every((e) => isRecord(e) && ["who", "when", "action", "prevHash", "hash"].every((k) => typeof e[k] === "string"));
+  if (!complete) throw new Error("This file is damaged or is not a Caliper fund file.");
+  return raw as unknown as FundWorkspaceFile;
 }
 
 export function downloadWorkspaceFile(workspace: FundWorkspaceFile): void {

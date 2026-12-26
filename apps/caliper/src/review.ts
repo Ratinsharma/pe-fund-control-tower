@@ -1,0 +1,112 @@
+/** Decides whether a result may be shown, and whether the period may be signed off. */
+
+import {
+  computePeriodFees,
+  parseDecimal,
+  ratToCents,
+  verifyFeeNotice,
+  type FeeTermSheetInput,
+  type NoticeVerificationItem,
+  type NoticeVerificationReport,
+} from "@caliper/engine";
+import { preparePeriod, type Problem } from "./facts.ts";
+import { currentDecision, type BillVersion, type FundWorkspaceFile, type TermsVersion } from "./ledger.ts";
+
+export const TERM_LABELS = {
+  currency: "Currency",
+  period_start: "Period start",
+  period_end: "Period end",
+  fee_basis_pre_step_down: "Fee is charged on",
+  annual_fee_rate_pre: "Annual rate",
+  step_down_trigger: "Step-down",
+  step_down_date: "Last day before the step-down",
+  fee_basis_post_step_down: "After the step-down, fee is charged on",
+  annual_fee_rate_post: "Annual rate after the step-down",
+  day_count: "Day-count method",
+  offset_rule: "Credit for portfolio-company income",
+} as const;
+
+export type TermKey = keyof typeof TERM_LABELS;
+
+const STEP_DOWN_KEYS = new Set<TermKey>(["step_down_date", "fee_basis_post_step_down", "annual_fee_rate_post"]);
+
+/** Terms that must be confirmed against a document. Unused step-down terms are left out. */
+export function requiredTermKeys(terms: FeeTermSheetInput): TermKey[] {
+  return (Object.keys(TERM_LABELS) as TermKey[]).filter(
+    (k) => terms.step_down_trigger !== "NONE" || !STEP_DOWN_KEYS.has(k),
+  );
+}
+
+export interface Review {
+  problems: Problem[];
+  unconfirmed: TermKey[];
+  /** Null unless every input is known, confirmed and modelled. */
+  report: NoticeVerificationReport | null;
+}
+
+export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): Review {
+  const unconfirmed = requiredTermKeys(version.terms).filter((k) => !version.sources[k]?.confirmed);
+  const { terms, problems } = preparePeriod(version.terms, version.facts);
+  if (problems.length > 0) return { problems, unconfirmed, report: null };
+  try {
+    const calc = computePeriodFees(terms);
+    if (calc.status === "NOT_MODELLED") {
+      return {
+        problems: calc.notModelled.map((n) => ({ id: n.field, message: n.reason })),
+        unconfirmed,
+        report: null,
+      };
+    }
+    const report =
+      bill && bill.items.length > 0 && unconfirmed.length === 0 ? verifyFeeNotice(terms, bill.items) : null;
+    return { problems, unconfirmed, report };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { problems: [{ id: "terms", message: `Cannot calculate: ${message}.` }], unconfirmed, report: null };
+  }
+}
+
+export function absCentsOf(raw: string | null | undefined): bigint {
+  const r = raw ? parseDecimal(raw) : null;
+  if (!r) return 0n;
+  const c = ratToCents(r);
+  return c < 0n ? -c : c;
+}
+
+/** Null when the limit is not a readable amount. Then every line needs a second person. */
+export function approvalLimitCents(ws: FundWorkspaceFile): bigint | null {
+  const r = parseDecimal(ws.approvalLimitUsd.trim());
+  if (!r) return null;
+  const c = ratToCents(r);
+  return c < 0n ? null : c;
+}
+
+/** Every line that is not a full match needs a person's decision, including lines with no check. */
+export function needsDecision(item: NoticeVerificationItem): boolean {
+  return item.coverageStatus !== "VERIFIED_FULL";
+}
+
+/** When the size of a difference is unknown, the whole billed amount is at stake. */
+export function needsSecondPerson(ws: FundWorkspaceFile, item: NoticeVerificationItem): boolean {
+  if (!needsDecision(item)) return false;
+  const limit = approvalLimitCents(ws);
+  return limit === null || absCentsOf(item.variance ?? item.reportedAmount) > limit;
+}
+
+export function isResolved(ws: FundWorkspaceFile, item: NoticeVerificationItem): boolean {
+  if (!needsDecision(item)) return true;
+  const decision = currentDecision(ws, item);
+  return decision !== null && (!needsSecondPerson(ws, item) || Boolean(decision.secondApprover));
+}
+
+/** The reason sign-off is blocked, or null when it is allowed. */
+export function signOffBlocker(
+  ws: FundWorkspaceFile,
+  report: NoticeVerificationReport | null,
+  chainOk: boolean,
+): string | null {
+  if (ws.integrityFailure || !chainOk) return "The file failed its history check.";
+  if (!report) return "There is no result to sign off.";
+  const open = report.items.filter((i) => !isResolved(ws, i)).length;
+  return open > 0 ? `${open} line(s) still need a decision or a second approval.` : null;
+}

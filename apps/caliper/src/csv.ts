@@ -12,7 +12,15 @@ import {
   type ItemCategory,
   type NoticeLineItemInput,
   type PartnerFeeOverrideInput,
+  type PortfolioFeeType,
 } from "@caliper/engine";
+import {
+  companyFeeError,
+  FEE_TYPE_LABELS,
+  investmentError,
+  type CompanyFeeRow,
+  type InvestmentRow,
+} from "./facts.ts";
 
 export interface CsvParseError {
   row: number;
@@ -67,7 +75,7 @@ function findHeaderRow(
   lines: readonly string[],
   requiredGroups: readonly (readonly string[])[],
 ): { rowIndex: number; header: string[] } | null {
-  const limit = Math.min(lines.length, 25);
+  const limit = Math.min(lines.length, 40);
   for (let i = 0; i < limit; i += 1) {
     const header = splitCsvLine(lines[i]!).map(normHeader);
     if (requiredGroups.every((group) => findHeaderCol(header, group) >= 0)) {
@@ -77,24 +85,44 @@ function findHeaderRow(
   return null;
 }
 
-function cleanAmountText(raw: string): string {
-  const trimmed = raw.trim();
-  const isParenNeg = /^\(.*\)$/.test(trimmed);
-  const unwrapped = isParenNeg ? trimmed.slice(1, -1) : trimmed;
-  const cleaned = unwrapped.replace(/[$€£,\s]/g, "").replace(/\u2212/g, "-");
-  if (cleaned.length === 0) return "";
-  if (isParenNeg && !cleaned.startsWith("-")) {
-    return `-${cleaned}`;
-  }
-  return cleaned;
+/** Removes the sign, currency symbol and spaces. Separators are left alone. */
+function stripAmount(raw: string): { negative: boolean; digits: string } {
+  let text = raw.trim();
+  const paren = /^\(.*\)$/.test(text);
+  if (paren) text = text.slice(1, -1);
+  text = text.replace(/[$€£\s\u00a0\u202f]/g, "").replace(/\u2212/g, "-");
+  const minus = text.startsWith("-");
+  return { negative: paren || minus, digits: minus ? text.slice(1) : text };
+}
+
+/**
+ * Reads 1,234.56 and 1.234,56. A number that could be either, such as 250.000,
+ * is refused: guessing would be wrong by a factor of a thousand.
+ */
+function plainAmount(raw: string): string | null {
+  const { negative, digits } = stripAmount(raw);
+  let plain: string;
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(digits)) return null;
+  if (/^\d+(\.\d+)?$/.test(digits)) plain = digits;
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(digits)) plain = digits.replace(/,/g, "");
+  else if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(digits)) plain = digits.replace(/\./g, "").replace(",", ".");
+  else if (/^\d+,\d{1,2}$/.test(digits)) plain = digits.replace(",", ".");
+  else return null;
+  return negative ? `-${plain}` : plain;
+}
+
+/** Rates and discounts are small decimals, so 0.025 is not ambiguous here. */
+function plainRate(raw: string): string | null {
+  const { negative, digits } = stripAmount(raw);
+  const plain = digits.replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(plain)) return null;
+  return negative ? `-${plain}` : plain;
 }
 
 function parseExactCents(raw: string): bigint | null {
-  const cleaned = cleanAmountText(raw);
-  if (cleaned.length === 0) return null;
-  const r = parseDecimal(cleaned);
-  if (r === null) return null;
-  return ratToCents(r);
+  const plain = plainAmount(raw);
+  const r = plain === null ? null : parseDecimal(plain);
+  return r === null ? null : ratToCents(r);
 }
 
 function parseBool(raw: string | undefined): boolean {
@@ -152,8 +180,8 @@ function isTotalLabel(raw: string): boolean {
 }
 
 export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInput> {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) {
+  const lines = text.split(/\r?\n/);
+  if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "CSV must have a header row and at least one investor row." } };
   }
   const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, COMMITMENT_ALIASES]);
@@ -180,7 +208,11 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
     const rowNum = i + 1;
     const cols = splitCsvLine(lines[i]!);
     const pid = (cols[pidIdx] ?? "").trim();
-    if (!pid || isTotalLabel(pid)) continue;
+    if (isTotalLabel(pid)) continue;
+    if (!pid) {
+      if (!(cols[commIdx] ?? "").trim()) continue;
+      return { ok: false, error: { row: rowNum, message: `Row ${rowNum}: a commitment without an investor ID.` } };
+    }
     if (seen.has(pid)) {
       return { ok: false, error: { row: rowNum, message: `Row ${rowNum}: duplicate partner_id "${pid}".` } };
     }
@@ -197,8 +229,8 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
 
     let discount = "0.00";
     if (discIdx >= 0 && (cols[discIdx] ?? "").length > 0) {
-      const cleaned = cleanAmountText(cols[discIdx]!);
-      if (parseDecimal(cleaned) === null) {
+      const cleaned = plainRate(cols[discIdx]!);
+      if (cleaned === null) {
         return {
           ok: false,
           error: { row: rowNum, message: `Row ${rowNum}: invalid fee_discount_pct "${cols[discIdx]}".` },
@@ -209,8 +241,8 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
 
     let rateOverride: string | null = null;
     if (rateIdx >= 0 && (cols[rateIdx] ?? "").length > 0) {
-      const cleaned = cleanAmountText(cols[rateIdx]!);
-      if (parseDecimal(cleaned) === null) {
+      const cleaned = plainRate(cols[rateIdx]!);
+      if (cleaned === null) {
         return {
           ok: false,
           error: { row: rowNum, message: `Row ${rowNum}: invalid fee_rate_override "${cols[rateIdx]}".` },
@@ -263,8 +295,8 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
  * to the stated total; otherwise the ENTIRE file is rejected citing the row.
  */
 export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) {
+  const lines = text.split(/\r?\n/);
+  if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "Bill CSV must have a header row and at least one line." } };
   }
   const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, BILL_AMOUNT_ALIASES]);
@@ -284,12 +316,14 @@ export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
   const descIdx = findHeaderCol(header, BILL_DESC_ALIASES);
 
   const items: NoticeLineItemInput[] = [];
+  const usedIds = new Set<string>();
   let sumCents = 0n;
   let statedTotal: { row: number; cents: bigint } | null = null;
 
   for (let i = rowIndex + 1; i < lines.length; i += 1) {
     const rowNum = i + 1;
     const cols = splitCsvLine(lines[i]!);
+    if (cols.every((c) => c === "")) continue;
     const rawItem = itemIdx >= 0 ? (cols[itemIdx] ?? "").trim() : "";
     const rawPid = (cols[pidIdx] ?? "").trim();
     const rawName = nameIdx >= 0 ? (cols[nameIdx] ?? "").trim() : "";
@@ -326,9 +360,14 @@ export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
       };
     }
 
+    // Decisions are stored by line ID, so two lines may never share one.
+    let itemId = rawItem || `L-${i - rowIndex}`;
+    if (usedIds.has(itemId)) itemId = `${itemId} (row ${rowNum})`;
+    usedIds.add(itemId);
+
     sumCents += amtCents;
     items.push({
-      item_id: rawItem || `L-${i - rowIndex}`,
+      item_id: itemId,
       partner_id: rawPid,
       partner_name: rawName,
       category,
@@ -354,4 +393,164 @@ export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
   }
 
   return { ok: true, items, totalCents: formatCents(sumCents) };
+}
+
+const DOCUMENT_ALIASES = ["document", "source_document", "source"];
+const PAGE_ALIASES = ["page", "source_page"];
+const COMPANY_ALIASES = ["company", "portfolio_company", "company_name", "investment"];
+const SECURITY_ALIASES = ["security", "security_name", "instrument", "security_id"];
+const PURCHASE_DATE_ALIASES = ["purchase_date", "acquisition_date", "date_acquired", "investment_date"];
+const COST_ALIASES = ["cost", "invested_cost", "cost_basis", "acquisition_cost"];
+const SOLD_COST_ALIASES = ["sold_cost", "cost_sold", "cost_of_part_sold", "realized_cost", "realised_cost"];
+const SOLD_DATE_ALIASES = ["sold_date", "sale_date", "realization_date", "realisation_date"];
+const WRITTEN_DOWN_ALIASES = ["written_down", "write_down", "write_down_amount", "writedown"];
+const WRITTEN_DOWN_DATE_ALIASES = ["written_down_date", "write_down_date", "writedown_date"];
+const CREDIT_DATE_ALIASES = ["date", "credit_date", "effective_date"];
+const INCOME_TYPE_ALIASES = ["type", "fee_type", "income_type"];
+const INCOME_AMOUNT_ALIASES = ["amount", "gross_amount", "fee_amount"];
+
+/** Reads rows under a header, so both importers below fail in the same way. */
+function readTable(
+  text: string,
+  required: readonly (readonly string[])[],
+  headerHelp: string,
+): { rows: { rowNum: number; get: (aliases: readonly string[]) => string }[] } | { error: CsvParseError } {
+  const lines = text.split(/\r?\n/);
+  const found = findHeaderRow(lines, required);
+  if (!found) return { error: { row: 1, message: headerHelp } };
+  const rows = [];
+  for (let i = found.rowIndex + 1; i < lines.length; i += 1) {
+    const cols = splitCsvLine(lines[i]!);
+    if (cols.every((c) => c === "")) continue;
+    rows.push({
+      rowNum: i + 1,
+      get: (aliases: readonly string[]) => {
+        const idx = findHeaderCol(found.header, aliases);
+        return idx >= 0 ? (cols[idx] ?? "").trim() : "";
+      },
+    });
+  }
+  if (rows.length === 0) {
+    return { error: { row: found.rowIndex + 2, message: "No rows found after the header." } };
+  }
+  return { rows };
+}
+
+/** Amount in cents as text, "" when blank, or the original text so the row check can refuse it. */
+function amountCell(raw: string): string {
+  if (raw === "") return "";
+  const cents = parseExactCents(raw);
+  return cents === null ? raw : formatCents(cents);
+}
+
+export function parseInvestmentsCsv(text: string): CsvResult<InvestmentRow> {
+  const table = readTable(
+    text,
+    [COMPANY_ALIASES, PURCHASE_DATE_ALIASES, COST_ALIASES, DOCUMENT_ALIASES, PAGE_ALIASES],
+    "Header must include company, purchase_date, cost, document and page.",
+  );
+  if ("error" in table) return { ok: false, error: table.error };
+  const items: InvestmentRow[] = [];
+  const seen = new Map<string, number>();
+  for (const { rowNum, get } of table.rows) {
+    if (isTotalLabel(get(COMPANY_ALIASES))) continue;
+    const row: InvestmentRow = {
+      company: get(COMPANY_ALIASES),
+      security: get(SECURITY_ALIASES),
+      purchaseDate: get(PURCHASE_DATE_ALIASES),
+      cost: amountCell(get(COST_ALIASES)),
+      soldCost: amountCell(get(SOLD_COST_ALIASES)),
+      soldDate: get(SOLD_DATE_ALIASES),
+      writtenDown: amountCell(get(WRITTEN_DOWN_ALIASES)),
+      writtenDownDate: get(WRITTEN_DOWN_DATE_ALIASES),
+      document: get(DOCUMENT_ALIASES),
+      page: get(PAGE_ALIASES),
+    };
+    const error = investmentError(row);
+    if (error) return { ok: false, error: { row: rowNum, message: `Row ${rowNum}: ${error}` } };
+    const key = JSON.stringify(row);
+    const earlier = seen.get(key);
+    if (earlier !== undefined) {
+      return {
+        ok: false,
+        error: { row: rowNum, message: `Row ${rowNum}: exactly the same as row ${earlier}. Remove one or tell them apart.` },
+      };
+    }
+    seen.set(key, rowNum);
+    items.push(row);
+  }
+  if (items.length === 0) return { ok: false, error: { row: 1, message: "No investments found." } };
+  return { ok: true, items };
+}
+
+function normalizeIncomeType(raw: string): PortfolioFeeType | null {
+  const v = normHeader(raw).toUpperCase().replace(/_FEE$/, "");
+  const names: Record<string, PortfolioFeeType> = {
+    TRANSACTION: "TRANSACTION",
+    MONITORING: "MONITORING",
+    DIRECTORS: "DIRECTORS_FEE",
+    DIRECTOR: "DIRECTORS_FEE",
+    DIRECTOR_S: "DIRECTORS_FEE",
+    BREAKUP: "BREAKUP_FEE",
+    BREAK_UP: "BREAKUP_FEE",
+    DEFERRED_INTEREST: "DEFERRED_INTEREST",
+    PLACEMENT_AGENT: "PLACEMENT_AGENT_FEE",
+    ORG_EXPENSE_EXCESS: "ORG_EXPENSE_EXCESS",
+    OTHER: "OTHER",
+  };
+  if (Object.hasOwn(names, v)) return names[v]!;
+  const byLabel = Object.entries(FEE_TYPE_LABELS).find(([, label]) => normHeader(label) === normHeader(raw));
+  return byLabel ? (byLabel[0] as PortfolioFeeType) : null;
+}
+
+export function parseCompanyFeesCsv(text: string): CsvResult<CompanyFeeRow> {
+  const table = readTable(
+    text,
+    [CREDIT_DATE_ALIASES, COMPANY_ALIASES, INCOME_TYPE_ALIASES, INCOME_AMOUNT_ALIASES, DOCUMENT_ALIASES, PAGE_ALIASES],
+    "Header must include date, company, type, amount, document and page.",
+  );
+  if ("error" in table) return { ok: false, error: table.error };
+  const items: CompanyFeeRow[] = [];
+  const seen = new Map<string, number>();
+  for (const { rowNum, get } of table.rows) {
+    if (isTotalLabel(get(COMPANY_ALIASES))) continue;
+    const rawType = get(INCOME_TYPE_ALIASES);
+    const feeType = normalizeIncomeType(rawType);
+    if (!feeType) {
+      return {
+        ok: false,
+        error: {
+          row: rowNum,
+          message: `Row ${rowNum}: unknown type "${rawType}". Use transaction, monitoring, directors, breakup, deferred_interest, placement_agent, org_expense_excess or other.`,
+        },
+      };
+    }
+    const row: CompanyFeeRow = {
+      creditDate: get(CREDIT_DATE_ALIASES),
+      company: get(COMPANY_ALIASES),
+      feeType,
+      amount: amountCell(get(INCOME_AMOUNT_ALIASES)),
+      document: get(DOCUMENT_ALIASES),
+      page: get(PAGE_ALIASES),
+    };
+    const error = companyFeeError(row);
+    if (error) return { ok: false, error: { row: rowNum, message: `Row ${rowNum}: ${error}` } };
+    const key = JSON.stringify(row);
+    const earlier = seen.get(key);
+    if (earlier !== undefined) {
+      return {
+        ok: false,
+        error: { row: rowNum, message: `Row ${rowNum}: exactly the same as row ${earlier}. Remove one or tell them apart.` },
+      };
+    }
+    seen.set(key, rowNum);
+    items.push(row);
+  }
+  if (items.length === 0) return { ok: false, error: { row: 1, message: "No amounts found." } };
+  return { ok: true, items };
+}
+
+/** For amounts typed on screen. Blank stays blank. Unreadable text comes back unchanged. */
+export function readTypedAmount(raw: string): string {
+  return amountCell(raw.trim());
 }
