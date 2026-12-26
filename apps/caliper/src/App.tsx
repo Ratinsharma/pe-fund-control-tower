@@ -1113,6 +1113,24 @@ export function App() {
                     </select>
                   </div>
                 </div>
+                {(() => {
+                  const tv = ws.termsVersions.find((v) => v.version === (historyTermsView ?? ws.activeTermsVersion));
+                  if (!tv) return null;
+                  return (
+                    <div className="step-box" style={{ marginTop: 12 }}>
+                      <strong>Terms v{tv.version} (read-only)</strong> · {tv.terms.fund_name} · {tv.terms.period_label} · {tv.terms.period_start} to {tv.terms.period_end} · {tv.terms.day_count} · pre {String(tv.terms.annual_fee_rate_pre ?? "")} / post {String(tv.terms.annual_fee_rate_post ?? "")} · step-down {tv.terms.step_down_date ?? "none"} · {tv.terms.partners?.length ?? 0} investor(s)
+                    </div>
+                  );
+                })()}
+                {(() => {
+                  const bv = ws.billVersions.find((v) => v.version === (historyBillView ?? ws.activeBillVersion));
+                  if (!bv) return null;
+                  return (
+                    <div className="step-box" style={{ marginTop: 8 }}>
+                      <strong>Bill v{bv.version} (read-only)</strong> · {bv.fileName} · {bv.items.length} line(s) · total {fmtMoney(cur, bv.totalReported)}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="card">

@@ -451,11 +451,14 @@ th.num {
   padding: 10px 12px;
   background: var(--sb);
   font-size: 13px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 900px) {
