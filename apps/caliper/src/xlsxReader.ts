@@ -6,18 +6,10 @@
  * result, dates it cannot convert) instead of returning a guess.
  */
 
+import { fail, isDateFormat, MAX_ROWS, plainNumber, serialToIso, type SheetText } from "./sheet.ts";
+
 const MAX_PART_BYTES = 64 * 1024 * 1024;
-const MAX_ROWS = 200_000;
 const MAX_COLUMNS = 16_384;
-
-export interface SheetText {
-  sheetName: string;
-  rows: string[][];
-}
-
-function fail(message: string): never {
-  throw new Error(message);
-}
 
 async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -53,7 +45,7 @@ function openZip(buffer: ArrayBuffer): (name: string) => Promise<string | null> 
     }
   }
   if (end < 0) {
-    fail("This is not an .xlsx file. Old .xls and password-protected files are not supported. Save it as .xlsx or .csv.");
+    fail("This is not an Excel file. Save it as .xlsx or .csv.");
   }
   const parts = new Map<string, { method: number; size: number; offset: number; encrypted: boolean }>();
   const count = view.getUint16(end + 10, true);
@@ -134,47 +126,13 @@ function columnIndex(ref: string): number {
   return n - 1;
 }
 
-/** Writes 1.5E-2 as 0.015 so that later parsing stays exact. */
-export function plainNumber(raw: string): string {
-  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(raw.trim());
-  if (!m) return fail(`"${raw}" is not a number.`);
-  const [, sign, whole, frac = "", expText = "0"] = m;
-  const exp = Number(expText);
-  if (Math.abs(exp) > 400) fail(`"${raw}" is out of range.`);
-  let digits = whole! + frac;
-  let point = whole!.length + exp;
-  if (point <= 0) {
-    digits = "0".repeat(1 - point) + digits;
-    point = 1;
-  }
-  digits = digits.padEnd(point, "0");
-  const left = digits.slice(0, point).replace(/^0+(?=\d)/, "");
-  const right = digits.slice(point).replace(/0+$/, "");
-  // Two decimals at least, so a cell holding 250.125 is never read as 250 thousand.
-  const shown = right.length === 3 ? `${right}0` : right;
-  return `${sign}${left}${shown ? `.${shown}` : ""}`;
-}
-
-/** Excel stores dates as day numbers. Only whole days are accepted. */
-function serialToIso(raw: string, date1904: boolean): string {
-  const text = plainNumber(raw);
-  if (!/^\d+$/.test(text)) return fail(`A date cell holds a time of day (${raw}). Use whole dates.`);
-  const serial = Number(text) + (date1904 ? 1462 : 0);
-  if (serial < 61 || serial > 2_958_465) return fail(`Date number ${raw} is out of range.`);
-  return new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000).toISOString().slice(0, 10);
-}
-
 function dateStyles(stylesXml: string): boolean[] {
-  const custom = new Map<string, boolean>();
-  for (const f of elements(stylesXml, "numFmt")) {
-    const code = (f.attrs.formatCode ?? "").replace(/"[^"]*"|\\.|\[[^\]]*\]|_./g, "");
-    custom.set(f.attrs.numFmtId ?? "", /[dy]/i.test(code));
-  }
+  const custom = new Map<string, string>();
+  for (const f of elements(stylesXml, "numFmt")) custom.set(f.attrs.numFmtId ?? "", f.attrs.formatCode ?? "");
   const cellXfs = first(stylesXml, "cellXfs")?.inner ?? "";
   return [...elements(cellXfs, "xf")].map(({ attrs }) => {
     const id = attrs.numFmtId ?? "0";
-    const n = Number(id);
-    return custom.get(id) ?? ((n >= 14 && n <= 17) || n === 22 || (n >= 27 && n <= 36) || (n >= 50 && n <= 58));
+    return isDateFormat(Number(id), custom.get(id));
   });
 }
 
@@ -235,10 +193,4 @@ export async function readXlsx(buffer: ArrayBuffer, wanted?: string): Promise<Sh
     }
   }
   return { sheetName: chosen.name, rows };
-}
-
-export function rowsToCsv(rows: readonly (readonly string[])[]): string {
-  return rows
-    .map((r) => r.map((c) => (/[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(","))
-    .join("\n");
 }

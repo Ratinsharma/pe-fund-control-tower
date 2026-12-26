@@ -67,6 +67,11 @@ describe("sign-off", () => {
     expect(blocker(decide({ ...sample(), approvalLimitUsd: "lots" }))).not.toBeNull();
   });
 
+  test("the limit has no default: sign-off waits until someone sets it", () => {
+    expect(blocker(decide({ ...sample(), approvalLimitUsd: "" }, { secondApprover: "Bob" }))).toContain("second person");
+    expect(blocker(decide({ ...sample(), approvalLimitUsd: "0" }))).toContain("1 line(s)");
+  });
+
   test("a decision does not survive a new bill, new terms or a changed amount", () => {
     for (const stale of [{ billVersion: 2 }, { termsVersion: 2 }, { reported: "1.00" }, { expected: "1.00" }]) {
       const ws = decide(sample(), { secondApprover: "Bob", ...stale });

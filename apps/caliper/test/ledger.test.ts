@@ -96,7 +96,6 @@ describe("the whole file is checked, not only the log", () => {
   });
 
   test("refuses old, damaged and unrelated files in plain words", async () => {
-    expect(() => parseWorkspaceFile('{"schemaVersion":1}')).toThrow("earlier test version");
     expect(() => parseWorkspaceFile("not json")).toThrow("not a Caliper fund file");
     expect(() => parseWorkspaceFile('{"schemaVersion":2}')).toThrow("damaged");
     const ws = await logged();

@@ -56,9 +56,17 @@ function withoutEvent(
   deals: readonly PortfolioCompanyFeeInput[],
   event: string,
 ): PortfolioCompanyFeeInput[] {
-  return deals.map((d) =>
-    d.event_type === event ? { ...d, event_type: null, effective_date: null } : d,
-  );
+  return deals.map((d) => {
+    if (event === "ACQUISITION" && d.acquired_date) return { ...d, acquired_date: null };
+    if (d.event_type !== event) return d;
+    // Without its sale, the investment still counts only from its purchase.
+    return {
+      ...d,
+      event_type: d.acquired_date ? ("ACQUISITION" as const) : null,
+      effective_date: d.acquired_date ?? null,
+      acquired_date: null,
+    };
+  });
 }
 
 /** One changed rule per entry. Rules that do not apply to these terms are skipped. */
@@ -95,7 +103,7 @@ export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
   if (deals.some((d) => d.event_type === "REALIZATION")) {
     candidates.push(["SALE_IGNORED", { portfolio_fee_items: withoutEvent(deals, "REALIZATION") }]);
   }
-  if (deals.some((d) => d.event_type === "ACQUISITION")) {
+  if (deals.some((d) => d.event_type === "ACQUISITION" || d.acquired_date)) {
     candidates.push([
       "PURCHASE_DATE_IGNORED",
       { portfolio_fee_items: withoutEvent(deals, "ACQUISITION") },

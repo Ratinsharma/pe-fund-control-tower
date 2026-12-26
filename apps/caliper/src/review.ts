@@ -107,6 +107,9 @@ export function signOffBlocker(
 ): string | null {
   if (ws.integrityFailure || !chainOk) return "The file failed its history check.";
   if (!report) return "There is no result to sign off.";
+  if (approvalLimitCents(ws) === null && report.items.some(needsDecision)) {
+    return "Enter in Fund setup the difference above which a second person must approve.";
+  }
   const open = report.items.filter((i) => !isResolved(ws, i)).length;
   return open > 0 ? `${open} line(s) still need a decision or a second approval.` : null;
 }

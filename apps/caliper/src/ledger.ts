@@ -283,11 +283,11 @@ export async function verifyWorkspace(ws: FundWorkspaceFile): Promise<ChainCheck
   return chain;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-/** Reads a saved file. Throws in plain words when it is not one this version can open. */
+/** Reads a file of the current version. `openFundFile` also takes older ones. */
 export function parseWorkspaceFile(text: string): FundWorkspaceFile {
   let raw: unknown;
   try {
@@ -296,11 +296,6 @@ export function parseWorkspaceFile(text: string): FundWorkspaceFile {
     throw new Error("This is not a Caliper fund file.");
   }
   if (!isRecord(raw)) throw new Error("This is not a Caliper fund file.");
-  if (raw.schemaVersion === 1) {
-    throw new Error(
-      "This file was saved by an earlier test version, which did not protect its figures against changes. Enter the fund again.",
-    );
-  }
   const versions = (v: unknown, field: string) =>
     Array.isArray(v) && v.every((x) => isRecord(x) && typeof x.version === "number" && field in x);
   const complete =

@@ -96,6 +96,7 @@ function isPositive(raw: string): boolean {
 /** Returns what is wrong with the row, or null. Shared by the form and the file import. */
 export function investmentError(row: InvestmentRow): string | null {
   if (!row.company.trim()) return "Company is missing.";
+  if (!row.purchaseDate.trim()) return "Purchase date is missing.";
   const bought = parseYmd(row.purchaseDate);
   if (!bought) return `Purchase date "${row.purchaseDate}" must be a real date written YYYY-MM-DD.`;
   const cost = money(row.cost);
@@ -217,6 +218,7 @@ function investmentItems(
       lpa_basis_amount: amount(sold),
       effective_date: row.soldDate,
       event_type: "REALIZATION",
+      acquired_date: row.purchaseDate,
     });
   }
   if (cmpRat(kept, ZERO) > 0) {
@@ -229,25 +231,12 @@ function investmentItems(
             write_down_amount: amount(writtenDown),
             effective_date: row.writtenDownDate,
             event_type: "WRITEDOWN" as const,
+            acquired_date: row.purchaseDate,
           }
         : { effective_date: row.purchaseDate, event_type: "ACQUISITION" as const }),
     });
   }
   return items;
-}
-
-/**
- * The engine takes one dated event per investment. Bought inside or after the
- * period and also reduced by its end needs two, so it stops rather than guess.
- */
-function twoEventsInPeriod(row: InvestmentRow, terms: FeeTermSheetInput): boolean {
-  const start = parseYmd(terms.period_start);
-  const bought = parseYmd(row.purchaseDate);
-  if (!start || !bought || cmpYmd(bought, start) <= 0) return false;
-  return (
-    cmpRat(reductionByPeriodEnd(row.soldCost, row.soldDate, terms), ZERO) > 0 ||
-    cmpRat(reductionByPeriodEnd(row.writtenDown, row.writtenDownDate, terms), ZERO) > 0
-  );
 }
 
 export interface PreparedPeriod {
@@ -296,19 +285,19 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         add(`investment-${i}`, `Investment ${i + 1} (${row.company || "no name"}): ${error}`);
         return;
       }
-      if (twoEventsInPeriod(row, terms)) {
-        add(
-          `investment-${i}`,
-          `Not modelled: ${row.company} was bought after the period began and was also sold or written down.`,
-        );
-        return;
-      }
       items.push(...investmentItems(row, i, scale, terms));
     });
   }
 
   let offsetPercentage = "0";
   const counted = feesInPeriod(terms, facts);
+  if (facts.offsetAnswer === "YES") {
+    facts.companyFees.forEach((row, i) => {
+      if (!parseYmd(row.creditDate)) {
+        add(`company-fee-${i}`, `Portfolio-company income ${i + 1} (${row.company || "no name"}): the date is missing.`);
+      }
+    });
+  }
   if (facts.offsetAnswer === "") {
     add("offset", "Not answered: does the agreement reduce the fee by income from portfolio companies?");
   } else if (facts.offsetAnswer === "NOT_SURE") {

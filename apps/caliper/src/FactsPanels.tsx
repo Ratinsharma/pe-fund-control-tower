@@ -12,7 +12,7 @@ import {
   type InvestmentRow,
   type PeriodFacts,
 } from "./facts.ts";
-import { parseWorkbook } from "./xlsxImport.ts";
+import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
 
 const EMPTY_INVESTMENT: InvestmentRow = {
   company: "",
@@ -46,8 +46,13 @@ interface PanelProps {
   onError: (message: string | null) => void;
 }
 
-async function readFile<T>(file: File, parse: (csv: string) => CsvResult<T>): Promise<CsvResult<T>> {
-  return /\.xlsx$/i.test(file.name) ? parseWorkbook(await file.arrayBuffer(), parse) : parse(await file.text());
+/** Puts the row back where it was, or at the end when it is new. */
+function withRow<T>(rows: readonly T[], row: T, at: number | null): T[] {
+  return at === null ? [...rows, row] : rows.map((r, i) => (i === at ? row : r));
+}
+
+function Source({ document, page }: { document: string; page: string }) {
+  return document || page ? `${document || "no document"}, p. ${page || "missing"}` : "Missing";
 }
 
 function Text(props: {
@@ -81,10 +86,10 @@ function ImportBar(props: { label: string; example: string; disabled: boolean; o
           Loading replaces the list. Dates are written YYYY-MM-DD.
         </p>
         <label className="field">
-          <span className="field-label">{props.label} file (.csv or .xlsx)</span>
+          <span className="field-label">{props.label} file (.csv, .xlsx or .xls)</span>
           <input
             type="file"
-            accept=".csv,text/csv,.xlsx"
+            accept={TABLE_FILES}
             disabled={props.disabled}
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -109,11 +114,14 @@ function ImportBar(props: { label: string; example: string; disabled: boolean; o
 
 export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImport, onError }: PanelProps) {
   const [draft, setDraft] = useState(EMPTY_INVESTMENT);
+  const [editing, setEditing] = useState<number | null>(null);
   const set = (patch: Partial<InvestmentRow>) => setDraft((d) => ({ ...d, ...patch }));
 
   const accept = (res: CsvResult<InvestmentRow>, from: string) => {
     onError(res.ok ? null : res.error.message);
-    if (res.ok) onImport({ investments: res.items }, `${res.items.length} investment(s) from ${from}`);
+    if (!res.ok) return;
+    setEditing(null);
+    onImport({ investments: res.items }, `${res.items.length} investment(s) from ${from}`);
   };
   const addRow = () => {
     const row: InvestmentRow = {
@@ -125,7 +133,8 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
     const error = investmentError(row);
     onError(error);
     if (error) return;
-    onChange({ investments: [...facts.investments, row] });
+    onChange({ investments: withRow(facts.investments, row, editing) });
+    setEditing(null);
     setDraft({ ...EMPTY_INVESTMENT, document: row.document });
   };
 
@@ -176,25 +185,39 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
                 <tr key={i}>
                   <td>{r.company}</td>
                   <td>{r.security}</td>
-                  <td>{r.purchaseDate}</td>
+                  <td>{r.purchaseDate || "Missing"}</td>
                   <td className="num">{fmt(r.cost)}</td>
                   <td className="num">
-                    {r.soldDate ? fmt(r.soldCost) : "None"}
+                    {r.soldCost.trim() ? fmt(r.soldCost) : "None"}
                     {r.soldDate && <div className="small muted">{r.soldDate}</div>}
                   </td>
                   <td className="num">
-                    {r.writtenDownDate ? fmt(r.writtenDown) : "None"}
+                    {r.writtenDown.trim() ? fmt(r.writtenDown) : "None"}
                     {r.writtenDownDate && <div className="small muted">{r.writtenDownDate}</div>}
                   </td>
                   <td>
-                    {r.document}, p. {r.page}
+                    <Source document={r.document} page={r.page} />
                   </td>
                   <td className="num">
                     <button
                       className="btn"
                       disabled={disabled}
+                      aria-label={`Edit ${r.company} ${r.security}`}
+                      onClick={() => {
+                        setDraft(r);
+                        setEditing(i);
+                      }}
+                    >
+                      Edit
+                    </button>{" "}
+                    <button
+                      className="btn"
+                      disabled={disabled}
                       aria-label={`Remove ${r.company} ${r.security}`}
-                      onClick={() => onChange({ investments: facts.investments.filter((_, j) => j !== i) })}
+                      onClick={() => {
+                        setEditing(null);
+                        onChange({ investments: facts.investments.filter((_, j) => j !== i) });
+                      }}
                     >
                       Remove
                     </button>
@@ -220,7 +243,7 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
       </div>
       <div>
         <button className="btn" disabled={disabled} onClick={addRow}>
-          Add investment
+          {editing === null ? "Add investment" : `Save changes to row ${editing + 1}`}
         </button>
       </div>
       <ImportBar
@@ -228,7 +251,7 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
         example={"company,security,purchase_date,cost,sold_cost,sold_date,written_down,written_down_date,document,page\nMeridian,Series A,2024-03-01,60000000.00,,,,,Schedule of investments,3"}
         disabled={disabled}
         onText={(t) => accept(parseInvestmentsCsv(t), "pasted rows")}
-        onFile={(f) => void readFile(f, parseInvestmentsCsv).then((r) => accept(r, f.name))}
+        onFile={(f) => void readTableFile(f, parseInvestmentsCsv).then((r) => accept(r, f.name))}
       />
     </section>
   );
@@ -236,19 +259,23 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
 
 export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onImport, onError }: PanelProps) {
   const [draft, setDraft] = useState(EMPTY_FEE);
+  const [editing, setEditing] = useState<number | null>(null);
   const set = (patch: Partial<CompanyFeeRow>) => setDraft((d) => ({ ...d, ...patch }));
   const counted = new Set(feesInPeriod(terms, facts));
 
   const accept = (res: CsvResult<CompanyFeeRow>, from: string) => {
     onError(res.ok ? null : res.error.message);
-    if (res.ok) onImport({ companyFees: res.items }, `${res.items.length} amount(s) from ${from}`);
+    if (!res.ok) return;
+    setEditing(null);
+    onImport({ companyFees: res.items }, `${res.items.length} amount(s) from ${from}`);
   };
   const addRow = () => {
     const row = { ...draft, amount: readTypedAmount(draft.amount) };
     const error = companyFeeError(row);
     onError(error);
     if (error) return;
-    onChange({ companyFees: [...facts.companyFees, row] });
+    onChange({ companyFees: withRow(facts.companyFees, row, editing) });
+    setEditing(null);
     setDraft({ ...EMPTY_FEE, document: row.document });
   };
 
@@ -288,20 +315,34 @@ export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onIm
             <tbody>
               {facts.companyFees.map((r, i) => (
                 <tr key={i}>
-                  <td>{r.creditDate}</td>
+                  <td>{r.creditDate || "Missing"}</td>
                   <td>{r.company}</td>
                   <td>{FEE_TYPE_LABELS[r.feeType]}</td>
                   <td className="num">{fmt(r.amount)}</td>
-                  <td>{counted.has(r) ? "Yes" : "No, outside the period"}</td>
+                  <td>{counted.has(r) ? "Yes" : r.creditDate ? "No, outside the period" : "Not known"}</td>
                   <td>
-                    {r.document}, p. {r.page}
+                    <Source document={r.document} page={r.page} />
                   </td>
                   <td className="num">
                     <button
                       className="btn"
                       disabled={disabled}
+                      aria-label={`Edit ${r.company} ${r.creditDate}`}
+                      onClick={() => {
+                        setDraft(r);
+                        setEditing(i);
+                      }}
+                    >
+                      Edit
+                    </button>{" "}
+                    <button
+                      className="btn"
+                      disabled={disabled}
                       aria-label={`Remove ${r.company} ${r.creditDate}`}
-                      onClick={() => onChange({ companyFees: facts.companyFees.filter((_, j) => j !== i) })}
+                      onClick={() => {
+                        setEditing(null);
+                        onChange({ companyFees: facts.companyFees.filter((_, j) => j !== i) });
+                      }}
                     >
                       Remove
                     </button>
@@ -332,7 +373,7 @@ export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onIm
       </div>
       <div>
         <button className="btn" disabled={disabled} onClick={addRow}>
-          Add amount
+          {editing === null ? "Add amount" : `Save changes to row ${editing + 1}`}
         </button>
       </div>
       <ImportBar
@@ -340,7 +381,7 @@ export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onIm
         example={"date,company,type,amount,document,page\n2026-05-15,Meridian,monitoring,100000.00,Fee schedule Q2,2"}
         disabled={disabled}
         onText={(t) => accept(parseCompanyFeesCsv(t), "pasted rows")}
-        onFile={(f) => void readFile(f, parseCompanyFeesCsv).then((r) => accept(r, f.name))}
+        onFile={(f) => void readTableFile(f, parseCompanyFeesCsv).then((r) => accept(r, f.name))}
       />
     </section>
   );

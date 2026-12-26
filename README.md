@@ -52,8 +52,11 @@ Fund total only, not each investor. Years 2014 to 2016, before the fee basis cha
 - You enter the terms, investors, investments, write-downs and portfolio-company income, each with its document and page. If anything needed is missing, it says so and shows no figure.
 - It names a cause only when changing that one rule reproduces the billed amount. Otherwise it says "Cause not identified".
 - Your work is saved to a file you keep. The file detects accidental and partial edits. It does not detect a file that someone rebuilt from the start.
+- It reads `.csv`, `.xlsx` and old `.xls` (Excel 97 to 2003) files.
+- It opens fund files from the first version. Every term must then be confirmed again, and earlier decisions and sign-offs do not count.
+- You set the difference above which a second person must approve. There is no default, and sign-off waits until it is set.
 - Names on decisions and sign-offs are typed. They are not proof of who acted.
-- It does not support an investment bought and also sold or written down in the same period, more than one sale of the same investment, or anything listed under "Not modelled" above.
+- It does not support more than one sale of the same investment, or anything listed under "Not modelled" above.
 - Whether a cost includes the share of investors who pay no fee, and which income reduces the fee, depends on your agreement. It asks. It does not decide.
 
 ```bash

@@ -263,6 +263,14 @@ def _effective_deal_basis(
         return net_static
 
     eff = item.effective_date
+    acquired = item.acquired_date
+    if acquired is not None and acquired > period_start:
+        # Bought inside this span, then sold or written down.
+        owned = D(max((period_end - acquired).days + 1, 0))
+        reduced = D(max((period_end - eff).days + 1, 0))
+        lost = item.lpa_basis_amount if item.event_type == "REALIZATION" else write_down
+        weighted = (item.lpa_basis_amount * owned - lost * reduced) / D(total_days)
+        return q_cents(max(weighted, ZERO))
     if eff <= period_start:
         if item.event_type == "REALIZATION":
             return ZERO
@@ -612,14 +620,21 @@ def _cause_hypotheses(
             )
 
     def without_event(event: str) -> dict[str, object]:
-        return {
-            "portfolio_fee_items": [
-                i.model_copy(update={"event_type": None, "effective_date": None})
-                if i.event_type == event
-                else i
-                for i in terms.portfolio_fee_items
-            ]
-        }
+        def strip(i: PortfolioCompanyFeeInput) -> PortfolioCompanyFeeInput:
+            if event == "ACQUISITION" and i.acquired_date is not None:
+                return i.model_copy(update={"acquired_date": None})
+            if i.event_type != event:
+                return i
+            # Without its sale, the investment still counts only from its purchase.
+            return i.model_copy(
+                update={
+                    "event_type": "ACQUISITION" if i.acquired_date else None,
+                    "effective_date": i.acquired_date,
+                    "acquired_date": None,
+                }
+            )
+
+        return {"portfolio_fee_items": [strip(i) for i in terms.portfolio_fee_items]}
 
     def partners_with(**update: object) -> dict[str, object]:
         return {"partners": [p.model_copy(update=update) for p in terms.partners]}
@@ -631,7 +646,10 @@ def _cause_hypotheses(
         changes.append(("WRITE_DOWN_IGNORED", {"traps": traps}))
     if any(i.event_type == "REALIZATION" for i in terms.portfolio_fee_items):
         changes.append(("SALE_IGNORED", without_event("REALIZATION")))
-    if any(i.event_type == "ACQUISITION" for i in terms.portfolio_fee_items):
+    if any(
+        i.event_type == "ACQUISITION" or i.acquired_date is not None
+        for i in terms.portfolio_fee_items
+    ):
         changes.append(("PURCHASE_DATE_IGNORED", without_event("ACQUISITION")))
     changes.append(("OFFSET_NOT_APPLIED", {"offset_percentage": ZERO}))
     if any(p.prior_offset_carryforward > ZERO for p in terms.partners):

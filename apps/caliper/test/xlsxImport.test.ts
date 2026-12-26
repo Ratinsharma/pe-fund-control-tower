@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseBillCsv, parseInvestmentsCsv, parseInvestorsCsv } from "../src/csv.ts";
 import { parseWorkbook } from "../src/xlsxImport.ts";
-import { plainNumber, readXlsx } from "../src/xlsxReader.ts";
+import { plainNumber } from "../src/sheet.ts";
+import { readXlsx } from "../src/xlsxReader.ts";
 import { makeWorkbook, makeZip } from "./makeXlsx.ts";
 
 describe("Excel (.xlsx) importer", () => {

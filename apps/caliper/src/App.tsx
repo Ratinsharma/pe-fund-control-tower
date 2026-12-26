@@ -6,16 +6,14 @@ import {
   type NoticeVerificationItem,
   type NoticeVerificationReport,
 } from "@caliper/engine";
-import { parseBillCsv, parseInvestorsCsv, type CsvResult } from "./csv.ts";
+import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { CompanyIncomePanel, InvestmentsPanel } from "./FactsPanels.tsx";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import {
   currentDecision,
   downloadWorkspaceFile,
-  parseWorkspaceFile,
   record,
   verifyChain,
-  verifyWorkspace,
   type BillVersion,
   type ChainCheckResult,
   type DecisionAction,
@@ -25,6 +23,7 @@ import {
 } from "./ledger.ts";
 import {
   needsDecision,
+  approvalLimitCents,
   needsSecondPerson,
   requiredTermKeys,
   reviewPeriod,
@@ -34,7 +33,8 @@ import {
 } from "./review.ts";
 import { SAMPLE_BILL, SAMPLE_FACTS, SAMPLE_SOURCES, SAMPLE_TERMS } from "./sampleFund.ts";
 import { useWorkspace } from "./useWorkspace.ts";
-import { parseWorkbook } from "./xlsxImport.ts";
+import { openFundFile } from "./upgrade.ts";
+import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
 
 type View = "overview" | "setup" | "bill" | "results" | "history";
 
@@ -125,7 +125,7 @@ function makeEmptyWorkspace(): FundWorkspaceFile {
   return {
     schemaVersion: 2,
     identityStatus: "NOT_VERIFIED",
-    approvalLimitUsd: "50000.00",
+    approvalLimitUsd: "",
     activeTermsVersion: 1,
     activeBillVersion: 0,
     termsVersions: [
@@ -170,6 +170,7 @@ function sampleWorkspace(savedBy: string): FundWorkspaceFile {
   const savedAt = new Date().toISOString();
   return {
     ...makeEmptyWorkspace(),
+    approvalLimitUsd: "50000.00",
     activeBillVersion: 1,
     termsVersions: [
       { version: 1, savedAt, savedBy, terms: SAMPLE_TERMS, sources: SAMPLE_SOURCES, facts: SAMPLE_FACTS },
@@ -391,10 +392,6 @@ export function App() {
     say(`Loaded ${what}.`);
   }
 
-  async function readRows<T>(file: File, parse: (csv: string) => CsvResult<T>): Promise<CsvResult<T>> {
-    return /\.xlsx$/i.test(file.name) ? parseWorkbook(await file.arrayBuffer(), parse) : parse(await file.text());
-  }
-
   async function loadInvestors(res: ReturnType<typeof parseInvestorsCsv>, from: string) {
     if (closed()) return;
     if (!res.ok) return say(null, res.error.message);
@@ -468,17 +465,15 @@ export function App() {
   async function openFile(file: File) {
     if (!mayDiscard()) return;
     try {
-      const opened = parseWorkspaceFile(await file.text());
-      const check = await verifyWorkspace(opened);
-      if (check.ok) {
-        replace(opened);
-        say(`Opened ${file.name}. ${check.message}`);
-      } else {
-        // The failure is written into the file, so a later save cannot hide it.
-        replace(
-          await record({ ...opened, integrityFailure: check.message }, who, "OPEN_FAILED_CHECK", "", check.message),
+      const { ws: opened, check, upgraded } = await openFundFile(await file.text(), who);
+      replace(opened);
+      if (!check.ok) say(null);
+      else if (!upgraded) say(`Opened ${file.name}. ${check.message}`);
+      else {
+        say(
+          `Opened ${file.name} from an earlier version. Its terms, investors and bills were kept. Confirm each term again. Earlier decisions and sign-offs do not count. Keep the old file as your record of them.`,
         );
-        say(null);
+        setView("setup");
       }
       setSelectedId(null);
       setHistoryTerms(null);
@@ -781,7 +776,14 @@ export function App() {
                     <Field label="Fund name">
                       <input value={terms.terms.fund_name} disabled={isSigned} onChange={(e) => updateTerm({ fund_name: e.target.value })} />
                     </Field>
-                    <Field label={`Second person needed above (${cur})`}>
+                    <Field
+                      label={`Second person needed above (${cur})`}
+                      hint={
+                        approvalLimitCents(ws) === null
+                          ? "Not set. Enter your firm's own limit. 0 means every difference."
+                          : `Differences above ${fmt(ws.approvalLimitUsd)} need two people.`
+                      }
+                    >
                       <input
                         value={ws.approvalLimitUsd}
                         disabled={isSigned}
@@ -857,10 +859,10 @@ export function App() {
                 </div>
                 <div className="row">
                   <FileButton
-                    label="Upload investors (.csv or .xlsx)"
-                    accept=".csv,text/csv,.xlsx"
+                    label="Upload investors (.csv, .xlsx or .xls)"
+                    accept={TABLE_FILES}
                     disabled={isSigned}
-                    onFile={(f) => void readRows(f, parseInvestorsCsv).then((r) => loadInvestors(r, f.name))}
+                    onFile={(f) => void readTableFile(f, parseInvestorsCsv).then((r) => loadInvestors(r, f.name))}
                   />
                   <button
                     className="btn"
@@ -921,10 +923,10 @@ export function App() {
               <div className="row">
                 <FileButton
                   primary
-                  label="Upload bill (.csv or .xlsx)"
-                  accept=".csv,text/csv,.xlsx"
+                  label="Upload bill (.csv, .xlsx or .xls)"
+                  accept={TABLE_FILES}
                   disabled={isSigned}
-                  onFile={(f) => void readRows(f, parseBillCsv).then((r) => loadBill(r, f.name))}
+                  onFile={(f) => void readTableFile(f, parseBillCsv).then((r) => loadBill(r, f.name))}
                 />
                 <button
                   className="btn"
@@ -1212,8 +1214,9 @@ export function App() {
                 {needsSecondPerson(ws, selected) && (
                   <div className="stack second-person">
                     <p className="small">
-                      This is above the limit of {fmt(ws.approvalLimitUsd)}, or the difference is not known, so a second person must
-                      approve.
+                      {approvalLimitCents(ws) === null
+                        ? "No limit is set in Fund setup, so a second person must approve."
+                        : `This is above the limit of ${fmt(ws.approvalLimitUsd)}, or the difference is not known, so a second person must approve.`}
                     </p>
                     <Field label="Second person's name" hint="The name is recorded as typed, not proven.">
                       <input value={secondActor} onChange={(e) => setSecondActor(e.target.value)} />

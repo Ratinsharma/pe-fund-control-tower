@@ -95,6 +95,8 @@ export interface PortfolioCompanyFeeInput {
   lpa_basis_amount?: string | number;
   effective_date?: string | null;
   event_type?: PortfolioEventType | null;
+  /** Purchase date of an investment whose event is a sale or a write-down. */
+  acquired_date?: string | null;
 }
 
 export interface AdversarialTrapChecksInput {

@@ -4,9 +4,10 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from openpyxl import load_workbook
 
-from pe_control_tower.core.fee_verifier import verify_fee_notice
+from pe_control_tower.core.fee_verifier import _effective_deal_basis, verify_fee_notice
 from pe_control_tower.reporting.exception_report import build_fee_exception_excel
 from pe_control_tower.schemas.fee_terms import (
     FeeTermSheet,
@@ -118,3 +119,29 @@ def test_what_if_table_shows_no_figure_without_invested_capital() -> None:
     rows = response.json()["conventions"]
     assert rows
     assert all(r["total_expected"] is None and r["total_material_variance"] is None for r in rows)
+
+
+def test_bought_and_sold_in_one_period_counts_only_the_days_held() -> None:
+    def item(**update: object) -> PortfolioCompanyFeeInput:
+        fields = {
+            "item_id": "D",
+            "portfolio_company": "Co",
+            "fee_type": "OTHER",
+            "gross_amount": Decimal("0"),
+            "lpa_basis_amount": Decimal("9200000"),
+            "acquired_date": date(2026, 7, 20),
+            "effective_date": date(2026, 8, 20),
+            "event_type": "REALIZATION",
+        }
+        return PortfolioCompanyFeeInput(**{**fields, **update})
+
+    def basis(i: PortfolioCompanyFeeInput) -> Decimal:
+        return _effective_deal_basis(i, date(2026, 7, 1), date(2026, 9, 30), apply_write_down=True)
+
+    # 92 days in the quarter, so 100,000 for each day held: 31 days.
+    assert basis(item()) == Decimal("3100000.00")
+    # Half written down: 73 days owned, less half for the last 42.
+    assert basis(item(event_type="WRITEDOWN", write_down_amount=Decimal("4600000"))) == Decimal("5200000.00")
+    for bad in ({"event_type": "ACQUISITION"}, {"effective_date": date(2026, 7, 1)}):
+        with pytest.raises(ValueError):
+            item(**bad)

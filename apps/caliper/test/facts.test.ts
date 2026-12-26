@@ -94,9 +94,18 @@ describe("investments become the fee basis", () => {
     expect(problems(facts({}))).toContain("invested_capital");
   });
 
-  test("bought and reduced inside the same quarter is not modelled", () => {
-    const both = { ...DEAL, purchaseDate: "2026-07-20", soldCost: "1", soldDate: "2026-08-20" };
-    expect(problems(facts({ investments: [both] }))).toEqual(["investment-0"]);
+  // Hand-worked: 36.5m x 2% / 365 = 2,000 a day.
+  test("bought and sold inside the same quarter counts only the days held", () => {
+    const both = { ...DEAL, purchaseDate: "2026-07-20", soldCost: "36500000", soldDate: "2026-08-20" };
+    expect(fee(facts({ investments: [both] }))).toBe("62000.00"); // 31 days
+    // Half sold: 31 days at 2,000, then 42 days at 1,000.
+    expect(fee(facts({ investments: [{ ...both, soldCost: "18250000" }] }))).toBe("104000.00");
+    expect(fee(facts({ investments: [{ ...both, soldDate: "2026-07-20" }] }))).toBe("0.00");
+  });
+
+  test("bought and written down inside the same quarter", () => {
+    const both = { ...DEAL, purchaseDate: "2026-07-20", writtenDown: "18250000", writtenDownDate: "2026-08-20" };
+    expect(fee(facts({ investments: [both] }))).toBe("104000.00");
   });
 
   test("impossible rows are refused", () => {
