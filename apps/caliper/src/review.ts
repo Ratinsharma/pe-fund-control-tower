@@ -2,6 +2,7 @@
 
 import {
   computePeriodFees,
+  formatCents,
   parseDecimal,
   ratToCents,
   verifyFeeNotice,
@@ -11,7 +12,7 @@ import {
   type PeriodFeeResult,
 } from "@caliper/engine";
 import { preparePeriod, type Problem } from "./facts.ts";
-import { currentDecision, type BillVersion, type FundWorkspaceFile, type TermsVersion } from "./ledger.ts";
+import { currentDecision, type BillVersion, type FundWorkspaceFile, type LineDecision, type TermsVersion } from "./ledger.ts";
 
 export const TERM_LABELS = {
   currency: "Currency",
@@ -139,4 +140,43 @@ export function signOffBlocker(
   }
   const open = report.items.filter((i) => !isResolved(ws, i)).length;
   return open > 0 ? `${open} line(s) still need a decision or a second approval.` : null;
+}
+
+export interface SignedLine {
+  partnerId: string;
+  category: string;
+  billed: string;
+  /** Recorded with the decision. Null when no decision was recorded for the line. */
+  expected: string | null;
+  difference: string | null;
+  decision: LineDecision | null;
+}
+
+/** The bill and decisions as stored, for a signed period that can no longer be recalculated. */
+export function signedLines(ws: FundWorkspaceFile, bill: BillVersion): SignedLine[] {
+  const cents = (raw: string) => {
+    const r = parseDecimal(raw);
+    return r ? ratToCents(r) : null;
+  };
+  return bill.items.map((item) => {
+    const billed = cents(String(item.reported_amount));
+    const d = Object.hasOwn(ws.decisions, item.item_id) ? ws.decisions[item.item_id]! : null;
+    const decision =
+      d &&
+      billed !== null &&
+      d.termsVersion === ws.activeTermsVersion &&
+      d.billVersion === bill.version &&
+      cents(d.reported) === billed
+        ? d
+        : null;
+    const expected = decision?.expected == null ? null : cents(decision.expected);
+    return {
+      partnerId: item.partner_id,
+      category: item.category,
+      billed: String(item.reported_amount),
+      expected: decision?.expected ?? null,
+      difference: billed === null || expected === null ? null : formatCents(billed - expected),
+      decision,
+    };
+  });
 }

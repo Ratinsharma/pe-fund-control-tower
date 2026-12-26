@@ -8,6 +8,7 @@ import {
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { AuditorRecord } from "./AuditorRecord.tsx";
+import { SignedLines } from "./SignedLines.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { buildNextPeriod } from "./nextPeriod.ts";
@@ -30,6 +31,7 @@ import {
   needsSecondPerson,
   requiredTermKeys,
   reviewPeriod,
+  signedLines,
   signOffBlocker,
   TERM_LABELS,
   type TermKey,
@@ -1005,14 +1007,24 @@ export function App() {
 
           {view === "results" && (
             <>
-              {isSigned &&
-                (!terms.facts.investedTiming || !terms.facts.waiverAnswer || !terms.facts.lateInvestorAnswer) && (
-                  <div className="banner warn">
-                    <strong>Signed before the new questions existed.</strong> This period's sign-off stays intact
-                    {bill ? ` (bill v${bill.version}, ${fmt(bill.totalReported)})` : ""}. Its figures are not
-                    recalculated as if the new questions had been answered.
+              {isSigned && bill && !report && (
+                <section className="card stack">
+                  <div>
+                    <h2>Signed bill and decisions, as recorded</h2>
+                    <p className="small muted">
+                      {chainOk ? "The sign-off still stands. " : `${signedLabel}. `}
+                      This period cannot be recalculated, because some answers below are missing. To start the next
+                      period, reopen this one in History, answer them and sign off again.
+                    </p>
                   </div>
-                )}
+                  <SignedLines
+                    lines={signedLines(ws, bill)}
+                    fmt={fmt}
+                    categoryLabel={(c) => c.charAt(0) + c.slice(1).replace(/_/g, " ").toLowerCase()}
+                    decisionLabel={(a) => DECISION_LABELS[a as DecisionAction] ?? a}
+                  />
+                </section>
+              )}
               <Problems messages={stops} />
               {!bill && <div className="banner">No bill is loaded yet.</div>}
               {!report && review.expected && (

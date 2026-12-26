@@ -49,7 +49,9 @@ export function buildNextPeriod(
 
   const { terms: preparedTerms, problems } = preparePeriod(active.terms, active.facts);
   if (problems.length > 0) {
-    throw new Error(`Cannot carry forward credits: ${problems.map((p) => p.message).join(" ")}`);
+    throw new Error(
+      `Cannot start the next period yet. Reopen this period in History, answer what is missing and sign off again. ${problems.map((p) => p.message).join(" ")}`,
+    );
   }
   const calc = computePeriodFees(preparedTerms);
   if (calc.status === "NOT_MODELLED") {

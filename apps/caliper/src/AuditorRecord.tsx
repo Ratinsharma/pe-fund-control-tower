@@ -5,14 +5,15 @@
  */
 
 import type { NoticeVerificationReport, PeriodFeeResult } from "@caliper/engine";
-import { FEE_TYPE_LABELS, periodLabel } from "./facts.ts";
+import { FEE_TYPE_LABELS, periodLabel, usesInvestedCapital } from "./facts.ts";
 import {
   currentDecision,
   type BillVersion,
   type FundWorkspaceFile,
   type TermsVersion,
 } from "./ledger.ts";
-import { requiredTermKeys, TERM_LABELS, type TermKey } from "./review.ts";
+import { requiredTermKeys, signedLines, TERM_LABELS, type TermKey } from "./review.ts";
+import { SignedLines } from "./SignedLines.tsx";
 
 interface AuditorRecordProps {
   ws: FundWorkspaceFile;
@@ -62,7 +63,7 @@ const PLAIN_ANSWER: Record<string, string> = {
   NO: "No",
   NOT_SURE: "Not sure",
   DAILY: "Yes, from that day",
-  FIRST_DAY: "No, first day of the period",
+  FIRST_DAY: "No, the amount on the first day is used",
   "": "Not answered",
 };
 
@@ -80,10 +81,14 @@ const PLAIN_STEP_FIELD: Record<string, string> = {
   feeLineGross: "Fee before offset",
 };
 
+const PLAIN_ROUNDING: Record<string, string> = {
+  LARGEST_REMAINDER_FUND_ALLOC: "largest remainder",
+};
+
 const PLAIN_DECISION: Record<string, string> = {
   ACCEPT: "Accepted as billed",
   DISPUTE: "Disputed",
-  ASK_ADMIN: "Ask administrator",
+  ASK_ADMIN: "Asked administrator",
 };
 
 function plainTermValue(key: TermKey, terms: TermsVersion): string {
@@ -124,6 +129,8 @@ export function AuditorRecord({
   const signOff = ws.signOffs.find(
     (s) => s.termsVersion === ws.activeTermsVersion && s.billVersion === ws.activeBillVersion,
   );
+
+  const signed = isSigned && bill && !report ? signedLines(ws, bill) : null;
 
   return (
     <div className="auditor-record" aria-hidden="true">
@@ -190,8 +197,12 @@ export function AuditorRecord({
               </tr>
             )}
             <tr>
-              <td>How invested capital is measured</td>
-              <td>{PLAIN_ANSWER[terms.facts.investedTiming] ?? "Not answered"}</td>
+              <td>Does a purchase, sale or write-down during the period change the fee?</td>
+              <td>
+                {usesInvestedCapital(terms.terms)
+                  ? (PLAIN_ANSWER[terms.facts.investedTiming] ?? "Not answered")
+                  : "Not asked: the fee is not charged on invested capital"}
+              </td>
             </tr>
             <tr>
               <td>Did the manager waive any of this period's fee?</td>
@@ -310,7 +321,13 @@ export function AuditorRecord({
       )}
 
       <section className="print-section">
-        <h2>{report ? "Bill check lines and working" : "Expected fee, no bill checked"}</h2>
+        <h2>{report
+            ? "Bill check lines and working"
+            : signed
+              ? "Signed bill and decisions, as recorded"
+              : bill
+                ? "Bill loaded, not checked"
+                : "Expected fee, no bill checked"}</h2>
         {report ? (
           report.items.map((item) => {
             const dec = currentDecision(ws, item);
@@ -348,7 +365,7 @@ export function AuditorRecord({
                         <div className="print-inputs">
                           Inputs:{" "}
                           {Object.entries(st.inputs)
-                            .map(([k, v]) => `${k}=${v}`)
+                            .map(([k, v]) => `${k}=${PLAIN_ROUNDING[String(v)] ?? v}`)
                             .join(", ")}
                         </div>
                       </div>
@@ -374,6 +391,19 @@ export function AuditorRecord({
               </div>
             );
           })
+        ) : signed ? (
+          <>
+            <p>
+              This period cannot be recalculated, because some answers are missing. These are the bill and the
+              decisions stored in the file.
+            </p>
+            <SignedLines
+              lines={signed}
+              fmt={fmt}
+              categoryLabel={(c) => PLAIN_CATEGORY[c] ?? c}
+              decisionLabel={(a) => PLAIN_DECISION[a] ?? a}
+            />
+          </>
         ) : expected ? (
           <table>
             <thead>
@@ -434,7 +464,7 @@ export function AuditorRecord({
                 <td>{e.seq}</td>
                 <td>{e.who}</td>
                 <td>{e.when.slice(0, 19)}</td>
-                <td>{e.action}</td>
+                <td>{e.action.replace(/_/g, " ").toLowerCase()}</td>
                 <td>{e.oldValue}</td>
                 <td>{e.newValue}</td>
               </tr>
