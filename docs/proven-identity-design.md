@@ -1,6 +1,6 @@
 # Stage 4 Design: Proven Identity & Log Timestamping (Not Built Yet)
 
-> **Status:** Design only. Until the firm owner completes the registrations below, Caliper displays **`Identity: not verified`** everywhere and records only typed names in the local append-only hash-chained log.
+> **Status:** Design only. Nothing in this document is built. An earlier test version had a sign-in screen, a passkey button and a timestamp screen. They were removed because none of them proved anything: sign-in tokens were not checked, and the passkey was not tied to a person. Until this is built and the firm owner completes the registrations below, Caliper displays **`Identity: not verified`** everywhere and records only typed names in the local append-only hash-chained log.
 
 ## Goals
 1. Prove **who** approved or signed off a quarter using the firm's existing Microsoft Entra ID or Google Workspace account.
@@ -17,7 +17,7 @@
 5. Caliper verifies the JWT signature locally using the provider's pinned public JWKS (or a bundled snapshot refreshed explicitly by the owner), verifies `iss`, `aud`, `nonce`, and expiry, and stores **only the signed identity claim** inside the local approval log entry.
 6. Approvals combine:
    - the verified IdP identity claim (`email`, `sub`, token `jti`), and
-   - the local **WebAuthn passkey** signature over the log head hash (already wired in `apps/caliper/src/ledger.ts`).
+   - the local **WebAuthn passkey** signature over the log head hash. This needs a passkey registered to a known person beforehand, and a check of the signature against that registration. Creating a new passkey at the moment of approval proves nothing.
 
 ### Offline / CSP Impact
 - The main Caliper app page keeps `connect-src 'none'` permanently so fund data can never leave the computer.

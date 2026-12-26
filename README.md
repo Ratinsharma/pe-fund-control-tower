@@ -45,6 +45,26 @@ Fund total only, not each investor. Years 2014 to 2016, before the fee basis cha
 - Saying "not evaluated" when information is missing, instead of guessing.
 - Exporting an Excel workpaper. Most calculated cells are formulas. The gross fee in a quarter with a rate change is a typed-in value.
 
+## The browser version
+
+`apps/caliper` is a newer version that runs entirely in the browser. It has its own calculation engine in `packages/engine`, which is compared with the Python one on random cases. It covers one fund and one period at a time.
+
+- You enter the terms, investors, investments, write-downs and portfolio-company income, each with its document and page. If anything needed is missing, it says so and shows no figure.
+- It names a cause only when changing that one rule reproduces the billed amount. Otherwise it says "Cause not identified".
+- Your work is saved to a file you keep. The file detects accidental and partial edits. It does not detect a file that someone rebuilt from the start.
+- It reads `.csv`, `.xlsx` and old `.xls` (Excel 97 to 2003) files.
+- It opens fund files from the first version. Every term must then be confirmed again, and earlier decisions and sign-offs do not count.
+- You set the difference above which a second person must approve. There is no default, and sign-off waits until it is set.
+- Names on decisions and sign-offs are typed. They are not proof of who acted.
+- It does not support more than one sale of the same investment, or anything listed under "Not modelled" above.
+- Whether a cost includes the share of investors who pay no fee, and which income reduces the fee, depends on your agreement. It asks. It does not decide.
+
+```bash
+cd apps/caliper
+bun install
+bun run dev
+```
+
 ## What it does not have
 
 - **No login and no team mode.** Data is kept in a SQLite file on your computer. `deploy/docker-compose.team.yml` describes a PostgreSQL setup that was never built.
@@ -78,7 +98,8 @@ Two scores in the tool look better than they are. The synthetic-fund benchmark p
 pip install -e ".[dev]"
 
 pe-close serve            # open http://127.0.0.1:8000
-pytest -v                 # run the tests
+pytest -v                 # run the Python tests
+bun test packages/engine  # run the browser engine tests, from this folder
 pe-fee-check demo-sec     # run the three SEC-style examples
 pe-fee-check --help       # other commands
 ```

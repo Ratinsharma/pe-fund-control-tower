@@ -9,5 +9,6 @@
 *.js text eol=lf
 *.woff2 binary
 *.xlsx binary
+*.xls binary
 *.pdf binary
 *.png binary

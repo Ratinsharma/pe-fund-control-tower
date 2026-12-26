@@ -147,6 +147,7 @@ interface NormalizedDeal {
   lpaBasisAmount: Rat;
   effectiveDate: YMD | null;
   eventType: string | null;
+  acquiredDate: YMD | null;
 }
 
 function normalizePartner(p: PartnerFeeOverrideInput): NormalizedPartner {
@@ -216,6 +217,18 @@ function normalizeDeal(item: PortfolioCompanyFeeInput): NormalizedDeal {
     item.effective_date !== undefined && item.effective_date !== null
       ? toYmd(item.effective_date, `item[${item.item_id}].effective_date`)
       : null;
+  const eventType = item.event_type ?? null;
+  const acquiredDate = item.acquired_date
+    ? toYmd(item.acquired_date, `item[${item.item_id}].acquired_date`)
+    : null;
+  if (acquiredDate !== null) {
+    if ((eventType !== "REALIZATION" && eventType !== "WRITEDOWN") || effectiveDate === null) {
+      throw new Error(`item[${item.item_id}].acquired_date needs a dated sale or write-down`);
+    }
+    if (cmpYmd(effectiveDate, acquiredDate) < 0) {
+      throw new Error(`item[${item.item_id}].effective_date must be on or after acquired_date`);
+    }
+  }
   return {
     itemId: item.item_id,
     portfolioCompany: item.portfolio_company,
@@ -230,7 +243,8 @@ function normalizeDeal(item: PortfolioCompanyFeeInput): NormalizedDeal {
     permanentImpairmentFlag: item.permanent_impairment_flag ?? false,
     lpaBasisAmount,
     effectiveDate,
-    eventType: item.event_type ?? null,
+    eventType,
+    acquiredDate,
   };
 }
 
@@ -380,6 +394,16 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
       reason: "Net invested capital is not modelled separately from invested capital.",
     });
   }
+  if (
+    activeBases.has("INVESTED_CAPITAL") &&
+    !deals.some((d) => cmpRat(d.lpaBasisAmount, ZERO) > 0)
+  ) {
+    issues.push({
+      field: "portfolio_fee_items.lpa_basis_amount",
+      value: "",
+      reason: "Invested capital is missing. This period's fee is charged on it, so the fee is not known.",
+    });
+  }
   if (activeBases.has("NAV")) {
     issues.push({
       field: "fee_basis_post_step_down",
@@ -464,6 +488,14 @@ function effectiveDealBasis(
   }
 
   const eff = item.effectiveDate;
+  if (item.acquiredDate !== null && cmpYmd(item.acquiredDate, periodStart) > 0) {
+    // Bought inside this span, then sold or written down.
+    const daysFrom = (d: YMD): Rat => (cmpYmd(d, periodEnd) > 0 ? ZERO : rat(inclusiveDays(d, periodEnd), 1n));
+    const lost = item.eventType === "REALIZATION" ? item.lpaBasisAmount : writeDown;
+    const held = subRat(mulRat(item.lpaBasisAmount, daysFrom(item.acquiredDate)), mulRat(lost, daysFrom(eff)));
+    const weighted = divRat(held, rat(totalDays, 1n));
+    return centsToRat(ratToCents(cmpRat(weighted, ZERO) > 0 ? weighted : ZERO));
+  }
   if (cmpYmd(eff, periodStart) <= 0) {
     return item.eventType === "REALIZATION" ? ZERO : netStatic;
   }

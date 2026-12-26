@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import * as XLSX from "xlsx";
 import { verifyFeeNotice } from "@caliper/engine";
-import { parseBillWorkbook, parseInvestorsWorkbook } from "../src/xlsxImport.ts";
-
-function makeWorkbook(rows: unknown[][], sheetName = "AdminExport"): ArrayBuffer {
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
-}
+import { parseBillCsv, parseInvestorsCsv } from "../src/csv.ts";
+import { parseWorkbook } from "../src/xlsxImport.ts";
+import { makeWorkbook } from "./makeXlsx.ts";
 
 describe("Pilot validation — wild-format administrator Excel notices", () => {
   test("parses messy Excel with title rows, aliased headers, currency symbols, parenthesized credit, and Grand Total", async () => {
@@ -19,7 +13,7 @@ describe("Pilot validation — wild-format administrator Excel notices", () => {
       ["LP-01", "Oak Endowment", "$100,000,000.00", "0.00"],
       ["LP-02", "Harbor Pension", "$100,000,000.00", "0.00"],
     ]);
-    const inv = await parseInvestorsWorkbook(investorsBuf);
+    const inv = await parseWorkbook(investorsBuf, parseInvestorsCsv);
     expect(inv.ok).toBe(true);
     if (!inv.ok) return;
     expect(inv.items).toHaveLength(2);
@@ -34,7 +28,7 @@ describe("Pilot validation — wild-format administrator Excel notices", () => {
       ["A-4", "LP-02", "Harbor Pension", "Offset Credit", "($50,000.00)", "Transaction fee offset"],
       ["", "Grand Total", "", "", "$900,000.00", ""],
     ]);
-    const bill = await parseBillWorkbook(billBuf);
+    const bill = await parseWorkbook(billBuf, parseBillCsv);
     expect(bill.ok).toBe(true);
     if (!bill.ok) return;
     expect(bill.items).toHaveLength(4);
@@ -75,7 +69,7 @@ describe("Pilot validation — wild-format administrator Excel notices", () => {
       ["LP-02", "Mgmt Fee", "$504,109.59"],
       ["Grand Total", "", "$504,109.60"],
     ]);
-    const bill = await parseBillWorkbook(billBuf);
+    const bill = await parseWorkbook(billBuf, parseBillCsv);
     expect(bill.ok).toBe(false);
     if (!bill.ok) {
       expect(bill.error.message).toContain("504109.59");

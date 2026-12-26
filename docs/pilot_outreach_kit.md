@@ -1,4 +1,4 @@
-# Caliper v0.6.0 — Pilot Outreach Kit, Launch Post & Demo Script
+# Caliper v0.6.0: old outreach drafts (kept as a record)
 
 > **On hold. Do not send or publish anything from this file.** The statements below were written before version 0.6.0 was tested against hand-worked answers. Several were wrong:
 >
@@ -7,6 +7,8 @@
 > - The SEC examples use invented amounts.
 > - "Zero hardcoded totals" is not true for a quarter with a rate change.
 > - The run checksum does not cover individual lines, and "offline proof" showed a fixed value, not a measurement.
+> - The demo video has been removed.
+> - Every offer below to send in a notice is withdrawn. Do not ask anyone for client data, even with names removed.
 
 > **Live Release:** `https://github.com/Ratinsharma/pe-fund-control-tower/releases/tag/v0.6.0`  
 > **Repository:** `https://github.com/Ratinsharma/pe-fund-control-tower`  
@@ -14,15 +16,15 @@
 
 ---
 
-## 1. LinkedIn Launch Post (Pair with `caliper_v0.6.0_demo.mp4` + Release Link)
+## 1. LinkedIn launch post (not used)
 
-> **Draft post (on hold — was to attach `caliper_v0.6.0_demo.mp4` from the `v0.6.0` GitHub Release):**
+> **Draft post (on hold):**
 >
 > Most private equity fee checkers break the second a real administrator spreadsheet lands in your inbox—cover pages, offset row-5 headers, accounting dash zeros (`-`), legal entity names, and footnotes sitting below the total.
 >
 > I just shipped **Caliper v0.6.0** (MIT-licensed, 100% offline, pure 28-digit `Decimal` Python—zero LLM math, zero data leaving your machine).
 >
-> What it does in the 90-second clip below:
+> What it does:
 > - Parses an invented multi-tab administrator workbook (`Fee_Allocation_Schedule`, header row 5) and a workbook laid out like the **ILPA Reporting Template v2.0**, with cell citations.
 > - Surfaces the **$42,000.00** Northstar fee difference, counted once. The offset shortfall is that same money, not a second $42,000.
 > - Exports a **live-formula `.xlsx` audit workpaper** (`=SUMPRODUCT`, `=ROUND`, `=MIN`, `=MAX`). Most calculated cells are formulas. The gross fee in a quarter with a rate change is typed in. Also diplomatic GP inquiry drafts and a local MCP server with the tools in `mcp_server.py`.
@@ -120,6 +122,6 @@
 
 ---
 
-## 6. Synced 90-Second Demo Script
+## 6. Demo script
 
-See [demo_script_v0.6.0.md](demo_script_v0.6.0.md) for the exact chapter-by-chapter narration script matched to `caliper_v0.6.0_demo.mp4` (built-in captions included; optional voiceover via StillNote/OBS).
+The video has been removed. The old script is kept in [demo_script_v0.6.0.md](demo_script_v0.6.0.md).

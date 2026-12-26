@@ -118,6 +118,38 @@ def _offsettable_amount(item: PortfolioCompanyFeeInput, terms: FeeTermSheet) -> 
     return None
 
 
+def _invested_capital_missing(terms: FeeTermSheet) -> bool:
+    """True when this period's fee is charged on invested capital and none was given."""
+    return FeeBasisType.INVESTED_CAPITAL in _active_fee_bases(terms) and not any(
+        item.lpa_basis_amount > ZERO for item in terms.portfolio_fee_items
+    )
+
+
+def _without_fee_figures(items: list[FeeVerificationItem]) -> list[FeeVerificationItem]:
+    """Remove every expected fee and offset. A missing input is not a zero."""
+    kept: list[FeeVerificationItem] = []
+    for item in items:
+        fee_line = item.category in (ItemCategory.MANAGEMENT_FEE, ItemCategory.FEE_OFFSET)
+        if not fee_line or BlockingFlag.AMBIGUOUS_MATCH in item.blocking_flags:
+            kept.append(item)
+        elif not item.item_id.startswith("MISSING-OFFSET-"):
+            kept.append(
+                item.model_copy(
+                    update={
+                        "expected_amount": None,
+                        "variance": None,
+                        "abs_variance": None,
+                        "coverage_status": CoverageStatus.NOT_EVALUATED,
+                        "variance_bucket": VarianceBucket.UNVERIFIED,
+                        "cause_code": None,
+                        "calculation_proof": None,
+                        "explanation": "Not known: invested capital is missing. This period's fee is charged on it.",
+                    }
+                )
+            )
+    return kept
+
+
 def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
     """Warn when a setting leaves the result short of a full check."""
     warnings: list[str] = []
@@ -140,6 +172,10 @@ def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
     if FeeBasisType.NET_INVESTED_CAPITAL in active:
         warnings.append(
             "Net invested capital is not modelled separately from invested capital. Result is not verified."
+        )
+    if _invested_capital_missing(terms):
+        warnings.append(
+            "Invested capital is missing. This period's fee is charged on it, so the fee is not known. Result is not verified."
         )
     if FeeBasisType.NAV in active:
         warnings.append("No NAV is supplied, so a NAV fee basis is not modelled. Result is not verified.")
@@ -227,6 +263,14 @@ def _effective_deal_basis(
         return net_static
 
     eff = item.effective_date
+    acquired = item.acquired_date
+    if acquired is not None and acquired > period_start:
+        # Bought inside this span, then sold or written down.
+        owned = D(max((period_end - acquired).days + 1, 0))
+        reduced = D(max((period_end - eff).days + 1, 0))
+        lost = item.lpa_basis_amount if item.event_type == "REALIZATION" else write_down
+        weighted = (item.lpa_basis_amount * owned - lost * reduced) / D(total_days)
+        return q_cents(max(weighted, ZERO))
     if eff <= period_start:
         if item.event_type == "REALIZATION":
             return ZERO
@@ -547,31 +591,107 @@ def _compute_partner_fee_and_offset_pool(
     return expected_fees, expected_offsets, clause_refs, proofs, global_flags, sec_tags, setting_warnings
 
 
-def _classify_sec_pattern(
+_DAY_COUNTS = ("ACT/365", "ACT/360", "ACT/ACT", "30/360", "QUARTERLY_1_4")
+
+
+def _cause_hypotheses(
     terms: FeeTermSheet,
-    item: NoticeLineItem,
-    variance: Decimal,
-) -> str | None:
-    """Internal analyst classification tag (never placed in client-facing GP emails)."""
-    if variance == ZERO:
-        return None
-    desc = item.description.lower()
-    if any(
-        i.deferred_interest_amount > ZERO or i.affiliated_fund_count > 1
-        for i in terms.portfolio_fee_items
-    ) or "offset" in desc or "tzp" in desc:
-        if item.category == ItemCategory.FEE_OFFSET or "offset" in desc or any(
-            i.deferred_interest_amount > ZERO for i in terms.portfolio_fee_items
+) -> list[tuple[str, dict[str, Decimal], dict[str, Decimal]]]:
+    """Change one rule at a time and recalculate.
+
+    Mirrors `packages/engine/src/causes.ts`. Codes and order must match. A code is
+    evidence only when its recalculation reproduces the billed amount.
+    """
+    changes: list[tuple[str, dict[str, object]]] = []
+    dated = terms.step_down_trigger != StepDownTrigger.NONE and terms.step_down_date is not None
+    if dated and terms.step_down_date < terms.period_end:
+        changes.append(("STEP_DOWN_IGNORED", {"step_down_trigger": StepDownTrigger.NONE}))
+        if terms.period_start <= terms.step_down_date:
+            day_before = date.fromordinal(terms.period_start.toordinal() - 1)
+            changes.append(("STEP_DOWN_WHOLE_PERIOD", {"step_down_date": day_before}))
+        # When only one of the two changes at the step-down, this is the same as ignoring it.
+        if (
+            terms.fee_basis_pre_step_down != terms.fee_basis_post_step_down
+            and terms.annual_fee_rate_pre != terms.annual_fee_rate_post
         ):
-            return "SEC_TZP_2025_OFFSET_OR_INTEREST"
-    if terms.basis_level == BasisLevel.SECURITY_LEVEL or "security" in desc or "insight" in desc:
-        return "SEC_INSIGHT_2023_SECURITY_LEVEL_BASIS"
-    if (
-        terms.step_down_date is not None
-        and terms.period_start > terms.step_down_date
-    ) or any(i.write_down_amount > ZERO for i in terms.portfolio_fee_items):
-        return "SEC_EIC_2022_STEP_DOWN_OR_WRITEDOWN"
-    return None
+            changes.append(("RATE_NOT_REDUCED", {"annual_fee_rate_post": terms.annual_fee_rate_pre}))
+            changes.append(
+                ("BASIS_NOT_REDUCED", {"fee_basis_post_step_down": terms.fee_basis_pre_step_down})
+            )
+
+    def without_event(event: str) -> dict[str, object]:
+        def strip(i: PortfolioCompanyFeeInput) -> PortfolioCompanyFeeInput:
+            if event == "ACQUISITION" and i.acquired_date is not None:
+                return i.model_copy(update={"acquired_date": None})
+            if i.event_type != event:
+                return i
+            # Without its sale, the investment still counts only from its purchase.
+            return i.model_copy(
+                update={
+                    "event_type": "ACQUISITION" if i.acquired_date else None,
+                    "effective_date": i.acquired_date,
+                    "acquired_date": None,
+                }
+            )
+
+        return {"portfolio_fee_items": [strip(i) for i in terms.portfolio_fee_items]}
+
+    def partners_with(**update: object) -> dict[str, object]:
+        return {"partners": [p.model_copy(update=update) for p in terms.partners]}
+
+    if terms.traps.apply_write_down_step_down and any(
+        i.write_down_amount > ZERO for i in terms.portfolio_fee_items
+    ):
+        traps = terms.traps.model_copy(update={"apply_write_down_step_down": False})
+        changes.append(("WRITE_DOWN_IGNORED", {"traps": traps}))
+    if any(i.event_type == "REALIZATION" for i in terms.portfolio_fee_items):
+        changes.append(("SALE_IGNORED", without_event("REALIZATION")))
+    if any(
+        i.event_type == "ACQUISITION" or i.acquired_date is not None
+        for i in terms.portfolio_fee_items
+    ):
+        changes.append(("PURCHASE_DATE_IGNORED", without_event("ACQUISITION")))
+    changes.append(("OFFSET_NOT_APPLIED", {"offset_percentage": ZERO}))
+    if any(p.prior_offset_carryforward > ZERO for p in terms.partners):
+        changes.append(("CARRYFORWARD_NOT_APPLIED", partners_with(prior_offset_carryforward=ZERO)))
+    if any(p.fee_discount_pct > ZERO for p in terms.partners):
+        changes.append(("DISCOUNT_NOT_APPLIED", partners_with(fee_discount_pct=ZERO)))
+    if any(p.fee_rate_override is not None for p in terms.partners):
+        changes.append(("RATE_OVERRIDE_NOT_APPLIED", partners_with(fee_rate_override=None)))
+    if terms.fee_waiver_amount > ZERO:
+        changes.append(("WAIVER_NOT_APPLIED", {"fee_waiver_amount": ZERO}))
+    if terms.prior_period_true_up != ZERO:
+        changes.append(("TRUE_UP_NOT_APPLIED", {"prior_period_true_up": ZERO}))
+    for convention in _DAY_COUNTS:
+        if convention != terms.day_count.value:
+            changes.append((f"DAY_COUNT_{convention}", {"day_count": type(terms.day_count)(convention)}))
+
+    results: list[tuple[str, dict[str, Decimal], dict[str, Decimal]]] = []
+    for code, change in changes:
+        fees, offsets, *_ = _compute_partner_fee_and_offset_pool(terms.model_copy(update=change))
+        results.append((code, fees, offsets))
+    return results
+
+
+def _proven_cause_code(
+    terms: FeeTermSheet,
+    hypotheses: list[tuple[str, dict[str, Decimal], dict[str, Decimal]]],
+    category: ItemCategory,
+    partner_id: str,
+    reported: Decimal,
+) -> str | None:
+    """Codes whose recalculation reproduces the billed amount, joined by "|". None when none does."""
+    matches: list[str] = []
+    for code, fees, offsets in hypotheses:
+        if category == ItemCategory.FEE_OFFSET:
+            amount = offsets[partner_id]
+        elif terms.fee_line_basis == "GROSS":
+            amount = q_cents(fees[partner_id] + offsets[partner_id])
+        else:
+            amount = fees[partner_id]
+        if abs(q_cents(reported - amount)) <= _per_lp_tolerance(terms.rounding_tolerance_per_lp, amount):
+            matches.append(code)
+    return "|".join(matches) or None
 
 
 def _norm_partner_key(value: str) -> str:
@@ -742,6 +862,7 @@ def verify_fee_notice(
             )
 
     prelim_items: list[FeeVerificationItem] = []
+    hypotheses: list[tuple[str, dict[str, Decimal], dict[str, Decimal]]] | None = None
     rounding_candidate_sum = ZERO
     disclosure_requests: list[DisclosureRequestItem] = []
     report_warnings: list[str] = list(setting_warnings)
@@ -1045,8 +1166,28 @@ def verify_fee_notice(
             ItemCategory.EQUALIZATION_PRINCIPAL,
             ItemCategory.EQUALIZATION_INTEREST,
         ):
-            expected = eq_expected_map.get((it.category, canon_pid), ZERO)
-            calc_proof = eq_proof_map.get((it.category, canon_pid)) or proofs.get(canon_pid)
+            eq_key = (it.category, canon_pid)
+            if eq_key not in eq_expected_map:
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=it.item_id,
+                        partner_id=canon_pid,
+                        category=it.category,
+                        reported_amount=q_cents(it.reported_amount),
+                        expected_amount=None,
+                        variance=None,
+                        abs_variance=None,
+                        coverage_status=CoverageStatus.NOT_EVALUATED,
+                        variance_bucket=VarianceBucket.UNVERIFIED,
+                        blocking_flags=flags,
+                        lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
+                        explanation="Not checked: Caliper does not calculate late-investor catch-up.",
+                        source_ref=it.source_ref,
+                    )
+                )
+                continue
+            expected = eq_expected_map[eq_key]
+            calc_proof = eq_proof_map.get(eq_key) or proofs.get(canon_pid)
         else:
             prelim_items.append(
                 FeeVerificationItem(
@@ -1085,7 +1226,7 @@ def verify_fee_notice(
                 else CoverageStatus.VERIFIED_FULL
             )
             bucket = VarianceBucket.EXACT_MATCH
-            sec_tag = None
+            cause_code = None
             expl = "Exact penny match against Fee-Term Sheet." + credit_note
         elif abs_var <= _per_lp_tolerance(terms.rounding_tolerance_per_lp, expected):
             rounding_candidate_sum += abs_var
@@ -1095,13 +1236,17 @@ def verify_fee_notice(
                 else CoverageStatus.VERIFIED_FULL
             )
             bucket = VarianceBucket.ROUNDING_CONVENTION_DELTA
-            sec_tag = None
+            cause_code = None
             tol = _per_lp_tolerance(terms.rounding_tolerance_per_lp, expected)
             expl = f"Within per-LP rounding tolerance ({csym}{q_cents(tol):,.2f})." + credit_note
         else:
             cov = CoverageStatus.DISAGREEMENT
             bucket = VarianceBucket.MATERIAL_DISAGREEMENT
-            sec_tag = _classify_sec_pattern(terms, it, variance)
+            cause_code = None
+            if it.category in (ItemCategory.MANAGEMENT_FEE, ItemCategory.FEE_OFFSET):
+                if hypotheses is None:
+                    hypotheses = _cause_hypotheses(terms)
+                cause_code = _proven_cause_code(terms, hypotheses, it.category, canon_pid, reported)
             expl = (
                 f"Material variance of {csym}{variance:,.2f} (reported {csym}{reported:,.2f} vs. "
                 f"expected {csym}{expected:,.2f}) under {clause_refs.get(canon_pid, terms.lpa_version)}."
@@ -1123,7 +1268,7 @@ def verify_fee_notice(
                 lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
                 explanation=expl,
                 source_ref=it.source_ref,
-                sec_pattern_tag=sec_tag,
+                cause_code=cause_code,
                 calculation_proof=calc_proof,
             )
         )
@@ -1214,6 +1359,9 @@ def verify_fee_notice(
                 )
             )
 
+    if _invested_capital_missing(terms):
+        prelim_items = _without_fee_figures(prelim_items)
+
     # Diplomatic, relationship-safe LP-to-GP Audit Inquiry Memoranda (NEVER include internal SEC_* tags)
     letters: list[AuditInquiryLetter] = []
     for item in prelim_items:
@@ -1223,7 +1371,7 @@ def verify_fee_notice(
                     inquiry_id=f"INQ-{item.item_id}",
                     subject=f"Fee Schedule Tie-Out Question: {item.partner_id} ({terms.period_label})",
                     partner_id=item.partner_id,
-                    sec_pattern_tag=item.sec_pattern_tag,
+                    cause_code=item.cause_code,
                     dollar_impact=item.variance,
                     lpa_clause_ref=item.lpa_clause_ref,
                     body_markdown=(

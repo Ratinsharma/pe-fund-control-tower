@@ -172,6 +172,8 @@ class PortfolioCompanyFeeInput(BaseModel):
     lpa_basis_amount: Decimal = Decimal("0.00")
     effective_date: date | None = None
     event_type: Literal["ACQUISITION", "REALIZATION", "WRITEDOWN"] | None = None
+    # Purchase date of an investment whose event is a sale or a write-down.
+    acquired_date: date | None = None
 
     @model_validator(mode="after")
     def _validate_portfolio_item(self) -> "PortfolioCompanyFeeInput":
@@ -185,6 +187,11 @@ class PortfolioCompanyFeeInput(BaseModel):
             raise ValueError("deferred_interest_amount must be non-negative")
         if not (Decimal("0") <= self.fund_ownership_share <= Decimal("1")):
             raise ValueError("fund_ownership_share must be between 0 and 1")
+        if self.acquired_date is not None:
+            if self.event_type not in ("REALIZATION", "WRITEDOWN") or self.effective_date is None:
+                raise ValueError("acquired_date needs a dated sale or write-down")
+            if self.effective_date < self.acquired_date:
+                raise ValueError("effective_date must be on or after acquired_date")
         return self
 
 

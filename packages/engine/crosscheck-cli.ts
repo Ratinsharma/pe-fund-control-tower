@@ -100,7 +100,7 @@ async function main(): Promise<void> {
                   variance: it.variance,
                   coverage_status: it.coverageStatus,
                   variance_bucket: it.varianceBucket,
-                  sec_pattern_tag: it.secPatternTag,
+                  cause_code: it.causeCode,
                   counts_in_total: it.countsInTotal,
                 })),
               }

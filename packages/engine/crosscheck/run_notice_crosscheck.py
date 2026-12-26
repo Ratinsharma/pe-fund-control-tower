@@ -16,7 +16,11 @@ import sys
 import time
 from decimal import Decimal
 
-from pe_control_tower.core.fee_verifier import _compute_partner_fee_and_offset_pool, verify_fee_notice
+from pe_control_tower.core.fee_verifier import (
+    _cause_hypotheses,
+    _compute_partner_fee_and_offset_pool,
+    verify_fee_notice,
+)
 from pe_control_tower.schemas.fee_terms import FeeTermSheet
 from pe_control_tower.schemas.verification import ItemCategory, NoticeLineItem
 
@@ -71,6 +75,18 @@ def generate_notice(rng: random.Random, terms: FeeTermSheet) -> list[NoticeLineI
                     description="Fee offset credit",
                 )
             )
+        if rng.random() < 0.12:
+            idx += 1
+            items.append(
+                NoticeLineItem(
+                    item_id=f"L-{idx}",
+                    partner_id=pid,
+                    partner_name=p.partner_name,
+                    category=rng.choice([ItemCategory.EQUALIZATION_PRINCIPAL, ItemCategory.EQUALIZATION_INTEREST]),
+                    reported_amount=Decimal(f"{rng.randint(1000, 50000000) / 100:.2f}"),
+                    description="Late-investor catch-up",
+                )
+            )
     if rng.random() < 0.08:
         idx += 1
         items.append(
@@ -93,69 +109,119 @@ def generate_notice(rng: random.Random, terms: FeeTermSheet) -> list[NoticeLineI
     return items
 
 
+def break_one_rule(
+    rng: random.Random, terms: FeeTermSheet, notice: list[NoticeLineItem]
+) -> list[NoticeLineItem]:
+    """Rebill the notice as if one rule had been broken, so named causes are compared too."""
+    code, fees, offsets = rng.choice(_cause_hypotheses(terms))
+    del code
+    out: list[NoticeLineItem] = []
+    for item in notice:
+        pid = item.partner_id
+        if pid not in fees:
+            out.append(item)
+            continue
+        if item.category == ItemCategory.FEE_OFFSET:
+            amount = offsets[pid]
+        elif terms.fee_line_basis == "GROSS":
+            amount = fees[pid] + offsets[pid]
+        else:
+            amount = fees[pid]
+        out.append(item.model_copy(update={"reported_amount": amount}))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cases", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--broken-share", type=float, default=0.25, help="share of bills made by breaking one rule"
+    )
+    parser.add_argument("--batch", type=int, default=5000)
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
+    # Separate stream, so the cases for a given seed stay the same as before.
+    break_rng = random.Random(args.seed + 1_000_003)
     t0 = time.perf_counter()
-    cases: list[tuple[FeeTermSheet, list[NoticeLineItem]]] = []
-    for i in range(args.cases):
-        t = generate_case(rng, i)
-        basis = rng.choice([None, "NET", "GROSS"])
-        t = t.model_copy(update={"fee_line_basis": basis})
-        cases.append((t, generate_notice(rng, t)))
-
-    py_reports = [verify_fee_notice(t, n) for t, n in cases]
-    payload = "\n".join(
-        json.dumps(
-            {
-                "terms": json.loads(t.model_dump_json()),
-                "notice": [json.loads(x.model_dump_json()) for x in n],
-            }
-        )
-        for t, n in cases
-    ) + "\n"
-
-    proc = subprocess.run(
-        ["bun", "packages/engine/crosscheck-cli.ts"],
-        input=payload,
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-    assert len(out_lines) == args.cases
-
+    compared = 0
     mismatches = []
-    for i, line in enumerate(out_lines):
-        row = json.loads(line)
-        ts_rep = row["notice_report"]
-        py_rep = py_reports[i]
-        checks = [
-            ("verification_status", py_rep.verification_status.value, ts_rep["verification_status"]),
-            ("missing_partner_ids", py_rep.missing_partner_ids, ts_rep["missing_partner_ids"]),
-            ("items_checked", py_rep.items_checked, ts_rep["items_checked"]),
-            ("verified_full_count", py_rep.verified_full_count, ts_rep["verified_full_count"]),
-            ("rounding_delta_count", py_rep.rounding_delta_count, ts_rep["rounding_delta_count"]),
-            ("disagreement_count", py_rep.disagreement_count, ts_rep["disagreement_count"]),
-            ("partial_count", py_rep.partial_count, ts_rep["partial_count"]),
-            ("not_evaluated_count", py_rep.not_evaluated_count, ts_rep["not_evaluated_count"]),
-            ("total_reported", f"{py_rep.total_reported:.2f}", ts_rep["total_reported"]),
-            ("total_expected", f"{py_rep.total_expected:.2f}", ts_rep["total_expected"]),
-            ("total_material_variance", f"{py_rep.total_material_variance:.2f}", ts_rep["total_material_variance"]),
-            ("total_abs_material_variance", f"{py_rep.total_abs_material_variance:.2f}", ts_rep["total_abs_material_variance"]),
-            ("total_rounding_delta", f"{py_rep.total_rounding_delta:.2f}", ts_rep["total_rounding_delta"]),
-        ]
-        diffs = {k: {"py": pv, "ts": tv} for k, pv, tv in checks if pv != tv}
-        if diffs:
-            mismatches.append({"case": i, "diffs": diffs})
+    bills_with_named_cause = 0
+
+    while compared < args.cases:
+        count = min(args.batch, args.cases - compared)
+        cases: list[tuple[FeeTermSheet, list[NoticeLineItem]]] = []
+        for i in range(count):
+            t = generate_case(rng, compared + i)
+            basis = rng.choice([None, "NET", "GROSS"])
+            t = t.model_copy(update={"fee_line_basis": basis})
+            notice = generate_notice(rng, t)
+            if break_rng.random() < args.broken_share:
+                notice = break_one_rule(break_rng, t, notice)
+            cases.append((t, notice))
+
+        py_reports = [verify_fee_notice(t, n) for t, n in cases]
+        payload = "\n".join(
+            json.dumps(
+                {
+                    "terms": json.loads(t.model_dump_json()),
+                    "notice": [json.loads(x.model_dump_json()) for x in n],
+                }
+            )
+            for t, n in cases
+        ) + "\n"
+
+        proc = subprocess.run(
+            ["bun", "packages/engine/crosscheck-cli.ts"],
+            input=payload,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        assert len(out_lines) == count
+
+        for i, line in enumerate(out_lines):
+            row = json.loads(line)
+            ts_rep = row["notice_report"]
+            py_rep = py_reports[i]
+            if any(it.cause_code for it in py_rep.items):
+                bills_with_named_cause += 1
+            checks = [
+                ("verification_status", py_rep.verification_status.value, ts_rep["verification_status"]),
+                ("missing_partner_ids", py_rep.missing_partner_ids, ts_rep["missing_partner_ids"]),
+                ("items_checked", py_rep.items_checked, ts_rep["items_checked"]),
+                ("verified_full_count", py_rep.verified_full_count, ts_rep["verified_full_count"]),
+                ("rounding_delta_count", py_rep.rounding_delta_count, ts_rep["rounding_delta_count"]),
+                ("disagreement_count", py_rep.disagreement_count, ts_rep["disagreement_count"]),
+                ("partial_count", py_rep.partial_count, ts_rep["partial_count"]),
+                ("not_evaluated_count", py_rep.not_evaluated_count, ts_rep["not_evaluated_count"]),
+                ("total_reported", f"{py_rep.total_reported:.2f}", ts_rep["total_reported"]),
+                ("total_expected", f"{py_rep.total_expected:.2f}", ts_rep["total_expected"]),
+                ("total_material_variance", f"{py_rep.total_material_variance:.2f}", ts_rep["total_material_variance"]),
+                ("total_abs_material_variance", f"{py_rep.total_abs_material_variance:.2f}", ts_rep["total_abs_material_variance"]),
+                ("total_rounding_delta", f"{py_rep.total_rounding_delta:.2f}", ts_rep["total_rounding_delta"]),
+                (
+                    "cause_codes",
+                    [it.cause_code for it in py_rep.items],
+                    [it["cause_code"] for it in ts_rep["items"]],
+                ),
+            ]
+            diffs = {k: {"py": pv, "ts": tv} for k, pv, tv in checks if pv != tv}
+            if diffs:
+                mismatches.append({"case": compared + i, "diffs": diffs})
+
+        compared += count
+        print(
+            f"batch done: {compared}/{args.cases} cases | mismatches={len(mismatches)} | {time.perf_counter() - t0:.1f}s",
+            flush=True,
+        )
 
     summary = {
         "cases": args.cases,
         "mismatches": len(mismatches),
+        "bills_with_a_named_cause": bills_with_named_cause,
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "sample_mismatches": mismatches[:10],
     }

@@ -109,6 +109,9 @@ def generate_case(rng: random.Random, idx: int) -> FeeTermSheet:
         eff_date = None
         if ev is not None:
             eff_date = period_start + dt.timedelta(days=rng.randint(-45, span_days + 45))
+        acquired = None
+        if ev in ("REALIZATION", "WRITEDOWN") and rng.random() < 0.5:
+            acquired = eff_date - dt.timedelta(days=rng.randint(0, span_days))
         items.append(
             PortfolioCompanyFeeInput(
                 item_id=f"I-{d_idx + 1}",
@@ -124,6 +127,7 @@ def generate_case(rng: random.Random, idx: int) -> FeeTermSheet:
                 lpa_basis_amount=Decimal(_dec_str(rng, 0, 80_000_000)) if rng.random() < 0.8 else Decimal("0.00"),
                 effective_date=eff_date,
                 event_type=ev,
+                acquired_date=acquired,
             )
         )
 

@@ -11,6 +11,7 @@
 
 import { allocateCents, type Weight } from "./allocate.ts";
 import { inclusiveDays, parseYmd, type YMD } from "./calendar.ts";
+import { causeHypotheses, describeCauses, type CauseHypothesis } from "./causes.ts";
 import { computePeriodFeesForComparison } from "./feeEngine.ts";
 import {
   addRat,
@@ -66,7 +67,8 @@ export interface NoticeVerificationItem {
   lpaClauseRef: string;
   explanation: string;
   plainCause: string | null;
-  secPatternTag: string | null;
+  /** Rule change(s) proven to reproduce the billed amount, joined by "|". Null when none does. */
+  causeCode: string | null;
   countsInTotal: number;
   partnerWorking: PartnerFeeResult | null;
 }
@@ -133,11 +135,23 @@ function fmtMoney(currency: string, cents: bigint): string {
   return `${neg ? "-" : ""}${currencySymbol(currency)}${whole}.${frac}`;
 }
 
-function perLpToleranceCents(configuredCents: bigint, expectedCents: bigint): bigint {
-  if (configuredCents <= 0n) return 0n;
-  const scaledRat = mulRat(centsToRat(absBigInt(expectedCents)), TOLERANCE_SLOPE);
-  const scaledCents = ratToCents(scaledRat);
-  return configuredCents >= scaledCents ? configuredCents : scaledCents;
+/**
+ * A tolerance of 0 is strict. A larger tolerance is never shrunk. The result is
+ * exact and must not be rounded before comparing: rounding 0.1293 up to 0.13
+ * would accept a difference the Python reference rejects.
+ */
+function perLpTolerance(configured: Rat, expectedCents: bigint): Rat {
+  if (cmpRat(configured, ZERO) <= 0) return ZERO;
+  const scaled = mulRat(centsToRat(absBigInt(expectedCents)), TOLERANCE_SLOPE);
+  return cmpRat(configured, scaled) >= 0 ? configured : scaled;
+}
+
+function exceeds(cents: bigint, tolerance: Rat): boolean {
+  return cmpRat(centsToRat(cents), tolerance) > 0;
+}
+
+function fmtTolerance(tolerance: Rat): string {
+  return formatCents(ratToCents(tolerance));
 }
 
 function offsetCreditCents(amountCents: bigint): bigint {
@@ -159,47 +173,6 @@ function lineTotalSign(
   return separate ? -1 : 0;
 }
 
-function classifySecPattern(
-  terms: FeeTermSheetInput,
-  item: NoticeLineItemInput,
-  varianceCents: bigint,
-): { tag: string | null; plain: string | null } {
-  if (varianceCents === 0n) return { tag: null, plain: null };
-  const desc = (item.description ?? "").toLowerCase();
-  const deals = terms.portfolio_fee_items ?? [];
-  const hasDeferred = deals.some((d) => cmpRat(toRat(d.deferred_interest_amount, ZERO), ZERO) > 0);
-  const hasAffil = deals.some((d) => (d.affiliated_fund_count ?? 1) > 1);
-  if (hasDeferred || hasAffil || desc.includes("offset") || desc.includes("tzp")) {
-    if (item.category === "FEE_OFFSET" || desc.includes("offset") || hasDeferred) {
-      return {
-        tag: "SEC_TZP_2025_OFFSET_OR_INTEREST",
-        plain: "Fee offset or deferred interest on portfolio-company fees differs from the terms.",
-      };
-    }
-  }
-  if (
-    terms.basis_level === "SECURITY_LEVEL" ||
-    desc.includes("security") ||
-    desc.includes("insight")
-  ) {
-    return {
-      tag: "SEC_INSIGHT_2023_SECURITY_LEVEL_BASIS",
-      plain: "Fee basis appears not to reflect security-level adjustments.",
-    };
-  }
-  const hasWriteDown = deals.some((d) => cmpRat(toRat(d.write_down_amount, ZERO), ZERO) > 0);
-  if (
-    (terms.step_down_date && terms.period_start > terms.step_down_date) ||
-    hasWriteDown
-  ) {
-    return {
-      tag: "SEC_EIC_2022_STEP_DOWN_OR_WRITEDOWN",
-      plain: "Post-step-down rate, fee basis, or write-down adjustment differs from the terms.",
-    };
-  }
-  return { tag: null, plain: null };
-}
-
 function computeUnfundedCents(
   commitment: Rat,
   itdContributions: Rat,
@@ -210,6 +183,30 @@ function computeUnfundedCents(
   if (raw < 0n) return 0n;
   if (raw > commCents) return commCents;
   return raw;
+}
+
+/** Removes every expected fee and offset. A missing input is not a zero. */
+function withoutFeeFigures(items: NoticeVerificationItem[]): NoticeVerificationItem[] {
+  const reason = "Not known: invested capital is missing. This period's fee is charged on it.";
+  return items
+    .filter((it) => !it.itemId.startsWith("MISSING-OFFSET-"))
+    .map((it) => {
+      const feeLine = it.category === "MANAGEMENT_FEE" || it.category === "FEE_OFFSET";
+      if (!feeLine || it.blockingFlags.includes("AMBIGUOUS_MATCH")) return it;
+      return {
+        ...it,
+        expectedAmount: null,
+        variance: null,
+        absVariance: null,
+        toleranceUsed: null,
+        coverageStatus: "NOT_EVALUATED",
+        varianceBucket: "UNVERIFIED",
+        explanation: reason,
+        plainCause: reason,
+        causeCode: null,
+        partnerWorking: null,
+      };
+    });
 }
 
 /**
@@ -228,8 +225,8 @@ export function verifyFeeNotice(
   const lpaVersion = terms.lpa_version ?? "LPA-v1.0";
   const perspective = terms.perspective ?? "GP_PRE_RELEASE";
   const feeLineBasis = terms.fee_line_basis ?? null;
-  const tolPerLpCents = toCents(terms.rounding_tolerance_per_lp, 5n);
-  const tolFundCents = toCents(terms.rounding_tolerance_fund, 50n);
+  const tolPerLp = toRat(terms.rounding_tolerance_per_lp, rat(5n, 100n));
+  const tolFund = toRat(terms.rounding_tolerance_fund, rat(50n, 100n));
   const deals = terms.portfolio_fee_items ?? [];
   const partners = terms.partners ?? [];
   const traps = terms.traps;
@@ -358,7 +355,26 @@ export function verifyFeeNotice(
     globalFlags.push("POLICY_JUDGMENT_REQUIRED");
   }
 
-  const prelimItems: NoticeVerificationItem[] = [];
+  let hypotheses: CauseHypothesis[] | null = null;
+  const provenCauses = (category: ItemCategory, pid: string, reportedCents: bigint): string[] => {
+    if (category !== "MANAGEMENT_FEE" && category !== "FEE_OFFSET") return [];
+    hypotheses ??= causeHypotheses(terms);
+    return hypotheses
+      .filter(({ partners: byId }) => {
+        const p = byId.get(pid);
+        if (!p) return false;
+        const amount =
+          category === "FEE_OFFSET"
+            ? toCents(p.appliedOffset)
+            : feeLineBasis === "GROSS"
+              ? toCents(p.netFee) + toCents(p.appliedOffset)
+              : toCents(p.netFee);
+        return !exceeds(absBigInt(reportedCents - amount), perLpTolerance(tolPerLp, amount));
+      })
+      .map((h) => h.code);
+  };
+
+  let prelimItems: NoticeVerificationItem[] = [];
   const unknownPartnerSet = new Set<string>();
   let roundingCandidateSum = 0n;
 
@@ -396,7 +412,7 @@ export function verifyFeeNotice(
         explanation:
           "Portfolio-company fee detail not disclosed in LP-only documents; cannot verify offset.",
         plainCause: "Portfolio-company fee schedule not disclosed.",
-        secPatternTag: null,
+        causeCode: null,
         countsInTotal: 1,
         partnerWorking: null,
       });
@@ -422,7 +438,7 @@ export function verifyFeeNotice(
             ? "Unknown partner ID requires human disambiguation."
             : "Duplicate line item requires human disambiguation.",
         plainCause: rpid === null ? "Unknown investor" : "Duplicate line item",
-        secPatternTag: null,
+        causeCode: null,
         countsInTotal: 1,
         partnerWorking: null,
       });
@@ -435,7 +451,7 @@ export function verifyFeeNotice(
       const fairCents = splitFair.get(ek)?.get(canonPid) ?? 0n;
       const weight = splitWeight.get(ek)?.get(canonPid) ?? ZERO;
       const sole = (splitInvestors.get(ek)?.size ?? 0) < 2;
-      const tolFair = perLpToleranceCents(tolPerLpCents, fairCents);
+      const tolFair = perLpTolerance(tolPerLp, fairCents);
 
       if (it.category === "CAPITAL_CALL") {
         const pObj = partnerById.get(canonPid)!;
@@ -455,9 +471,9 @@ export function verifyFeeNotice(
         const remaining = unfunded - prior > 0n ? unfunded - prior : 0n;
         const over = reportedCents - remaining;
         const totalCalls = callsByInvestor.get(canonPid) ?? 0n;
-        const tolCap = perLpToleranceCents(tolPerLpCents, remaining);
-        const tolUnfunded = perLpToleranceCents(tolPerLpCents, unfunded);
-        if (totalCalls - unfunded > tolUnfunded && over > tolCap) {
+        const tolCap = perLpTolerance(tolPerLp, remaining);
+        const tolUnfunded = perLpTolerance(tolPerLp, unfunded);
+        if (exceeds(totalCalls - unfunded, tolUnfunded) && exceeds(over, tolCap)) {
           prelimItems.push({
             itemId: it.item_id,
             partnerId: canonPid,
@@ -466,14 +482,14 @@ export function verifyFeeNotice(
             expectedAmount: formatCents(remaining),
             variance: formatCents(over),
             absVariance: formatCents(absBigInt(over)),
-            toleranceUsed: formatCents(tolCap),
+            toleranceUsed: fmtTolerance(tolCap),
             coverageStatus: "DISAGREEMENT",
             varianceBucket: "MATERIAL_DISAGREEMENT",
             blockingFlags: flags,
             lpaClauseRef: clause,
             explanation: `Call of ${fmtMoney(currency, reportedCents)} exceeds unfunded commitment still available (${fmtMoney(currency, remaining)}) by ${fmtMoney(currency, over)}.`,
             plainCause: "Capital call exceeds unfunded commitment",
-            secPatternTag: null,
+            causeCode: null,
             countsInTotal: 1,
             partnerWorking: null,
           });
@@ -482,7 +498,7 @@ export function verifyFeeNotice(
       }
 
       const diff = absBigInt(reportedCents - fairCents);
-      if (diff > tolFair && (!sole || cmpRat(weight, ZERO) === 0)) {
+      if (exceeds(diff, tolFair) && (!sole || cmpRat(weight, ZERO) === 0)) {
         const varianceCents = reportedCents - fairCents;
         prelimItems.push({
           itemId: it.item_id,
@@ -492,14 +508,14 @@ export function verifyFeeNotice(
           expectedAmount: formatCents(fairCents),
           variance: formatCents(varianceCents),
           absVariance: formatCents(absBigInt(varianceCents)),
-          toleranceUsed: formatCents(tolFair),
+          toleranceUsed: fmtTolerance(tolFair),
           coverageStatus: "DISAGREEMENT",
           varianceBucket: "MATERIAL_DISAGREEMENT",
           blockingFlags: flags,
           lpaClauseRef: clause,
           explanation: `This line is ${fmtMoney(currency, reportedCents)} and this investor's share of the notice is ${fmtMoney(currency, fairCents)}.`,
           plainCause: "Share does not match commitment split",
-          secPatternTag: null,
+          causeCode: null,
           countsInTotal: 1,
           partnerWorking: null,
         });
@@ -524,7 +540,7 @@ export function verifyFeeNotice(
             ? "Only one investor is on this notice, so the split says nothing. The total has nothing to be checked against."
             : "The split between investors is right, but the total has nothing to be checked against.",
           plainCause: null,
-          secPatternTag: null,
+          causeCode: null,
           countsInTotal: 1,
           partnerWorking: null,
         });
@@ -543,7 +559,7 @@ export function verifyFeeNotice(
         expectedAmount: formatCents(fairCents),
         variance: formatCents(varianceCents),
         absVariance: formatCents(absVar),
-        toleranceUsed: formatCents(tolFair),
+        toleranceUsed: fmtTolerance(tolFair),
         coverageStatus: "PARTIAL",
         varianceBucket: bucket,
         blockingFlags: flags,
@@ -551,7 +567,7 @@ export function verifyFeeNotice(
         explanation:
           "The split between investors is right, but the total has nothing to be checked against.",
         plainCause: null,
-        secPatternTag: null,
+        causeCode: null,
         countsInTotal: 1,
         partnerWorking: null,
       });
@@ -565,8 +581,8 @@ export function verifyFeeNotice(
       const grossLineCents = netCents + appliedCents;
       const reportedFeeCents = toCents(it.reported_amount);
       if (feeLineBasis === null) {
-        const tolOff = perLpToleranceCents(tolPerLpCents, appliedCents);
-        const tolFee = perLpToleranceCents(tolPerLpCents, grossLineCents);
+        const tolOff = perLpTolerance(tolPerLp, appliedCents);
+        const tolFee = perLpTolerance(tolPerLp, grossLineCents);
         let matchingOffset = false;
         for (let j = 0; j < noticeItems.length; j += 1) {
           const other = noticeItems[j]!;
@@ -576,12 +592,12 @@ export function verifyFeeNotice(
             continue;
           }
           const amt = offsetCreditCents(toCents(other.reported_amount));
-          if (amt !== 0n && absBigInt(amt - appliedCents) <= tolOff) {
+          if (amt !== 0n && !exceeds(absBigInt(amt - appliedCents), tolOff)) {
             matchingOffset = true;
             break;
           }
         }
-        if (matchingOffset && absBigInt(reportedFeeCents - grossLineCents) <= tolFee) {
+        if (matchingOffset && !exceeds(absBigInt(reportedFeeCents - grossLineCents), tolFee)) {
           const judgeFlags: BlockingFlag[] = flags.includes("POLICY_JUDGMENT_REQUIRED")
             ? flags
             : [...flags, "POLICY_JUDGMENT_REQUIRED"];
@@ -600,7 +616,7 @@ export function verifyFeeNotice(
             lpaClauseRef: clause,
             explanation: `The fee line of ${fmtMoney(currency, reportedFeeCents)} matches the fee before the offset (${fmtMoney(currency, grossLineCents)}). The fee after the offset is ${fmtMoney(currency, netCents)}. Set Fee line is shown to Before the offset (GROSS) or After the offset (NET).`,
             plainCause: "Fee line basis (gross vs net) not specified",
-            secPatternTag: null,
+            causeCode: null,
             countsInTotal: 1,
             partnerWorking: cp,
           });
@@ -614,7 +630,30 @@ export function verifyFeeNotice(
       it.category === "EQUALIZATION_PRINCIPAL" ||
       it.category === "EQUALIZATION_INTEREST"
     ) {
-      expectedCents = eqExpected.get(`${it.category}\u0000${canonPid}`) ?? 0n;
+      const eqVal = eqExpected.get(`${it.category}\u0000${canonPid}`);
+      if (eqVal === undefined) {
+        prelimItems.push({
+          itemId: it.item_id,
+          partnerId: canonPid,
+          category: it.category,
+          reportedAmount: formatCents(toCents(it.reported_amount)),
+          expectedAmount: null,
+          variance: null,
+          absVariance: null,
+          toleranceUsed: null,
+          coverageStatus: "NOT_EVALUATED",
+          varianceBucket: "UNVERIFIED",
+          blockingFlags: flags,
+          lpaClauseRef: clause,
+          explanation: "Not checked: Caliper does not calculate late-investor catch-up.",
+          plainCause: null,
+          causeCode: null,
+          countsInTotal: 1,
+          partnerWorking: cp,
+        });
+        continue;
+      }
+      expectedCents = eqVal;
     } else {
       prelimItems.push({
         itemId: it.item_id,
@@ -631,7 +670,7 @@ export function verifyFeeNotice(
         lpaClauseRef: clause,
         explanation: "This line has no check.",
         plainCause: null,
-        secPatternTag: null,
+        causeCode: null,
         countsInTotal: 1,
         partnerWorking: cp,
       });
@@ -647,11 +686,11 @@ export function verifyFeeNotice(
 
     const varianceCents = reportedCents - expectedCents;
     const absVar = absBigInt(varianceCents);
-    const tol = perLpToleranceCents(tolPerLpCents, expectedCents);
+    const tol = perLpTolerance(tolPerLp, expectedCents);
 
     let cov: CoverageStatus;
     let bucket: VarianceBucket;
-    let secTag: string | null = null;
+    let causeCode: string | null = null;
     let plainCause: string | null = null;
     let expl: string;
 
@@ -659,17 +698,17 @@ export function verifyFeeNotice(
       cov = flags.includes("POLICY_JUDGMENT_REQUIRED") ? "PARTIAL" : "VERIFIED_FULL";
       bucket = "EXACT_MATCH";
       expl = `Exact penny match against Fee-Term Sheet.${creditNote}`;
-    } else if (absVar <= tol) {
+    } else if (!exceeds(absVar, tol)) {
       roundingCandidateSum += absVar;
       cov = flags.includes("POLICY_JUDGMENT_REQUIRED") ? "PARTIAL" : "VERIFIED_FULL";
       bucket = "ROUNDING_CONVENTION_DELTA";
-      expl = `Within per-LP rounding tolerance (${fmtMoney(currency, tol)}).${creditNote}`;
+      expl = `Within per-LP rounding tolerance (${fmtMoney(currency, ratToCents(tol))}).${creditNote}`;
     } else {
       cov = "DISAGREEMENT";
       bucket = "MATERIAL_DISAGREEMENT";
-      const cls = classifySecPattern(terms, it, varianceCents);
-      secTag = cls.tag;
-      plainCause = cls.plain;
+      const codes = provenCauses(it.category, canonPid, reportedCents);
+      causeCode = codes.length > 0 ? codes.join("|") : null;
+      plainCause = describeCauses(codes);
       expl = `Material variance of ${fmtMoney(currency, varianceCents)} (reported ${fmtMoney(currency, reportedCents)} vs. expected ${fmtMoney(currency, expectedCents)}) under ${clause}.${creditNote}`;
     }
 
@@ -681,21 +720,21 @@ export function verifyFeeNotice(
       expectedAmount: formatCents(expectedCents),
       variance: formatCents(varianceCents),
       absVariance: formatCents(absVar),
-      toleranceUsed: formatCents(tol),
+      toleranceUsed: fmtTolerance(tol),
       coverageStatus: cov,
       varianceBucket: bucket,
       blockingFlags: flags,
       lpaClauseRef: clause,
       explanation: expl,
       plainCause,
-      secPatternTag: secTag,
+      causeCode,
       countsInTotal: 1,
       partnerWorking: cp,
     });
   }
 
   // Fund-level rounding cap promotion
-  if (roundingCandidateSum > tolFundCents) {
+  if (exceeds(roundingCandidateSum, tolFund)) {
     for (let i = 0; i < prelimItems.length; i += 1) {
       const item = prelimItems[i]!;
       if (item.varianceBucket === "ROUNDING_CONVENTION_DELTA") {
@@ -703,7 +742,7 @@ export function verifyFeeNotice(
           ...item,
           coverageStatus: "DISAGREEMENT",
           varianceBucket: "MATERIAL_DISAGREEMENT",
-          explanation: `Aggregate rounding delta (${fmtMoney(currency, roundingCandidateSum)}) exceeded fund cap (${fmtMoney(currency, tolFundCents)}); promoted to MATERIAL_DISAGREEMENT.`,
+          explanation: `Aggregate rounding delta (${fmtMoney(currency, roundingCandidateSum)}) exceeded fund cap (${fmtMoney(currency, ratToCents(tolFund))}); promoted to MATERIAL_DISAGREEMENT.`,
         };
       }
     }
@@ -735,14 +774,14 @@ export function verifyFeeNotice(
           expectedAmount: formatCents(expCents),
           variance: formatCents(-expCents),
           absVariance: formatCents(expCents),
-          toleranceUsed: formatCents(perLpToleranceCents(tolPerLpCents, expCents)),
+          toleranceUsed: fmtTolerance(perLpTolerance(tolPerLp, expCents)),
           coverageStatus: "NOT_EVALUATED",
           varianceBucket: "UNVERIFIED",
           blockingFlags: [...globalFlags, "MISSING_PARTNER_NOTICE"],
           lpaClauseRef: cp?.clauseRef ?? lpaVersion,
           explanation: `Completeness error: partner ${p.partner_id} has expected fee ${fmtMoney(currency, expCents)} but no management fee notice line was provided.`,
           plainCause: "Missing from bill",
-          secPatternTag: null,
+          causeCode: null,
           countsInTotal: 1,
           partnerWorking: cp,
         });
@@ -781,18 +820,22 @@ export function verifyFeeNotice(
         expectedAmount: formatCents(appliedCents),
         variance: formatCents(-appliedCents),
         absVariance: formatCents(appliedCents),
-        toleranceUsed: formatCents(perLpToleranceCents(tolPerLpCents, appliedCents)),
+        toleranceUsed: fmtTolerance(perLpTolerance(tolPerLp, appliedCents)),
         coverageStatus: "DISAGREEMENT",
         varianceBucket: "MATERIAL_DISAGREEMENT",
         blockingFlags: [...globalFlags],
         lpaClauseRef: cp?.clauseRef ?? lpaVersion,
         explanation: `No offset line was on the notice. The offset of ${fmtMoney(currency, appliedCents)} was not given.`,
         plainCause: "Fee offset omitted from bill",
-        secPatternTag: null,
+        causeCode: null,
         countsInTotal: 1,
         partnerWorking: cp,
       });
     }
+  }
+
+  if (notModelled.some((n) => n.field === "portfolio_fee_items.lpa_basis_amount")) {
+    prelimItems = withoutFeeFigures(prelimItems);
   }
 
   // Assign countsInTotal and compute totals

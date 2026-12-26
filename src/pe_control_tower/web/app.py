@@ -284,12 +284,13 @@ def api_what_if_convention(payload: WhatIfConventionPayload) -> dict[str, Any]:
     ):
         alt_terms = base_terms.model_copy(update={"day_count": conv})
         rep = verify_fee_notice(alt_terms, items)
+        known = any(i.expected_amount is not None for i in rep.items)
         results.append(
             {
                 "convention": conv.value,
                 "is_selected": conv == base_terms.day_count,
-                "total_expected": str(rep.total_expected),
-                "total_material_variance": str(rep.total_material_variance),
+                "total_expected": str(rep.total_expected) if known else None,
+                "total_material_variance": str(rep.total_material_variance) if known else None,
                 "disagreement_count": rep.disagreement_count,
             }
         )
