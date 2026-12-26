@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from fractions import Fraction
 from typing import Iterable, Mapping, Sequence
 
 CENT = Decimal("0.01")
@@ -83,31 +84,43 @@ def _quarter_bounds(d: date) -> tuple[date, date]:
     return start, end
 
 
-def _quarterly_year_fraction(start_date: date, end_date: date) -> Decimal:
-    """Sum of (days covered / days in that calendar quarter) / 4."""
-    total = ZERO
+def _quarterly_year_fraction_exact(start_date: date, end_date: date) -> Fraction:
+    """Exact rational sum of (days covered / days in that calendar quarter) / 4."""
+    total = Fraction(0)
     cursor = start_date
     while cursor <= end_date:
         _q_start, q_end = _quarter_bounds(cursor)
         seg_end = end_date if end_date < q_end else q_end
         covered = _inclusive_days(cursor, seg_end)
         q_len = _inclusive_days(_q_start, q_end)
-        total += D(covered) / D(q_len) / D(4)
+        total += Fraction(covered, q_len * 4)
+        cursor = _next_day(seg_end)
+    return total
+
+
+def _quarterly_year_fraction(start_date: date, end_date: date) -> Decimal:
+    """Sum of (days covered / days in that calendar quarter) / 4."""
+    frac = _quarterly_year_fraction_exact(start_date, end_date)
+    return D(frac.numerator) / D(frac.denominator)
+
+
+def _act_act_year_fraction_exact(start_date: date, end_date: date) -> Fraction:
+    """Exact rational year fraction where each calendar year contributes its own length."""
+    total = Fraction(0)
+    cursor = start_date
+    while cursor <= end_date:
+        year_end = date(cursor.year, 12, 31)
+        seg_end = end_date if end_date < year_end else year_end
+        year_len = 366 if _is_leap_year(cursor.year) else 365
+        total += Fraction(_inclusive_days(cursor, seg_end), year_len)
         cursor = _next_day(seg_end)
     return total
 
 
 def _act_act_year_fraction(start_date: date, end_date: date) -> Decimal:
     """Each calendar year contributes its own length."""
-    total = ZERO
-    cursor = start_date
-    while cursor <= end_date:
-        year_end = date(cursor.year, 12, 31)
-        seg_end = end_date if end_date < year_end else year_end
-        year_len = 366 if _is_leap_year(cursor.year) else 365
-        total += D(_inclusive_days(cursor, seg_end)) / D(year_len)
-        cursor = _next_day(seg_end)
-    return total
+    frac = _act_act_year_fraction_exact(start_date, end_date)
+    return D(frac.numerator) / D(frac.denominator)
 
 
 def _thirty_360_day_number(d: date) -> int:
@@ -126,6 +139,39 @@ def _thirty_360_inclusive_days(start_date: date, end_date: date) -> int:
     return _thirty_360_day_number(_next_day(end_date)) - _thirty_360_day_number(start_date)
 
 
+def day_count_fraction_exact(start_date: date, end_date: date, convention: str = "ACT/365") -> Fraction:
+    """Exact rational inclusive year fraction for [start_date, end_date]."""
+    if end_date < start_date:
+        raise ValueError(f"end_date ({end_date}) cannot precede start_date ({start_date})")
+    conv = convention.strip().upper()
+    if conv == "ACT/365":
+        return Fraction(_inclusive_days(start_date, end_date), 365)
+    if conv == "ACT/360":
+        return Fraction(_inclusive_days(start_date, end_date), 360)
+    if conv == "ACT/ACT":
+        return _act_act_year_fraction_exact(start_date, end_date)
+    if conv == "30/360":
+        return Fraction(_thirty_360_inclusive_days(start_date, end_date), 360)
+    if conv == "QUARTERLY_1_4":
+        return _quarterly_year_fraction_exact(start_date, end_date)
+    raise ValueError(f"Unsupported day-count convention: {convention}")
+
+
+def q_cents_exact(amount: Decimal, rate: Decimal, fraction: Fraction) -> Decimal:
+    """Compute round_half_up(amount * rate * fraction) to cents using exact rationals."""
+    product = Fraction(D(amount)) * Fraction(D(rate)) * fraction
+    scaled_n = product.numerator * 100
+    d = product.denominator
+    neg = scaled_n < 0
+    abs_n = -scaled_n if neg else scaled_n
+    q, r = divmod(abs_n, d)
+    if r * 2 >= d:
+        q += 1
+    if neg:
+        q = -q
+    return q_cents(Decimal(q) / Decimal(100))
+
+
 def day_count_fraction(start_date: date, end_date: date, convention: str = "ACT/365") -> Decimal:
     """Inclusive year fraction for [start_date, end_date].
 
@@ -133,20 +179,8 @@ def day_count_fraction(start_date: date, end_date: date, convention: str = "ACT/
     ACT/ACT uses each calendar year's own length. 30/360 is the difference of two day numbers, using the start and the day after the end, so a split period adds up and a whole quarter is 90 days.
     ACT/365 and ACT/360 use the inclusive day count over a fixed denominator.
     """
-    if end_date < start_date:
-        raise ValueError(f"end_date ({end_date}) cannot precede start_date ({start_date})")
-    conv = convention.strip().upper()
-    if conv == "ACT/365":
-        return D(_inclusive_days(start_date, end_date)) / D(365)
-    if conv == "ACT/360":
-        return D(_inclusive_days(start_date, end_date)) / D(360)
-    if conv == "ACT/ACT":
-        return _act_act_year_fraction(start_date, end_date)
-    if conv == "30/360":
-        return D(_thirty_360_inclusive_days(start_date, end_date)) / D(360)
-    if conv == "QUARTERLY_1_4":
-        return _quarterly_year_fraction(start_date, end_date)
-    raise ValueError(f"Unsupported day-count convention: {convention}")
+    frac = day_count_fraction_exact(start_date, end_date, convention)
+    return D(frac.numerator) / D(frac.denominator)
 
 
 def largest_remainder_allocate(
