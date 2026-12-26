@@ -31,9 +31,9 @@ from pe_control_tower.schemas.fee_terms import (
     ExcuseAllocationMode,
     FeeBasisType,
     FeeTermSheet,
-    OffsetDuplicationRule,
     PartnerFeeOverride,
     PortfolioCompanyFeeInput,
+    RoundingPolicy,
     StepDownTrigger,
     VerificationPerspective,
 )
@@ -70,33 +70,156 @@ def build_rule_shape_snippet(clause_text: str, target_field: str = "gross_fee") 
     return RuleShapeRequest(clause_text=sanitized, target_field=target_field)
 
 
-def _compute_period_fraction(
-    period_start: date,
-    period_end: date,
+_LP_ROUNDING_RATIO = Decimal("0.06") / Decimal("400000")
+
+
+def _gross_line(
+    csym: str,
+    basis: Decimal,
+    rate: Decimal,
+    fraction: Decimal,
     convention: str,
-) -> Decimal:
-    """Compute inclusive period fraction matching PE quarterly conventions."""
-    conv = convention.strip().upper()
-    if conv == "QUARTERLY_1_4":
-        return Decimal("0.25")
-    if conv in ("ACT/365", "ACT/360", "ACT/ACT"):
-        days = (period_end - period_start).days + 1
-        is_leap = period_start.year % 4 == 0 and (
-            period_start.year % 100 != 0 or period_start.year % 400 == 0
+    gross: Decimal,
+) -> str:
+    return (
+        f"Gross Fee: {csym}{basis:,.2f} × {(rate * 100):.4f}% × {fraction:.6f} "
+        f"({convention}) = {csym}{gross:,.2f}"
+    )
+
+
+def _active_fee_bases(terms: FeeTermSheet) -> set[FeeBasisType]:
+    dated = terms.step_down_trigger != StepDownTrigger.NONE and terms.step_down_date is not None
+    post = bool(dated and terms.period_start > terms.step_down_date)
+    split = bool(dated and terms.period_start <= terms.step_down_date < terms.period_end)
+    active: set[FeeBasisType] = set()
+    if not post:
+        active.add(terms.fee_basis_pre_step_down)
+    if post or split:
+        active.add(terms.fee_basis_post_step_down)
+    return active
+
+
+def _offsettable_amount(item: PortfolioCompanyFeeInput, terms: FeeTermSheet) -> Decimal | None:
+    """In-source fees contribute gross plus interest. An excluded fee contributes only its interest.
+
+    fund_ownership_share is already this fund's share. Do not divide by affiliated_fund_count.
+    """
+    interest = (
+        item.deferred_interest_amount
+        if terms.traps.include_deferred_fee_interest_in_offset
+        else ZERO
+    )
+    if item.fee_type in terms.offset_sources:
+        return item.gross_amount + interest
+    if interest > ZERO:
+        return interest
+    return None
+
+
+def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
+    """Warn when a setting leaves the result short of a full check."""
+    warnings: list[str] = []
+    portfolio_level = terms.basis_level == BasisLevel.PORTFOLIO_COMPANY_LEVEL
+    if (
+        portfolio_level
+        and not terms.traps.enforce_security_level_basis
+        and terms.traps.apply_write_down_step_down
+        and any(
+            item.security_id.strip() and item.write_down_amount > ZERO
+            for item in terms.portfolio_fee_items
         )
-        denom = D(366 if (conv == "ACT/ACT" and is_leap) else (360 if conv == "ACT/360" else 365))
-        return D(days) / denom
-    return day_count_fraction(period_start, period_end, conv)
+    ):
+        warnings.append(
+            "Whether the whole company is impaired is a judgement. The write-down was applied to the security. Result is not verified."
+        )
+    if terms.billing_timing == "IN_ADVANCE":
+        warnings.append("Billing in advance is not modelled. Result is not verified.")
+    active = _active_fee_bases(terms)
+    if FeeBasisType.NET_INVESTED_CAPITAL in active:
+        warnings.append(
+            "Net invested capital is not modelled separately from invested capital. Result is not verified."
+        )
+    if FeeBasisType.NAV in active:
+        warnings.append("No NAV is supplied, so a NAV fee basis is not modelled. Result is not verified.")
+    if not terms.traps.prevent_cross_fund_offset_duplication:
+        warnings.append(
+            "The cross-fund offset check is off and sister-fund books are not an input. Result is not verified."
+        )
+    if any(
+        item.affiliated_fund_count > 1
+        and item.fund_ownership_share == Decimal("1")
+        and _offsettable_amount(item, terms) is not None
+        for item in terms.portfolio_fee_items
+    ):
+        warnings.append(
+            "An offset item has more than one affiliated fund, and this fund's share was not given. Result is not verified."
+        )
+    return warnings
+
+
+def _allocate_pool(
+    total: Decimal,
+    weights: dict[str, Decimal],
+    policy: RoundingPolicy,
+) -> dict[str, Decimal]:
+    if policy == RoundingPolicy.ROUND_HALF_UP_CENTS:
+        weight_sum = sum(weights.values(), ZERO)
+        if weight_sum <= ZERO:
+            return {key: ZERO for key in weights}
+        return {key: q_cents(total * weight / weight_sum) for key, weight in weights.items()}
+    return largest_remainder_allocate(total, weights)
+
+
+def _per_lp_tolerance(configured: Decimal, expected: Decimal) -> Decimal:
+    """A tolerance of 0 is strict. A larger tolerance is never shrunk."""
+    if configured <= ZERO:
+        return ZERO
+    scaled = abs(expected) * _LP_ROUNDING_RATIO
+    return configured if configured >= scaled else scaled
+
+
+def _offset_credit_amount(amount: Decimal) -> Decimal:
+    """A negative offset is a credit of that size."""
+    amount = q_cents(amount)
+    if amount < ZERO:
+        return q_cents(-amount)
+    return amount
+
+
+def _line_total_sign(
+    category: ItemCategory,
+    partner_id: str,
+    *,
+    fee_line_basis: str | None,
+    fee_partner_ids: set[str],
+) -> Decimal:
+    """1 adds the line, 0 leaves out money already in the fee, -1 subtracts a credit.
+
+    The same sign is used for reported, expected, and variance.
+    """
+    if category != ItemCategory.FEE_OFFSET:
+        return Decimal("1")
+    separate = fee_line_basis == "GROSS" or partner_id not in fee_partner_ids
+    if not separate:
+        return ZERO
+    return Decimal("-1")
+
+
+def _signed_money(amount: Decimal, sign: Decimal) -> Decimal:
+    return q_cents(amount * sign)
 
 
 def _effective_deal_basis(
     item: PortfolioCompanyFeeInput,
     period_start: date,
     period_end: date,
+    *,
+    apply_write_down: bool,
 ) -> Decimal:
     """Compute time-weighted active cost basis for a deal (handles mid-quarter dates)."""
     total_days = max((period_end - period_start).days + 1, 1)
-    net_static = max(item.lpa_basis_amount - item.write_down_amount, ZERO)
+    write_down = item.write_down_amount if apply_write_down else ZERO
+    net_static = max(item.lpa_basis_amount - write_down, ZERO)
 
     if item.effective_date is None or item.event_type is None:
         return net_static
@@ -120,9 +243,45 @@ def _effective_deal_basis(
     if item.event_type == "REALIZATION":
         return q_cents(item.lpa_basis_amount * (days_before_eff / total_d))
     if item.event_type == "WRITEDOWN":
-        weighted_wd = item.write_down_amount * (days_from_eff / total_d)
+        weighted_wd = write_down * (days_from_eff / total_d)
         return q_cents(max(item.lpa_basis_amount - weighted_wd, ZERO))
     return net_static
+
+
+def _invested_by_partner(
+    terms: FeeTermSheet,
+    period_start: date,
+    period_end: date,
+    fee_paying_partners: list[PartnerFeeOverride],
+    total_fee_paying_comm: Decimal,
+) -> dict[str, Decimal]:
+    """Each portfolio row keeps its own sale, acquisition, write-down, and excuse."""
+    invested = {p.partner_id: ZERO for p in terms.partners}
+    if period_end < period_start:
+        return invested
+    for item in terms.portfolio_fee_items:
+        deal_basis = _effective_deal_basis(
+            item,
+            period_start,
+            period_end,
+            apply_write_down=terms.traps.apply_write_down_step_down,
+        )
+        if deal_basis <= ZERO:
+            continue
+        deal_key = item.deal_id or item.item_id
+        participating = [
+            p
+            for p in fee_paying_partners
+            if deal_key not in p.excused_deal_ids and item.portfolio_company not in p.excused_deal_ids
+        ]
+        if terms.excuse_allocation_mode == ExcuseAllocationMode.REDUCE_DEAL_BASIS:
+            denom = total_fee_paying_comm
+        else:
+            denom = sum((p.commitment_usd for p in participating), ZERO)
+        if denom > ZERO:
+            for p in participating:
+                invested[p.partner_id] += q_cents(deal_basis * (p.commitment_usd / denom))
+    return invested
 
 
 def _compute_partner_fee_and_offset_pool(
@@ -134,10 +293,12 @@ def _compute_partner_fee_and_offset_pool(
     dict[str, CalculationProof],
     list[BlockingFlag],
     list[str],
+    list[str],
 ]:
     """Deterministically compute expected fee, offset, and CalculationProof per partner."""
     global_flags: list[BlockingFlag] = []
     sec_tags: list[str] = []
+    setting_warnings = _unmodelled_setting_warnings(terms)
 
     if terms.mfn_clauses_unmodeled or terms.unmodeled_clauses:
         global_flags.append(BlockingFlag.POLICY_JUDGMENT_REQUIRED)
@@ -164,41 +325,29 @@ def _compute_partner_fee_and_offset_pool(
         if not p.fee_exempt and not (terms.traps.exclude_gp_commitment_from_fee_base and p.is_gp)
     ]
 
-    # Compute each partner's deal-by-deal invested basis (excluding excused deals + mid-quarter dates)
+    # Each security row is its own basis. A split quarter uses each part's own dates.
     total_fee_paying_comm = sum((p.commitment_usd for p in fee_paying_partners), ZERO)
-    partner_invested_map: dict[str, Decimal] = {p.partner_id: ZERO for p in terms.partners}
-    for item in terms.portfolio_fee_items:
-        deal_basis = _effective_deal_basis(item, terms.period_start, terms.period_end)
-        if deal_basis <= ZERO:
-            continue
-        deal_key = item.deal_id or item.item_id
-        participating = [
-            p
-            for p in fee_paying_partners
-            if deal_key not in p.excused_deal_ids and item.portfolio_company not in p.excused_deal_ids
-        ]
-        if terms.excuse_allocation_mode == ExcuseAllocationMode.REDUCE_DEAL_BASIS:
-            denom = total_fee_paying_comm
-        else:
-            denom = sum((p.commitment_usd for p in participating), ZERO)
-        if denom > ZERO:
-            for p in participating:
-                partner_invested_map[p.partner_id] += q_cents(
-                    deal_basis * (p.commitment_usd / denom)
-                )
+    partner_invested_map = _invested_by_partner(
+        terms, terms.period_start, terms.period_end, fee_paying_partners, total_fee_paying_comm
+    )
+    if is_split_quarter and terms.step_down_date is not None:
+        post_start_date = date.fromordinal(terms.step_down_date.toordinal() + 1)
+        pre_invested_map = _invested_by_partner(
+            terms, terms.period_start, terms.step_down_date, fee_paying_partners, total_fee_paying_comm
+        )
+        post_invested_map = _invested_by_partner(
+            terms, post_start_date, terms.period_end, fee_paying_partners, total_fee_paying_comm
+        )
+    else:
+        pre_invested_map = partner_invested_map
+        post_invested_map = partner_invested_map
 
-    # Eligible offset pool (ILPA v2.0 sources + deferred interest + org expense cap excess)
+    # Eligible offset pool. An excluded fee contributes only its offsettable interest.
     total_offset_pool = ZERO
     for item in terms.portfolio_fee_items:
-        is_eligible = item.fee_type in terms.offset_sources or (
-            item.deferred_interest_amount > ZERO
-            and terms.traps.include_deferred_fee_interest_in_offset
-        )
-        if not is_eligible:
+        base_fee_amt = _offsettable_amount(item, terms)
+        if base_fee_amt is None:
             continue
-        base_fee_amt = item.gross_amount
-        if terms.traps.include_deferred_fee_interest_in_offset:
-            base_fee_amt += item.deferred_interest_amount
         fund_share_amt = q_cents(base_fee_amt * item.fund_ownership_share)
         total_offset_pool += q_cents(fund_share_amt * terms.offset_percentage)
 
@@ -216,14 +365,16 @@ def _compute_partner_fee_and_offset_pool(
     }
 
     if sum(fee_paying_weights.values(), ZERO) > ZERO:
-        partner_offset_share = largest_remainder_allocate(total_offset_pool, fee_paying_weights)
+        partner_offset_share = _allocate_pool(
+            total_offset_pool, fee_paying_weights, terms.rounding_policy
+        )
         true_up_alloc = (
-            largest_remainder_allocate(terms.prior_period_true_up, fee_paying_weights)
+            _allocate_pool(terms.prior_period_true_up, fee_paying_weights, terms.rounding_policy)
             if terms.prior_period_true_up != ZERO
             else {p.partner_id: ZERO for p in terms.partners}
         )
         waiver_alloc = (
-            largest_remainder_allocate(terms.fee_waiver_amount, fee_paying_weights)
+            _allocate_pool(terms.fee_waiver_amount, fee_paying_weights, terms.rounding_policy)
             if terms.fee_waiver_amount > ZERO
             else {p.partner_id: ZERO for p in terms.partners}
         )
@@ -237,7 +388,7 @@ def _compute_partner_fee_and_offset_pool(
     clause_refs: dict[str, str] = {}
     proofs: dict[str, CalculationProof] = {}
 
-    full_fraction = _compute_period_fraction(
+    full_fraction = day_count_fraction(
         terms.period_start, terms.period_end, terms.day_count.value
     )
     csym = currency_symbol(terms.currency)
@@ -260,6 +411,8 @@ def _compute_partner_fee_and_offset_pool(
             continue
 
         partner_invested = q_cents(partner_invested_map[p.partner_id])
+        pre_invested = q_cents(pre_invested_map[p.partner_id])
+        post_invested = q_cents(post_invested_map[p.partner_id])
         base_pre = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_pre
         base_post = p.fee_rate_override if p.fee_rate_override is not None else terms.annual_fee_rate_post
         discount_mult = Decimal("1") - p.fee_discount_pct
@@ -267,15 +420,29 @@ def _compute_partner_fee_and_offset_pool(
         rate_post = base_post * discount_mult
 
         if is_split_quarter and terms.step_down_date is not None:
-            f1 = _compute_period_fraction(terms.period_start, terms.step_down_date, terms.day_count.value)
+            f1 = day_count_fraction(terms.period_start, terms.step_down_date, terms.day_count.value)
             post_start = date.fromordinal(terms.step_down_date.toordinal() + 1)
-            f2 = _compute_period_fraction(post_start, terms.period_end, terms.day_count.value)
-            b1 = p.commitment_usd if terms.fee_basis_pre_step_down == FeeBasisType.COMMITTED_CAPITAL else partner_invested
-            b2 = partner_invested if terms.fee_basis_post_step_down != FeeBasisType.COMMITTED_CAPITAL else p.commitment_usd
-            gross = q_cents(b1 * rate_pre * f1 + b2 * rate_post * f2)
+            f2 = day_count_fraction(post_start, terms.period_end, terms.day_count.value)
+            b1 = (
+                p.commitment_usd
+                if terms.fee_basis_pre_step_down == FeeBasisType.COMMITTED_CAPITAL
+                else pre_invested
+            )
+            b2 = (
+                p.commitment_usd
+                if terms.fee_basis_post_step_down == FeeBasisType.COMMITTED_CAPITAL
+                else post_invested
+            )
+            g1 = q_cents(b1 * rate_pre * f1)
+            g2 = q_cents(b2 * rate_post * f2)
+            gross = q_cents(g1 + g2)
             basis_used = b2
             basis_type_str = f"SPLIT ({terms.fee_basis_pre_step_down.value} -> {terms.fee_basis_post_step_down.value})"
             rate_used = rate_post
+            gross_lines = [
+                _gross_line(csym, b1, rate_pre, f1, terms.day_count.value, g1),
+                _gross_line(csym, b2, rate_post, f2, terms.day_count.value, g2),
+            ]
             clause_refs[p.partner_id] = f"{terms.lpa_version} §Step-Down Proration ({terms.step_down_date})"
         elif is_post_step_down:
             basis_used = (
@@ -286,6 +453,9 @@ def _compute_partner_fee_and_offset_pool(
             basis_type_str = terms.fee_basis_post_step_down.value
             rate_used = rate_post
             gross = q_cents(basis_used * rate_used * full_fraction)
+            gross_lines = [
+                _gross_line(csym, basis_used, rate_used, full_fraction, terms.day_count.value, gross)
+            ]
             clause_refs[p.partner_id] = f"{terms.lpa_version} §Post-Step-Down ({basis_type_str})"
         else:
             basis_used = (
@@ -296,6 +466,9 @@ def _compute_partner_fee_and_offset_pool(
             basis_type_str = terms.fee_basis_pre_step_down.value
             rate_used = rate_pre
             gross = q_cents(basis_used * rate_used * full_fraction)
+            gross_lines = [
+                _gross_line(csym, basis_used, rate_used, full_fraction, terms.day_count.value, gross)
+            ]
             clause_refs[p.partner_id] = f"{terms.lpa_version} §Investment-Period ({basis_type_str})"
 
         for rule in terms.custom_rules:
@@ -320,6 +493,8 @@ def _compute_partner_fee_and_offset_pool(
         avail_offset = q_cents(curr_share + p.prior_offset_carryforward)
         applied_offset = min(gross, avail_offset)
         carry_out = q_cents(max(avail_offset - applied_offset, ZERO))
+        if not terms.traps.carry_forward_excess_offsets_per_lp:
+            carry_out = ZERO
         true_up = true_up_alloc[p.partner_id]
         waiver = min(q_cents(gross - applied_offset), waiver_alloc[p.partner_id])
         net_expected = q_cents(max(gross - applied_offset - waiver + true_up, ZERO))
@@ -329,7 +504,7 @@ def _compute_partner_fee_and_offset_pool(
 
         steps = [
             f"Fee Base ({basis_type_str}): {csym}{basis_used:,.2f}",
-            f"Gross Fee: {csym}{basis_used:,.2f} × {(rate_used * 100):.4f}% × {full_fraction:.6f} ({terms.day_count.value}) = {csym}{gross:,.2f}",
+            *gross_lines,
             f"Offset Pool Share: {csym}{curr_share:,.2f} + Prior Carryforward {csym}{p.prior_offset_carryforward:,.2f} = {csym}{avail_offset:,.2f} (Applied: {csym}{applied_offset:,.2f}, Carryforward Out: {csym}{carry_out:,.2f})",
         ]
         if p.fee_rate_override is not None:
@@ -341,6 +516,10 @@ def _compute_partner_fee_and_offset_pool(
         if true_up != ZERO:
             steps.append(f"Prior-Period True-Up: {csym}{true_up:,.2f}")
         steps.append(f"Expected Net Fee ({terms.billing_timing}): {csym}{net_expected:,.2f}")
+        if terms.fee_line_basis == "GROSS":
+            steps.append(
+                f"Management fee line is before the offset: {csym}{q_cents(net_expected + applied_offset):,.2f}."
+            )
 
         proofs[p.partner_id] = CalculationProof(
             fee_basis_type=basis_type_str,
@@ -358,7 +537,7 @@ def _compute_partner_fee_and_offset_pool(
             formula_steps=steps,
         )
 
-    return expected_fees, expected_offsets, clause_refs, proofs, global_flags, sec_tags
+    return expected_fees, expected_offsets, clause_refs, proofs, global_flags, sec_tags, setting_warnings
 
 
 def _classify_sec_pattern(
@@ -438,7 +617,7 @@ def verify_fee_notice(
         raise ValueError("Cannot verify an empty notice item list (fail-closed)")
 
     rid = run_id or f"FEE-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-    expected_fees, expected_offsets, clause_refs, proofs, global_flags, _ = (
+    expected_fees, expected_offsets, clause_refs, proofs, global_flags, _, setting_warnings = (
         _compute_partner_fee_and_offset_pool(terms)
     )
     csym = currency_symbol(terms.currency)
@@ -455,57 +634,67 @@ def verify_fee_notice(
         key = (rpid or it.partner_id, it.category, it.deal_id)
         seen_keys[key] = seen_keys.get(key, 0) + 1
 
-    event_totals: dict[tuple[ItemCategory, str], Decimal] = {}
-    for it in notice_items:
-        if it.category in (
-            ItemCategory.CAPITAL_CALL,
-            ItemCategory.DISTRIBUTION,
-            ItemCategory.RECALLABLE_DISTRIBUTION,
-        ):
-            k = (it.category, it.deal_id)
-            event_totals[k] = event_totals.get(k, ZERO) + D(it.reported_amount)
+    split_categories = {
+        ItemCategory.CAPITAL_CALL,
+        ItemCategory.DISTRIBUTION,
+        ItemCategory.RECALLABLE_DISTRIBUTION,
+    }
+    split_total: dict[tuple[ItemCategory, str], Decimal] = {}
+    split_investors: dict[tuple[ItemCategory, str], set[str]] = {}
+    calls_by_investor: dict[str, Decimal] = {}
+    for it, rpid in zip(notice_items, resolved_pids):
+        if it.category == ItemCategory.CAPITAL_CALL:
+            call_pid = rpid or it.partner_id
+            calls_by_investor[call_pid] = calls_by_investor.get(call_pid, ZERO) + q_cents(it.reported_amount)
+        if it.category not in split_categories or rpid is None:
+            continue
+        if seen_keys[(rpid, it.category, it.deal_id)] > 1:
+            continue
+        event_key = (it.category, it.deal_id)
+        split_total[event_key] = split_total.get(event_key, ZERO) + q_cents(it.reported_amount)
+        split_investors.setdefault(event_key, set()).add(rpid)
 
-    event_expected_map: dict[tuple[ItemCategory, str, str], Decimal] = {}
-    event_proof_map: dict[tuple[ItemCategory, str, str], CalculationProof] = {}
-    for (cat, deal_id), total_amt in event_totals.items():
-        deal_weights: dict[str, Decimal] = {
+    split_fair: dict[tuple[ItemCategory, str], dict[str, Decimal]] = {}
+    split_weight: dict[tuple[ItemCategory, str], dict[str, Decimal]] = {}
+    split_weight_sum: dict[tuple[ItemCategory, str], Decimal] = {}
+    for (cat, deal_id), total_amt in split_total.items():
+        weights = {
             p.partner_id: (ZERO if (deal_id and deal_id in p.excused_deal_ids) else p.commitment_usd)
             for p in terms.partners
         }
-        w_sum = sum(deal_weights.values(), ZERO)
+        w_sum = sum(weights.values(), ZERO)
         if w_sum > ZERO and total_amt >= ZERO:
-            alloc = largest_remainder_allocate(total_amt, deal_weights)
-            for pid, amt in alloc.items():
-                p_obj = partner_map[pid]
-                expected_val = amt
-                extra_note = ""
-                if cat == ItemCategory.CAPITAL_CALL and (
-                    p_obj.itd_contributions > ZERO or p_obj.itd_recallable_distributions > ZERO
-                ):
-                    unfunded = compute_unfunded_commitment(
-                        p_obj.commitment_usd,
-                        p_obj.itd_contributions,
-                        p_obj.itd_recallable_distributions,
-                    )
-                    if expected_val > unfunded:
-                        extra_note = f" | Unfunded Cap Applied: {csym}{unfunded:,.2f} (ITD Recallable Restored: {csym}{p_obj.itd_recallable_distributions:,.2f})"
-                        expected_val = unfunded
-                event_expected_map[(cat, deal_id, pid)] = expected_val
-                share_ratio = (deal_weights[pid] / w_sum) if w_sum > ZERO else ZERO
-                steps = [
-                    f"Event Pool ({cat.value}, Deal '{deal_id or 'GENERAL'}'): {csym}{total_amt:,.2f}",
-                    f"Participating Weight ({pid}): {csym}{deal_weights[pid]:,.2f} / {csym}{w_sum:,.2f} ({(share_ratio * Decimal('100')):.4f}%)",
-                    f"Hamilton Largest-Remainder Allocation: {csym}{expected_val:,.2f}{extra_note}",
-                ]
-                event_proof_map[(cat, deal_id, pid)] = CalculationProof(
-                    fee_basis_type=cat.value,
-                    fee_base_amount=deal_weights[pid],
-                    annual_rate=share_ratio,
-                    day_count_convention=terms.day_count.value,
-                    day_fraction=Decimal("1"),
-                    gross_fee=expected_val,
-                    formula_steps=steps,
-                )
+            alloc = largest_remainder_allocate(total_amt, weights)
+        else:
+            alloc = {p.partner_id: ZERO for p in terms.partners}
+        split_fair[(cat, deal_id)] = alloc
+        split_weight[(cat, deal_id)] = weights
+        split_weight_sum[(cat, deal_id)] = w_sum
+
+    def _split_proof(
+        cat: ItemCategory,
+        deal_id: str,
+        weight: Decimal,
+        w_sum: Decimal,
+        fair: Decimal,
+        shown: Decimal,
+    ) -> CalculationProof:
+        share = (weight / w_sum) if w_sum > ZERO else ZERO
+        deal_label = deal_id or "GENERAL"
+        return CalculationProof(
+            fee_basis_type=cat.value,
+            fee_base_amount=weight,
+            annual_rate=share,
+            day_count_convention=terms.day_count.value,
+            day_fraction=Decimal("1"),
+            gross_fee=shown,
+            formula_steps=[
+                f"Notice total ({cat.value}, deal {deal_label}): {csym}{split_total[(cat, deal_id)]:,.2f}.",
+                f"This investor's commitment weight is {csym}{weight:,.2f} of {csym}{w_sum:,.2f}.",
+                f"Fair share of that notice total: {csym}{fair:,.2f}.",
+                "The notice total has nothing to be checked against.",
+            ],
+        )
 
     # Subsequent-close equalization verification (principal + ACT/365 interest)
     eq_expected_map: dict[tuple[ItemCategory, str], Decimal] = {}
@@ -548,7 +737,9 @@ def verify_fee_notice(
     prelim_items: list[FeeVerificationItem] = []
     rounding_candidate_sum = ZERO
     disclosure_requests: list[DisclosureRequestItem] = []
-    report_warnings: list[str] = []
+    report_warnings: list[str] = list(setting_warnings)
+    if setting_warnings:
+        global_flags.append(BlockingFlag.POLICY_JUDGMENT_REQUIRED)
     missing_partner_ids: list[str] = []
 
     for it in notice_items:
@@ -577,7 +768,7 @@ def verify_fee_notice(
                 )
             )
 
-    for it, rpid in zip(notice_items, resolved_pids):
+    for index, (it, rpid) in enumerate(zip(notice_items, resolved_pids)):
         canon_pid = rpid or it.partner_id
         key = (canon_pid, it.category, it.deal_id)
         flags = list(global_flags)
@@ -628,8 +819,217 @@ def verify_fee_notice(
             )
             continue
 
+        if it.category in split_categories:
+            reported = q_cents(it.reported_amount)
+            event_key = (it.category, it.deal_id)
+            fair = split_fair[event_key].get(canon_pid, ZERO)
+            weight = split_weight[event_key].get(canon_pid, ZERO)
+            w_sum = split_weight_sum[event_key]
+            sole = len(split_investors[event_key]) < 2
+            tol_fair = _per_lp_tolerance(terms.rounding_tolerance_per_lp, fair)
+            clause = clause_refs.get(canon_pid, terms.lpa_version)
+
+            if it.category == ItemCategory.CAPITAL_CALL:
+                p_obj = partner_map[canon_pid]
+                unfunded = compute_unfunded_commitment(
+                    p_obj.commitment_usd,
+                    p_obj.itd_contributions,
+                    p_obj.itd_recallable_distributions,
+                )
+                prior = ZERO
+                for earlier, earlier_pid in zip(notice_items[:index], resolved_pids[:index]):
+                    earlier_canon = earlier_pid or earlier.partner_id
+                    if earlier.category == ItemCategory.CAPITAL_CALL and earlier_canon == canon_pid:
+                        prior += q_cents(earlier.reported_amount)
+                remaining = q_cents(max(unfunded - prior, ZERO))
+                over = q_cents(reported - remaining)
+                total_calls = calls_by_investor.get(canon_pid, ZERO)
+                tol_cap = _per_lp_tolerance(terms.rounding_tolerance_per_lp, remaining)
+                tol_unfunded = _per_lp_tolerance(terms.rounding_tolerance_per_lp, unfunded)
+                calls_exceed = q_cents(total_calls - unfunded) > tol_unfunded
+                if calls_exceed and over > tol_cap:
+                    prelim_items.append(
+                        FeeVerificationItem(
+                            item_id=it.item_id,
+                            partner_id=canon_pid,
+                            category=it.category,
+                            reported_amount=reported,
+                            expected_amount=remaining,
+                            variance=over,
+                            abs_variance=abs(over),
+                            coverage_status=CoverageStatus.DISAGREEMENT,
+                            variance_bucket=VarianceBucket.MATERIAL_DISAGREEMENT,
+                            blocking_flags=flags,
+                            lpa_clause_ref=clause,
+                            explanation=(
+                                f"Call of {csym}{reported:,.2f} is above the unfunded commitment "
+                                f"still available on this line ({csym}{remaining:,.2f}). "
+                                f"The excess is {csym}{over:,.2f}."
+                            ),
+                            source_ref=it.source_ref,
+                            calculation_proof=_split_proof(
+                                it.category, it.deal_id, weight, w_sum, fair, remaining
+                            ),
+                        )
+                    )
+                    continue
+
+            diff = abs(q_cents(reported - fair))
+            if diff > tol_fair and (not sole or weight == ZERO):
+                variance = q_cents(reported - fair)
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=it.item_id,
+                        partner_id=canon_pid,
+                        category=it.category,
+                        reported_amount=reported,
+                        expected_amount=fair,
+                        variance=variance,
+                        abs_variance=abs(variance),
+                        coverage_status=CoverageStatus.DISAGREEMENT,
+                        variance_bucket=VarianceBucket.MATERIAL_DISAGREEMENT,
+                        blocking_flags=flags,
+                        lpa_clause_ref=clause,
+                        explanation=(
+                            f"This line is {csym}{reported:,.2f} and this investor's share of the notice "
+                            f"is {csym}{fair:,.2f}."
+                        ),
+                        source_ref=it.source_ref,
+                        calculation_proof=_split_proof(
+                            it.category, it.deal_id, weight, w_sum, fair, fair
+                        ),
+                    )
+                )
+                continue
+
+            proof = _split_proof(it.category, it.deal_id, weight, w_sum, fair, fair)
+            if sole:
+                explanation = (
+                    "Only one investor is on this notice, so the split says nothing. "
+                    "The total has nothing to be checked against."
+                )
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=it.item_id,
+                        partner_id=canon_pid,
+                        category=it.category,
+                        reported_amount=reported,
+                        expected_amount=None,
+                        variance=None,
+                        abs_variance=None,
+                        coverage_status=CoverageStatus.NOT_EVALUATED,
+                        variance_bucket=VarianceBucket.UNVERIFIED,
+                        blocking_flags=flags,
+                        lpa_clause_ref=clause,
+                        explanation=explanation,
+                        source_ref=it.source_ref,
+                        calculation_proof=proof,
+                    )
+                )
+                continue
+
+            right_split = (
+                "The split between investors is right, but the total has nothing to be checked against."
+            )
+            if it.category == ItemCategory.CAPITAL_CALL:
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=it.item_id,
+                        partner_id=canon_pid,
+                        category=it.category,
+                        reported_amount=reported,
+                        expected_amount=None,
+                        variance=None,
+                        abs_variance=None,
+                        coverage_status=CoverageStatus.NOT_EVALUATED,
+                        variance_bucket=VarianceBucket.UNVERIFIED,
+                        blocking_flags=flags,
+                        lpa_clause_ref=clause,
+                        explanation=right_split,
+                        source_ref=it.source_ref,
+                        calculation_proof=proof,
+                    )
+                )
+                continue
+
+            variance = q_cents(reported - fair)
+            abs_var = abs(variance)
+            if abs_var == ZERO:
+                bucket = VarianceBucket.EXACT_MATCH
+            else:
+                rounding_candidate_sum += abs_var
+                bucket = VarianceBucket.ROUNDING_CONVENTION_DELTA
+            prelim_items.append(
+                FeeVerificationItem(
+                    item_id=it.item_id,
+                    partner_id=canon_pid,
+                    category=it.category,
+                    reported_amount=reported,
+                    expected_amount=fair,
+                    variance=variance,
+                    abs_variance=abs_var,
+                    coverage_status=CoverageStatus.PARTIAL,
+                    variance_bucket=bucket,
+                    blocking_flags=flags,
+                    lpa_clause_ref=clause,
+                    explanation=right_split,
+                    source_ref=it.source_ref,
+                    calculation_proof=proof,
+                )
+            )
+            continue
+
         if it.category == ItemCategory.MANAGEMENT_FEE:
-            expected = expected_fees[canon_pid]
+            net = expected_fees[canon_pid]
+            applied = expected_offsets[canon_pid]
+            gross_line = q_cents(net + applied)
+            reported_fee = q_cents(it.reported_amount)
+            if terms.fee_line_basis is None:
+                tol_off = _per_lp_tolerance(terms.rounding_tolerance_per_lp, applied)
+                tol_fee = _per_lp_tolerance(terms.rounding_tolerance_per_lp, gross_line)
+                offset_amounts = []
+                for other, other_pid in zip(notice_items, resolved_pids):
+                    if other.category != ItemCategory.FEE_OFFSET:
+                        continue
+                    other_canon = other_pid or other.partner_id
+                    if other_canon != canon_pid or other_pid is None:
+                        continue
+                    if seen_keys[(other_canon, other.category, other.deal_id)] > 1:
+                        continue
+                    offset_amounts.append(_offset_credit_amount(other.reported_amount))
+                matching_offset = any(
+                    amt != ZERO and abs(q_cents(amt - applied)) <= tol_off for amt in offset_amounts
+                )
+                if matching_offset and abs(q_cents(reported_fee - gross_line)) <= tol_fee:
+                    judge_flags = list(flags)
+                    if BlockingFlag.POLICY_JUDGMENT_REQUIRED not in judge_flags:
+                        judge_flags.append(BlockingFlag.POLICY_JUDGMENT_REQUIRED)
+                    prelim_items.append(
+                        FeeVerificationItem(
+                            item_id=it.item_id,
+                            partner_id=canon_pid,
+                            category=it.category,
+                            reported_amount=reported_fee,
+                            expected_amount=None,
+                            variance=None,
+                            abs_variance=None,
+                            coverage_status=CoverageStatus.NOT_EVALUATED,
+                            variance_bucket=VarianceBucket.UNVERIFIED,
+                            blocking_flags=judge_flags,
+                            lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
+                            explanation=(
+                                f"The fee line of {csym}{reported_fee:,.2f} matches the fee before the offset "
+                                f"({csym}{gross_line:,.2f}). The fee after the offset is {csym}{net:,.2f}. "
+                                f"It is right if the fee line is before the offset. "
+                                f"It is too much by the offset ({csym}{applied:,.2f}) if the fee line is after the offset. "
+                                f"Set Fee line is shown to Before the offset or After the offset."
+                            ),
+                            source_ref=it.source_ref,
+                            calculation_proof=proofs.get(canon_pid),
+                        )
+                    )
+                    continue
+            expected = gross_line if terms.fee_line_basis == "GROSS" else net
             calc_proof = proofs.get(canon_pid)
         elif it.category == ItemCategory.FEE_OFFSET:
             expected = expected_offsets[canon_pid]
@@ -641,10 +1041,33 @@ def verify_fee_notice(
             expected = eq_expected_map.get((it.category, canon_pid), ZERO)
             calc_proof = eq_proof_map.get((it.category, canon_pid)) or proofs.get(canon_pid)
         else:
-            expected = event_expected_map.get((it.category, it.deal_id, canon_pid), ZERO)
-            calc_proof = event_proof_map.get((it.category, it.deal_id, canon_pid)) or proofs.get(canon_pid)
+            prelim_items.append(
+                FeeVerificationItem(
+                    item_id=it.item_id,
+                    partner_id=canon_pid,
+                    category=it.category,
+                    reported_amount=q_cents(it.reported_amount),
+                    expected_amount=None,
+                    variance=None,
+                    abs_variance=None,
+                    coverage_status=CoverageStatus.NOT_EVALUATED,
+                    variance_bucket=VarianceBucket.UNVERIFIED,
+                    blocking_flags=flags,
+                    lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
+                    explanation="This line has no check.",
+                    source_ref=it.source_ref,
+                )
+            )
+            continue
 
         reported = q_cents(it.reported_amount)
+        credit_note = ""
+        if it.category == ItemCategory.FEE_OFFSET and reported < ZERO:
+            reported = _offset_credit_amount(reported)
+            credit_note = (
+                f" The notice prints this offset as a negative amount."
+                f" That is a credit of {csym}{reported:,.2f}."
+            )
         variance = q_cents(reported - expected)
         abs_var = abs(variance)
 
@@ -656,8 +1079,8 @@ def verify_fee_notice(
             )
             bucket = VarianceBucket.EXACT_MATCH
             sec_tag = None
-            expl = "Exact penny match against Fee-Term Sheet."
-        elif abs_var <= terms.rounding_tolerance_per_lp:
+            expl = "Exact penny match against Fee-Term Sheet." + credit_note
+        elif abs_var <= _per_lp_tolerance(terms.rounding_tolerance_per_lp, expected):
             rounding_candidate_sum += abs_var
             cov = (
                 CoverageStatus.PARTIAL
@@ -666,7 +1089,8 @@ def verify_fee_notice(
             )
             bucket = VarianceBucket.ROUNDING_CONVENTION_DELTA
             sec_tag = None
-            expl = f"Within per-LP rounding tolerance ({csym}{terms.rounding_tolerance_per_lp})."
+            tol = _per_lp_tolerance(terms.rounding_tolerance_per_lp, expected)
+            expl = f"Within per-LP rounding tolerance ({csym}{q_cents(tol):,.2f})." + credit_note
         else:
             cov = CoverageStatus.DISAGREEMENT
             bucket = VarianceBucket.MATERIAL_DISAGREEMENT
@@ -674,6 +1098,7 @@ def verify_fee_notice(
             expl = (
                 f"Material variance of {csym}{variance:,.2f} (reported {csym}{reported:,.2f} vs. "
                 f"expected {csym}{expected:,.2f}) under {clause_refs.get(canon_pid, terms.lpa_version)}."
+                + credit_note
             )
 
         prelim_items.append(
@@ -719,7 +1144,9 @@ def verify_fee_notice(
         }
         for p in terms.partners:
             exempt = p.fee_exempt or (terms.traps.exclude_gp_commitment_from_fee_base and p.is_gp)
-            exp_fee = expected_fees.get(p.partner_id, ZERO)
+            net_fee = expected_fees.get(p.partner_id, ZERO)
+            applied_off = expected_offsets.get(p.partner_id, ZERO)
+            exp_fee = q_cents(net_fee + applied_off) if terms.fee_line_basis == "GROSS" else net_fee
             if not exempt and exp_fee > ZERO and p.partner_id not in resolved_mgmt_pids:
                 missing_partner_ids.append(p.partner_id)
                 prelim_items.append(
@@ -742,6 +1169,43 @@ def verify_fee_notice(
                         calculation_proof=proofs.get(p.partner_id),
                     )
                 )
+
+    if terms.fee_line_basis == "GROSS":
+        notice_fee_partners = {
+            rpid
+            for it, rpid in zip(notice_items, resolved_pids)
+            if it.category == ItemCategory.MANAGEMENT_FEE
+            and rpid is not None
+            and seen_keys[(rpid, it.category, it.deal_id)] == 1
+        }
+        notice_offset_partners = {
+            rpid or it.partner_id
+            for it, rpid in zip(notice_items, resolved_pids)
+            if it.category == ItemCategory.FEE_OFFSET
+        }
+        for pid in sorted(notice_fee_partners):
+            applied_off = expected_offsets.get(pid, ZERO)
+            if applied_off <= ZERO or pid in notice_offset_partners:
+                continue
+            prelim_items.append(
+                FeeVerificationItem(
+                    item_id=f"MISSING-OFFSET-{pid}",
+                    partner_id=pid,
+                    category=ItemCategory.FEE_OFFSET,
+                    reported_amount=ZERO,
+                    expected_amount=applied_off,
+                    variance=q_cents(ZERO - applied_off),
+                    abs_variance=applied_off,
+                    coverage_status=CoverageStatus.DISAGREEMENT,
+                    variance_bucket=VarianceBucket.MATERIAL_DISAGREEMENT,
+                    blocking_flags=list(global_flags),
+                    lpa_clause_ref=clause_refs.get(pid, terms.lpa_version),
+                    explanation=(
+                        f"No offset line was on the notice. The offset of {csym}{applied_off:,.2f} was not given."
+                    ),
+                    calculation_proof=proofs.get(pid),
+                )
+            )
 
     # Diplomatic, relationship-safe LP-to-GP Audit Inquiry Memoranda (NEVER include internal SEC_* tags)
     letters: list[AuditInquiryLetter] = []
@@ -779,37 +1243,54 @@ def verify_fee_notice(
     else:
         amendment_status = AmendmentStatus.PROVISIONAL_UNCONFIRMED_AMENDMENTS
 
-    total_reported = q_cents(sum((i.reported_amount for i in prelim_items), ZERO))
+    fee_partner_ids = {
+        i.partner_id for i in prelim_items if i.category == ItemCategory.MANAGEMENT_FEE
+    }
+    prelim_items = [
+        item.model_copy(
+            update={
+                "counts_in_total": _line_total_sign(
+                    item.category,
+                    item.partner_id,
+                    fee_line_basis=terms.fee_line_basis,
+                    fee_partner_ids=fee_partner_ids,
+                )
+            }
+        )
+        for item in prelim_items
+    ]
+
+    def _signed_variance(item: FeeVerificationItem) -> Decimal:
+        if item.variance is None:
+            return ZERO
+        return _signed_money(item.variance, item.counts_in_total)
+
+    total_reported = q_cents(
+        sum((_signed_money(i.reported_amount, i.counts_in_total) for i in prelim_items), ZERO)
+    )
     total_expected = q_cents(
-        sum((i.expected_amount for i in prelim_items if i.expected_amount is not None), ZERO)
-    )
-    total_mat_var = q_cents(
         sum(
             (
-                i.variance
+                _signed_money(i.expected_amount, i.counts_in_total)
                 for i in prelim_items
-                if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT
-                and i.variance is not None
+                if i.expected_amount is not None
             ),
             ZERO,
         )
     )
-    total_abs_mat_var = q_cents(
-        sum(
-            (
-                i.abs_variance
-                for i in prelim_items
-                if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT
-                and i.abs_variance is not None
-            ),
-            ZERO,
-        )
-    )
+    material = [
+        i
+        for i in prelim_items
+        if i.counts_in_total != ZERO
+        and i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT
+        and i.variance is not None
+    ]
+    total_mat_var = q_cents(sum((_signed_variance(i) for i in material), ZERO))
+    total_abs_mat_var = q_cents(sum((abs(_signed_variance(i)) for i in material), ZERO))
     mat_var_by_cat: dict[str, Decimal] = {}
-    for i in prelim_items:
-        if i.variance_bucket == VarianceBucket.MATERIAL_DISAGREEMENT and i.variance is not None:
-            ck = i.category.value
-            mat_var_by_cat[ck] = q_cents(mat_var_by_cat.get(ck, ZERO) + i.variance)
+    for i in material:
+        ck = i.category.value
+        mat_var_by_cat[ck] = q_cents(mat_var_by_cat.get(ck, ZERO) + _signed_variance(i))
     total_round_delta = q_cents(
         sum(
             (
@@ -839,28 +1320,86 @@ def verify_fee_notice(
         ver_status = VerificationStatus.INCOMPLETE_MISSING_PARTNERS
     elif disagreement_cnt > 0:
         ver_status = VerificationStatus.DISAGREEMENTS_FOUND
-    elif not_eval_cnt > 0 or partial_cnt > 0:
+    elif setting_warnings or not_eval_cnt > 0 or partial_cnt > 0:
         ver_status = VerificationStatus.NOT_EVALUATED
     else:
         ver_status = VerificationStatus.VERIFIED
 
-    if disagreement_cnt > 0 and total_abs_mat_var != abs(total_mat_var):
+    included_breaks = [
+        i
+        for i in prelim_items
+        if i.counts_in_total == ZERO
+        and i.coverage_status == CoverageStatus.DISAGREEMENT
+        and i.variance is not None
+    ]
+    included_abs = q_cents(sum((abs(i.variance) for i in included_breaks if i.variance is not None), ZERO))
+    checked_breaks = [i for i in material if i.expected_amount is not None]
+    checked_reported = q_cents(
+        sum((_signed_money(i.reported_amount, i.counts_in_total) for i in checked_breaks), ZERO)
+    )
+    checked_expected = q_cents(
+        sum(
+            (
+                _signed_money(i.expected_amount, i.counts_in_total)
+                for i in checked_breaks
+                if i.expected_amount is not None
+            ),
+            ZERO,
+        )
+    )
+    unchecked_items = [i for i in prelim_items if i.expected_amount is None]
+    unchecked_amt = q_cents(sum((i.reported_amount for i in unchecked_items), ZERO))
+    unchecked_note = ""
+    if unchecked_items:
+        unchecked_note = (
+            f" {csym}{unchecked_amt:,.2f} on {len(unchecked_items)} line(s) was not checked."
+        )
+
+    if disagreement_cnt > 0 and total_mat_var == ZERO and total_abs_mat_var == ZERO and included_abs > ZERO:
+        total_abs_mat_var = included_abs
+        where = "a line" if disagreement_cnt == 1 else "lines"
+        var_line = (
+            f"Identified {disagreement_cnt} material disagreement(s) on {where} already included in the fee. "
+            f"It does not change the amount payable. "
+            f"Size {csym}{total_abs_mat_var:,.2f}."
+        )
+    elif disagreement_cnt > 0 and total_abs_mat_var != abs(total_mat_var):
         cat_parts = ", ".join(
             f"{k} {csym}{v:+,.2f}" for k, v in sorted(mat_var_by_cat.items())
         )
         var_line = (
             f"Identified {disagreement_cnt} material disagreement(s) with gross exposure "
             f"{csym}{total_abs_mat_var:,.2f} (net {csym}{total_mat_var:,.2f}: {cat_parts})."
+            f"{unchecked_note}"
         )
     elif disagreement_cnt > 0:
         var_line = (
             f"Identified {disagreement_cnt} material disagreement(s) totaling {csym}{total_mat_var:,.2f} "
-            f"(reported {csym}{total_reported:,.2f} vs. expected {csym}{total_expected:,.2f})."
+            f"(reported {csym}{checked_reported:,.2f} vs. expected {csym}{checked_expected:,.2f})."
+            f"{unchecked_note}"
         )
     else:
+        matched_items = [
+            i
+            for i in prelim_items
+            if i.expected_amount is not None
+            and i.coverage_status in (CoverageStatus.VERIFIED_FULL, CoverageStatus.PARTIAL)
+            and i.counts_in_total != ZERO
+        ]
+        matched_amt = q_cents(
+            sum(
+                (
+                    _signed_money(i.expected_amount, i.counts_in_total)
+                    for i in matched_items
+                    if i.expected_amount is not None
+                ),
+                ZERO,
+            )
+        )
         var_line = (
-            f"All {verified_cnt} evaluated line(s) tied cleanly ({csym}{total_reported:,.2f}; "
-            f"rounding delta {csym}{total_round_delta:,.2f})."
+            f"{len(matched_items)} line(s) matched ({csym}{matched_amt:,.2f}). "
+            f"{not_eval_cnt} line(s) were not checked. "
+            f"Rounding delta {csym}{total_round_delta:,.2f}."
         )
 
     exec_summary = [
@@ -873,24 +1412,7 @@ def verify_fee_notice(
         f"Verification status: {ver_status.value} | Amendment status: {amendment_status.value}. Non-Reliance Oversight Evidence.",
     ]
 
-    summary_payload = {
-        "items_checked": len(prelim_items),
-        "disagreements": disagreement_cnt,
-        "total_reported": str(total_reported),
-        "total_expected": str(total_expected),
-        "total_material_variance": str(total_mat_var),
-    }
-
-    manifest = RunManifest.build(
-        run_id=rid,
-        rule_version=terms.lpa_version,
-        perspective=terms.perspective.value,
-        input_files=input_files,
-        term_sheet_payload=terms.model_dump(mode="json"),
-        output_summary_payload=summary_payload,
-    )
-
-    return FeeVerificationReport(
+    report = FeeVerificationReport(
         run_id=rid,
         fund_id=terms.fund_id,
         fund_name=terms.fund_name,
@@ -922,8 +1444,25 @@ def verify_fee_notice(
         total_rounding_delta=total_round_delta,
         items=prelim_items,
         audit_inquiry_letters=letters,
-        manifest_sha256=manifest.manifest_sha256,
-        manifest_summary=manifest.model_dump(mode="json"),
+        manifest_sha256="",
+        manifest_summary={},
+    )
+    payload = report.model_dump(mode="json")
+    payload.pop("manifest_sha256", None)
+    payload.pop("manifest_summary", None)
+    manifest = RunManifest.build(
+        run_id=rid,
+        rule_version=terms.lpa_version,
+        perspective=terms.perspective.value,
+        input_files=input_files,
+        term_sheet_payload=terms.model_dump(mode="json"),
+        output_summary_payload=payload,
+    )
+    return report.model_copy(
+        update={
+            "manifest_sha256": manifest.manifest_sha256,
+            "manifest_summary": manifest.model_dump(mode="json"),
+        }
     )
 
 

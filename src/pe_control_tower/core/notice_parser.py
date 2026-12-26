@@ -13,11 +13,87 @@ from pe_control_tower.core.money import ZERO, q_cents
 from pe_control_tower.models.events import ExtractedNotice, FieldCitation
 
 _MONEY_RE = re.compile(r"\$([0-9,]+\.[0-9]{2})")
-_MULTI_MONEY_RE = re.compile(r"([$€£])\s*([0-9][0-9,]*(?:[.,][0-9]{2}))")
+_MULTI_MONEY_RE = re.compile(r"([$€£])\s*([0-9][0-9.,]*)")
+# A space, non-breaking space, narrow space, or apostrophe, then a digit: the number goes on.
+# Or a magnitude word. Longer words come first so "Management" is not read as "m".
+_NUMBER_CONTINUES_RE = re.compile(
+    r"^[ \u00a0\u202f\u2009'’‘]+[0-9]"
+    r"|[ \u00a0\u202f\u2009]*(?:million|billion|thousand|mn|bn|k|m)\b",
+    re.IGNORECASE,
+)
 _PARTNER_ID_RE = re.compile(r"\b((?:GP|LP)-\d{2})\b")
 _NOTICE_ID_RE = re.compile(r"Notice ID:\s*([A-Za-z0-9_-]+)")
 _DATE_RE = re.compile(r"Notice Date:\s*(\d{4}-\d{2}-\d{2})")
 _DUE_RE = re.compile(r"(?:Due|Value) Date:\s*(\d{4}-\d{2}-\d{2})")
+
+
+def parse_printed_amount(raw: str) -> Decimal | None:
+    """Read a US or European printed amount.
+
+    The rightmost separator is the decimal mark when both comma and dot appear.
+    Thousands groups are then exactly three digits, the first group has 1 to 3 digits,
+    and the decimals are exactly two digits. Anything else is not read.
+    A comma-only group of three digits is thousands. A comma and exactly two digits
+    is a European decimal. Several dot groups of three digits are European thousands.
+    One dot and exactly three fraction digits is ambiguous and returns None.
+    """
+    text = raw.strip().rstrip(".,")
+    if not text or not text[0].isdigit():
+        return None
+    has_comma = "," in text
+    has_dot = "." in text
+    if has_comma and has_dot:
+        if text.rfind(",") > text.rfind("."):
+            decimal_mark, thousands = ",", "."
+        else:
+            decimal_mark, thousands = ".", ","
+        chunks = text.split(thousands)
+        if len(chunks) < 2:
+            return None
+        tail = chunks[-1]
+        if decimal_mark not in tail or tail.count(decimal_mark) != 1:
+            return None
+        last_whole, frac = tail.split(decimal_mark)
+        head = chunks[0]
+        middles = chunks[1:-1]
+        groups_ok = (
+            head.isdigit()
+            and 1 <= len(head) <= 3
+            and last_whole.isdigit()
+            and len(last_whole) == 3
+            and all(part.isdigit() and len(part) == 3 for part in middles)
+            and frac.isdigit()
+            and len(frac) == 2
+        )
+        if not groups_ok:
+            return None
+        return Decimal(f"{head}{''.join(middles)}{last_whole}.{frac}")
+    if has_comma:
+        parts = text.split(",")
+        if not all(part.isdigit() and part for part in parts):
+            return None
+        if len(parts[-1]) == 2 and all(len(part) == 3 for part in parts[1:-1]):
+            return Decimal(f"{''.join(parts[:-1])}.{parts[-1]}")
+        if all(len(part) == 3 for part in parts[1:]):
+            return Decimal("".join(parts))
+        return None
+    if has_dot:
+        parts = text.split(".")
+        if not all(part.isdigit() and part for part in parts):
+            return None
+        if len(parts) == 2 and len(parts[1]) in (1, 2):
+            return Decimal(text)
+        if len(parts) > 2 and all(len(part) == 3 for part in parts[1:]):
+            return Decimal("".join(parts))
+        return None
+    if text.isdigit():
+        return Decimal(text)
+    return None
+
+
+def _number_continues(suffix: str) -> bool:
+    """True when the matched digits are only the start of a longer number."""
+    return _NUMBER_CONTINUES_RE.match(suffix) is not None
 
 
 def _infer_line_category(line_upper: str, default_cat: str) -> str:
@@ -75,7 +151,7 @@ def extract_staged_pdf_notice(pdf_path: Path) -> dict[str, object]:
     for page_idx, line_idx, line in full_lines:
         m_pid = _PARTNER_ID_RE.search(line)
         pid = m_pid.group(1) if m_pid else None
-        matches = _MULTI_MONEY_RE.findall(line)
+        matches = list(_MULTI_MONEY_RE.finditer(line))
         if not matches:
             continue
         if pid is None:
@@ -86,9 +162,16 @@ def extract_staged_pdf_notice(pdf_path: Path) -> dict[str, object]:
             ):
                 continue
             pid = inferred_investor_id
-        sym, raw_num = matches[-1]
-        norm_num = raw_num.replace(",", "")
-        amt = q_cents(Decimal(norm_num))
+        match = matches[-1]
+        sym, raw_num = match.group(1), match.group(2)
+        if _number_continues(line[match.end():]):
+            warnings.append(f"Amount not read because the number continues: {raw_num}")
+            continue
+        parsed = parse_printed_amount(raw_num)
+        if parsed is None:
+            warnings.append(f"Ambiguous amount not read: {raw_num}")
+            continue
+        amt = q_cents(parsed)
         cat_str = _infer_line_category(line.upper(), default_cat)
         val_in_quote = raw_num in line
         staged.append(
@@ -110,9 +193,11 @@ def extract_staged_pdf_notice(pdf_path: Path) -> dict[str, object]:
     if not staged:
         warnings.append("No partner-level monetary rows matched in PDF; use Excel/CSV fallback.")
 
+    page_count = len(doc)
+    doc.close()
     return {
         "file_name": pdf_path.name,
-        "page_count": len(doc),
+        "page_count": page_count,
         "staged_items": [s.model_dump(mode="json") for s in staged],
         "requires_user_confirmation": True,
         "advisory_warnings": warnings,

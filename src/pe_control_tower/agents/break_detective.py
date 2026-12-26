@@ -90,7 +90,9 @@ def _m_excused_included(t: FeeTermSheet) -> FeeTermSheet:
 
 
 def _m_side_letter_ignored(t: FeeTermSheet) -> FeeTermSheet:
-    partners = [p.model_copy(update={"fee_rate_override": None}) for p in t.partners]
+    partners = [
+        p.model_copy(update={"fee_rate_override": None, "fee_discount_pct": ZERO}) for p in t.partners
+    ]
     return t.model_copy(update={"partners": partners})
 
 
@@ -159,7 +161,9 @@ _PATTERNS: list[_ErrorPattern] = [
         pattern_id="CF-SIDE-LETTER-IGNORED",
         title="LP Side-Letter Fee Rate Discount Ignored",
         evidence="Clearing partner fee_rate_override reproduces the reported notice.",
-        applicable=lambda t: any(p.fee_rate_override is not None for p in t.partners),
+        applicable=lambda t: any(
+            p.fee_rate_override is not None or p.fee_discount_pct > ZERO for p in t.partners
+        ),
         mutate=_m_side_letter_ignored,
     ),
     _ErrorPattern(

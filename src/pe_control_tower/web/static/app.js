@@ -620,6 +620,15 @@ function renderExceptionsWorkbench() {
       : fmtMoney(r.total_material_variance, curr);
   document.getElementById("statReported").textContent = fmtMoney(r.total_reported, curr);
   document.getElementById("statExpected").textContent = fmtMoney(r.total_expected, curr);
+  const uncheckedLines = (r.items || []).filter(
+    (it) => it.expected_amount == null || it.coverage_status === "NOT_EVALUATED"
+  );
+  const uncheckedNote = document.getElementById("statUncheckedNote");
+  if (uncheckedNote) {
+    uncheckedNote.textContent = uncheckedLines.length
+      ? ` · ${uncheckedLines.length} line(s) not checked`
+      : "";
+  }
 
   const cBar = document.getElementById("coverageBar");
   clear(cBar);
@@ -904,6 +913,7 @@ function populateStep2FromState() {
   document.getElementById("fBasisLevel").value = ts.basis_level || "PORTFOLIO_COMPANY_LEVEL";
   document.getElementById("fExcuseMode").value = ts.excuse_allocation_mode || "REDUCE_DEAL_BASIS";
   document.getElementById("fBillingTiming").value = ts.billing_timing || "IN_ARREARS";
+  document.getElementById("fFeeLineBasis").value = ts.fee_line_basis || "";
   document.getElementById("fOffsetPct").value = decToPctStr(ts.offset_percentage ?? "1.0");
   document.getElementById("fTrueUp").value = String(ts.prior_period_true_up || "0.00");
   document.getElementById("fFeeWaiver").value = String(ts.fee_waiver_amount || "0.00");
@@ -1077,6 +1087,7 @@ function syncFormToTermSheet() {
   ts.basis_level = document.getElementById("fBasisLevel").value;
   ts.excuse_allocation_mode = document.getElementById("fExcuseMode").value;
   ts.billing_timing = document.getElementById("fBillingTiming").value;
+  ts.fee_line_basis = document.getElementById("fFeeLineBasis").value || null;
   ts.offset_percentage = pctStrToDec(document.getElementById("fOffsetPct").value);
   ts.prior_period_true_up = document.getElementById("fTrueUp").value.trim() || "0.00";
   ts.fee_waiver_amount = document.getElementById("fFeeWaiver").value.trim() || "0.00";
@@ -1128,7 +1139,11 @@ function renderLedgerRunsTable(query = "") {
         verBtn.type = "button";
         verBtn.addEventListener("click", async () => {
           const res = await apiFetch(`/api/runs/${encodeURIComponent(r.run_id)}/verify-manifest`, { method: "POST" });
-          toast(res.covers ? `Checksum ${res.intact ? "matches" : "does not match"}. It covers ${res.covers}.` : "No terms were stored, so there is no checksum to compare.");
+          if (res.status === "OLDER_CHECKSUM") {
+            toast("This report has an older checksum. It does not cover individual lines.");
+          } else {
+            toast(res.covers ? `Checksum ${res.intact ? "matches" : "does not match"}. It covers ${res.covers}.` : "No terms were stored, so there is no checksum to compare.");
+          }
         });
         acts.appendChild(openBtn);
         acts.appendChild(verBtn);
@@ -1604,6 +1619,7 @@ function init() {
       basis_level: "PORTFOLIO_COMPANY_LEVEL",
       excuse_allocation_mode: "REDUCE_DEAL_BASIS",
       billing_timing: "IN_ARREARS",
+      fee_line_basis: null,
       offset_percentage: "1.00",
       rounding_tolerance_per_lp: "0.05",
       prior_period_true_up: "0.00",

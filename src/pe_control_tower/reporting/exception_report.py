@@ -66,6 +66,18 @@ def build_fee_exception_excel(
     ws1["A4"] = safe_excel_text(f"Generated: {generated_at} | Manifest SHA-256: {report.manifest_sha256}")
 
     last_item_row = max(len(report.items) + 1, 2)
+    # Column N is 1, 0, or -1. SUMPRODUCT (comma form) is an ordinary formula:
+    # blanks and text count as zero, and Excel does not need an array entry.
+    signed_reported = (
+        f"=SUMPRODUCT('2_Item_Exceptions'!D2:D{last_item_row},'2_Item_Exceptions'!N2:N{last_item_row})"
+        if report.items
+        else report.total_reported
+    )
+    signed_expected = (
+        f"=SUMPRODUCT('2_Item_Exceptions'!E2:E{last_item_row},'2_Item_Exceptions'!N2:N{last_item_row})"
+        if report.items
+        else report.total_expected
+    )
     summary_rows = [
         ("Items Checked", f"=COUNTA('2_Item_Exceptions'!A2:A{last_item_row})" if report.items else 0),
         ("VERIFIED_FULL", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"VERIFIED_FULL\")" if report.items else 0),
@@ -73,8 +85,8 @@ def build_fee_exception_excel(
         ("DISAGREEMENT (Material)", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"DISAGREEMENT\")" if report.items else 0),
         ("PARTIAL", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"PARTIAL\")" if report.items else 0),
         ("NOT_EVALUATED", f"=COUNTIF('2_Item_Exceptions'!G2:G{last_item_row},\"NOT_EVALUATED\")" if report.items else 0),
-        (f"Total Reported ({report.currency})", f"=SUM('2_Item_Exceptions'!D2:D{last_item_row})" if report.items else report.total_reported),
-        (f"Total Expected ({report.currency})", f"=SUM('2_Item_Exceptions'!E2:E{last_item_row})" if report.items else report.total_expected),
+        (f"Total Reported ({report.currency})", signed_reported),
+        (f"Total Expected ({report.currency})", signed_expected),
         (f"Total Material Variance ({report.currency})", report.total_material_variance),
         (f"Total Rounding Delta ({report.currency})", report.total_rounding_delta),
         (f"Gross Material Variance - Abs ({report.currency})", report.total_abs_material_variance),
@@ -103,6 +115,7 @@ def build_fee_exception_excel(
         "Formula Tie-Out",
         "Source Cell",
         "Explanation",
+        "Counts in total",
     ]
     for col_idx, h in enumerate(headers, start=1):
         c = ws2.cell(row=1, column=col_idx, value=safe_excel_text(h))
@@ -133,6 +146,7 @@ def build_fee_exception_excel(
                 else ""
             ),
             safe_excel_text(_mask_text(it.explanation, it.partner_id, anonymize)),
+            int(it.counts_in_total),
         ]
         for col_idx, v in enumerate(vals, start=1):
             c = ws2.cell(row=r_idx, column=col_idx, value=v)
@@ -143,8 +157,13 @@ def build_fee_exception_excel(
     if report.items:
         tot_r = len(report.items) + 2
         ws2.cell(row=tot_r, column=1, value="TOTAL").font = Font(name="Calibri", size=10, bold=True)
-        for col_idx, col_let in ((4, "D"), (5, "E"), (6, "F")):
-            tc = ws2.cell(row=tot_r, column=col_idx, value=f"=SUM({col_let}2:{col_let}{tot_r - 1})")
+        total_formulas = {
+            4: f"=SUMPRODUCT(D2:D{tot_r - 1},N2:N{tot_r - 1})",
+            5: f"=SUMPRODUCT(E2:E{tot_r - 1},N2:N{tot_r - 1})",
+            6: f"=SUMPRODUCT(F2:F{tot_r - 1},N2:N{tot_r - 1})",
+        }
+        for col_idx, formula in total_formulas.items():
+            tc = ws2.cell(row=tot_r, column=col_idx, value=formula)
             tc.font = Font(name="Calibri", size=10, bold=True)
             tc.number_format = fmt_curr
             tc.border = thin

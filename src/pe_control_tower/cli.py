@@ -188,6 +188,13 @@ def fee_check_main(argv: list[str] | None = None) -> int:
         terms_payload = json.loads(Path(args.terms).read_text(encoding="utf-8"))
         report_payload = json.loads(Path(args.report).read_text(encoding="utf-8"))
         res = verify_report_manifest(terms_payload, report_payload)
+        if res.get("status") == "OLDER_CHECKSUM":
+            print(
+                "This report has an older checksum. It does not cover individual lines.",
+                file=sys.stderr,
+            )
+            print(json.dumps(res, indent=2))
+            return 3
         print(json.dumps(res, indent=2))
         return 0 if res["intact"] else 2
 
