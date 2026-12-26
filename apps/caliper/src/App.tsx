@@ -7,7 +7,7 @@ import {
   type NoticeVerificationReport,
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
-import { CompanyIncomePanel, InvestmentsPanel } from "./FactsPanels.tsx";
+import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import {
   currentDecision,
@@ -204,7 +204,7 @@ function adminMessageFor(report: NoticeVerificationReport): string {
         `- ${d.partnerId}, ${(CATEGORY_LABELS[d.category] ?? d.category).toLowerCase()}: billed ${fmtMoney(cur, d.reportedAmount)}, expected ${fmtMoney(cur, d.expectedAmount)}, difference ${fmtMoney(cur, d.variance)}. ${d.plainCause ?? d.explanation}`,
     ),
     "",
-    "Please send a corrected notice or your supporting calculation.",
+    "Please confirm the calculation or explain the difference.",
   ].join("\n");
 }
 
@@ -907,7 +907,8 @@ export function App() {
                 )}
               </section>
 
-              <InvestmentsPanel {...panelProps} />
+              <PeriodQuestionsPanel {...panelProps} />
+            <InvestmentsPanel {...panelProps} />
               {terms.facts.offsetAnswer === "YES" && <CompanyIncomePanel {...panelProps} />}
             </>
           )}

@@ -34,7 +34,13 @@ describe("opening a file from the first version", () => {
     expect(ws.log[0]!.oldValue).toContain("1 decision(s), 1 sign-off(s)");
     const r = review(ws);
     expect(r.report).toBeNull();
-    expect(r.problems.map((p) => p.id)).toEqual(["investment-0", "offset"]);
+    expect(r.problems.map((p) => p.id)).toEqual([
+      "invested_timing",
+      "investment-0",
+      "waiver",
+      "late_investor",
+      "offset",
+    ]);
   });
 
   test("gives the known answer once the missing facts are filled in and confirmed", async () => {
@@ -42,6 +48,9 @@ describe("opening a file from the first version", () => {
     const v = ws.termsVersions[0]!;
     Object.assign(v.facts.investments[0]!, { purchaseDate: "2024-03-01", document: "Schedule", page: "3" });
     v.facts.offsetAnswer = "NO";
+    v.facts.investedTiming = "DAILY";
+    v.facts.waiverAnswer = "NO";
+    v.facts.lateInvestorAnswer = "NO";
     for (const key of review(ws).unconfirmed) v.sources[key] = { document: "LPA", page: "1", confirmed: true };
     expect(review(ws).report!.items[0]!.expectedAmount).toBe("365479.45");
   });

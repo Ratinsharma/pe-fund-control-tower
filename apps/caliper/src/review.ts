@@ -47,6 +47,17 @@ export interface Review {
 export function reviewPeriod(version: TermsVersion, bill: BillVersion | null): Review {
   const unconfirmed = requiredTermKeys(version.terms).filter((k) => !version.sources[k]?.confirmed);
   const { terms, problems } = preparePeriod(version.terms, version.facts);
+  if (
+    bill &&
+    bill.items.some((i) => i.category === "EQUALIZATION_PRINCIPAL" || i.category === "EQUALIZATION_INTEREST") &&
+    version.facts.lateInvestorAnswer !== "YES"
+  ) {
+    problems.push({
+      id: "late_investor_conflict",
+      message:
+        "This bill includes a late-investor catch-up line, but you did not answer Yes to the late-investor question.",
+    });
+  }
   if (problems.length > 0) return { problems, unconfirmed, report: null };
   try {
     const calc = computePeriodFees(terms);

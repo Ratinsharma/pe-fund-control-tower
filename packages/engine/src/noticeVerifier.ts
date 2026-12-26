@@ -630,7 +630,30 @@ export function verifyFeeNotice(
       it.category === "EQUALIZATION_PRINCIPAL" ||
       it.category === "EQUALIZATION_INTEREST"
     ) {
-      expectedCents = eqExpected.get(`${it.category}\u0000${canonPid}`) ?? 0n;
+      const eqVal = eqExpected.get(`${it.category}\u0000${canonPid}`);
+      if (eqVal === undefined) {
+        prelimItems.push({
+          itemId: it.item_id,
+          partnerId: canonPid,
+          category: it.category,
+          reportedAmount: formatCents(toCents(it.reported_amount)),
+          expectedAmount: null,
+          variance: null,
+          absVariance: null,
+          toleranceUsed: null,
+          coverageStatus: "NOT_EVALUATED",
+          varianceBucket: "UNVERIFIED",
+          blockingFlags: flags,
+          lpaClauseRef: clause,
+          explanation: "Not checked: Caliper does not calculate late-investor catch-up.",
+          plainCause: null,
+          causeCode: null,
+          countsInTotal: 1,
+          partnerWorking: cp,
+        });
+        continue;
+      }
+      expectedCents = eqVal;
     } else {
       prelimItems.push({
         itemId: it.item_id,

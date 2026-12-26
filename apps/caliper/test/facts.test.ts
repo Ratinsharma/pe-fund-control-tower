@@ -48,7 +48,14 @@ const INCOME: CompanyFeeRow = {
   page: "2",
 };
 
-const facts = (patch: Partial<PeriodFacts>): PeriodFacts => ({ ...EMPTY_FACTS, offsetAnswer: "NO", ...patch });
+const facts = (patch: Partial<PeriodFacts>): PeriodFacts => ({
+  ...EMPTY_FACTS,
+  offsetAnswer: "NO",
+  investedTiming: "DAILY",
+  waiverAnswer: "NO",
+  lateInvestorAnswer: "NO",
+  ...patch,
+});
 
 /** Net fee of the only investor. 36.5m x 2% / 365 is 2,000 a day, and Q3 has 92 days. */
 function fee(f: PeriodFacts, terms = TERMS): string {

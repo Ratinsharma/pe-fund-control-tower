@@ -49,6 +49,8 @@ export interface CompanyFeeRow {
 }
 
 export type OffsetAnswer = "" | "YES" | "NO" | "NOT_SURE";
+export type InvestedTimingAnswer = "" | "DAILY" | "FIRST_DAY" | "NOT_SURE";
+export type YesNoNotSure = "" | "YES" | "NO" | "NOT_SURE";
 
 export interface PeriodFacts {
   offsetAnswer: OffsetAnswer;
@@ -56,6 +58,16 @@ export interface PeriodFacts {
   noIncomeThisPeriod: boolean;
   /** Whether the costs entered include the share of investors who pay no fee. */
   costIncludesNonPaying: "" | "YES" | "NO";
+  /** Part 1a: whether mid-period buys/sales/write-downs change this period's fee. */
+  investedTiming: InvestedTimingAnswer;
+  /** Part 1b: whether the manager waived any of this period's fee. */
+  waiverAnswer: YesNoNotSure;
+  waiverAmount: string;
+  waiverDocument: string;
+  waiverPage: string;
+  waiverSharedByCommitment: YesNoNotSure;
+  /** Part 1c: whether the bill includes late-investor catch-up charges. */
+  lateInvestorAnswer: YesNoNotSure;
   investments: InvestmentRow[];
   companyFees: CompanyFeeRow[];
 }
@@ -64,6 +76,13 @@ export const EMPTY_FACTS: PeriodFacts = {
   offsetAnswer: "",
   noIncomeThisPeriod: false,
   costIncludesNonPaying: "",
+  investedTiming: "",
+  waiverAnswer: "",
+  waiverAmount: "",
+  waiverDocument: "",
+  waiverPage: "",
+  waiverSharedByCommitment: "",
+  lateInvestorAnswer: "",
   investments: [],
   companyFees: [],
 };
@@ -184,12 +203,27 @@ export function hasNonPayingInvestors(terms: FeeTermSheetInput): boolean {
   return payingShare(terms) !== null;
 }
 
-/** A sale or write-down after the period ends does not touch this period's fee. */
-function reductionByPeriodEnd(amount: string, date: string, terms: FeeTermSheetInput): Rat {
+/** A sale or write-down after the cutoff date does not touch this period's fee. */
+function reductionByCutoff(amount: string, date: string, cutoffDate: string): Rat {
   const when = parseYmd(date);
-  const end = parseYmd(terms.period_end);
-  if (!when || !end || cmpYmd(when, end) > 0) return ZERO;
+  const cutoff = parseYmd(cutoffDate);
+  if (!when || !cutoff || cmpYmd(when, cutoff) > 0) return ZERO;
   return money(amount) ?? ZERO;
+}
+
+function stepDownIntoInvestedMidPeriod(terms: FeeTermSheetInput): boolean {
+  const start = parseYmd(terms.period_start);
+  const end = parseYmd(terms.period_end);
+  const stepDown = terms.step_down_date ? parseYmd(terms.step_down_date) : null;
+  return (
+    terms.step_down_trigger !== "NONE" &&
+    start !== null &&
+    end !== null &&
+    stepDown !== null &&
+    cmpYmd(start, stepDown) <= 0 &&
+    cmpYmd(stepDown, end) < 0 &&
+    terms.fee_basis_post_step_down === "INVESTED_CAPITAL"
+  );
 }
 
 function investmentItems(
@@ -197,11 +231,18 @@ function investmentItems(
   index: number,
   scale: Rat | null,
   terms: FeeTermSheetInput,
+  firstDayOnly: boolean,
 ): PortfolioCompanyFeeInput[] {
   const amount = (r: Rat) => formatCents(ratToCents(scale ? mulRat(r, scale) : r));
+  const cutoffDate = firstDayOnly ? terms.period_start : terms.period_end;
+  if (firstDayOnly) {
+    const bought = parseYmd(row.purchaseDate);
+    const start = parseYmd(terms.period_start);
+    if (!bought || !start || cmpYmd(bought, start) > 0) return [];
+  }
   const cost = money(row.cost) ?? ZERO;
-  const sold = reductionByPeriodEnd(row.soldCost, row.soldDate, terms);
-  const writtenDown = reductionByPeriodEnd(row.writtenDown, row.writtenDownDate, terms);
+  const sold = reductionByCutoff(row.soldCost, row.soldDate, cutoffDate);
+  const writtenDown = reductionByCutoff(row.writtenDown, row.writtenDownDate, cutoffDate);
   const base = {
     portfolio_company: row.company.trim(),
     deal_id: row.security.trim() || row.company.trim(),
@@ -211,6 +252,19 @@ function investmentItems(
   };
   const items: PortfolioCompanyFeeInput[] = [];
   const kept = subRat(cost, sold);
+  if (firstDayOnly) {
+    const netBasis = subRat(kept, writtenDown);
+    if (cmpRat(netBasis, ZERO) > 0) {
+      items.push({
+        ...base,
+        item_id: `INV-${index + 1}`,
+        lpa_basis_amount: amount(netBasis),
+        effective_date: terms.period_start,
+        event_type: "ACQUISITION",
+      });
+    }
+    return items;
+  }
   if (cmpRat(sold, ZERO) > 0) {
     items.push({
       ...base,
@@ -268,6 +322,23 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
 
   const items: PortfolioCompanyFeeInput[] = [];
   if (usesInvestedCapital(terms)) {
+    if (facts.investedTiming === "") {
+      add(
+        "invested_timing",
+        "Not answered: if an investment is bought, sold or written down during the period, does this period's fee change?",
+      );
+    } else if (facts.investedTiming === "NOT_SURE") {
+      add(
+        "invested_timing",
+        "Not known: you are not sure how mid-period purchases, sales or write-downs affect this period's fee.",
+      );
+    } else if (facts.investedTiming === "FIRST_DAY" && stepDownIntoInvestedMidPeriod(terms)) {
+      add(
+        "invested_timing",
+        "Not supported: a step-down inside the period moves the fee onto invested capital, so the agreement could mean the first day or the step-down date.",
+      );
+    }
+    const firstDayOnly = facts.investedTiming === "FIRST_DAY";
     if (facts.investments.length === 0) {
       add("invested_capital", "Not known: invested capital is missing. This period's fee is charged on it.");
     }
@@ -285,8 +356,38 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         add(`investment-${i}`, `Investment ${i + 1} (${row.company || "no name"}): ${error}`);
         return;
       }
-      items.push(...investmentItems(row, i, scale, terms));
+      items.push(...investmentItems(row, i, scale, terms, firstDayOnly));
     });
+  }
+
+  let feeWaiverAmount = "0";
+  if (facts.waiverAnswer === "") {
+    add("waiver", "Not answered: did the manager waive any of this period's fee?");
+  } else if (facts.waiverAnswer === "NOT_SURE") {
+    add("waiver", "Not known: you are not sure whether the manager waived any of this period's fee.");
+  } else if (facts.waiverAnswer === "YES") {
+    if (!isPositive(facts.waiverAmount)) {
+      add("waiver_amount", "Enter the waived fee amount above zero.");
+    }
+    if (!facts.waiverDocument.trim() || !facts.waiverPage.trim()) {
+      add("waiver_source", "Fee waiver needs a document name and page.");
+    }
+    if (facts.waiverSharedByCommitment === "") {
+      add("waiver_shared", "Not answered: is the fee waiver shared among fee-paying investors by commitment?");
+    } else if (facts.waiverSharedByCommitment !== "YES") {
+      add(
+        "waiver_shared",
+        "Not supported: Caliper only models fee waivers shared among fee-paying investors by commitment.",
+      );
+    } else if (isPositive(facts.waiverAmount)) {
+      feeWaiverAmount = facts.waiverAmount.trim();
+    }
+  }
+
+  if (facts.lateInvestorAnswer === "") {
+    add("late_investor", "Not answered: does this bill include a catch-up charge for a late investor?");
+  } else if (facts.lateInvestorAnswer === "NOT_SURE") {
+    add("late_investor", "Not known: you are not sure whether this bill includes a late-investor catch-up charge.");
   }
 
   let offsetPercentage = "0";
@@ -341,7 +442,12 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
   }
 
   return {
-    terms: { ...terms, offset_percentage: offsetPercentage, portfolio_fee_items: items },
+    terms: {
+      ...terms,
+      offset_percentage: offsetPercentage,
+      fee_waiver_amount: feeWaiverAmount,
+      portfolio_fee_items: items,
+    },
     problems,
   };
 }

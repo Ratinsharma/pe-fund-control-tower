@@ -75,6 +75,18 @@ def generate_notice(rng: random.Random, terms: FeeTermSheet) -> list[NoticeLineI
                     description="Fee offset credit",
                 )
             )
+        if rng.random() < 0.12:
+            idx += 1
+            items.append(
+                NoticeLineItem(
+                    item_id=f"L-{idx}",
+                    partner_id=pid,
+                    partner_name=p.partner_name,
+                    category=rng.choice([ItemCategory.EQUALIZATION_PRINCIPAL, ItemCategory.EQUALIZATION_INTEREST]),
+                    reported_amount=Decimal(f"{rng.randint(1000, 50000000) / 100:.2f}"),
+                    description="Late-investor catch-up",
+                )
+            )
     if rng.random() < 0.08:
         idx += 1
         items.append(

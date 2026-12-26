@@ -148,8 +148,26 @@ export async function openFundFile(text: string, who: string): Promise<OpenedFil
   }
   const ws = parseWorkspaceFile(text);
   const check = await verifyWorkspace(ws);
-  if (check.ok) return { ws, check, upgraded: false };
+  // Check the file AS IT WAS SAVED first, then fill in any new fields as unanswered (never "NO").
+  const filled: FundWorkspaceFile = {
+    ...ws,
+    termsVersions: ws.termsVersions.map((tv) => ({
+      ...tv,
+      facts: {
+        ...EMPTY_FACTS,
+        ...tv.facts,
+        investedTiming: tv.facts.investedTiming ?? "",
+        waiverAnswer: tv.facts.waiverAnswer ?? "",
+        waiverAmount: tv.facts.waiverAmount ?? "",
+        waiverDocument: tv.facts.waiverDocument ?? "",
+        waiverPage: tv.facts.waiverPage ?? "",
+        waiverSharedByCommitment: tv.facts.waiverSharedByCommitment ?? "",
+        lateInvestorAnswer: tv.facts.lateInvestorAnswer ?? "",
+      },
+    })),
+  };
+  if (check.ok) return { ws: filled, check, upgraded: false };
   // The failure is written into the file, so a later save cannot hide it.
-  const failed = await record({ ...ws, integrityFailure: check.message }, who, "OPEN_FAILED_CHECK", "", check.message);
+  const failed = await record({ ...filled, integrityFailure: check.message }, who, "OPEN_FAILED_CHECK", "", check.message);
   return { ws: failed, check, upgraded: false };
 }

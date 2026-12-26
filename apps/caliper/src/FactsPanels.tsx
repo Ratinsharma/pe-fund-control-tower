@@ -112,6 +112,113 @@ function ImportBar(props: { label: string; example: string; disabled: boolean; o
   );
 }
 
+export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: PanelProps) {
+  return (
+    <section className="card stack" aria-labelledby="period-questions-title">
+      <h2 id="period-questions-title">Questions for this period</h2>
+      <div className="term-grid">
+        {usesInvestedCapital(terms) && (
+          <div className="term-card">
+            <label className="field">
+              <span className="field-label">
+                If an investment is bought, sold or written down during the period, does this period's fee change?
+              </span>
+              <select
+                value={facts.investedTiming}
+                disabled={disabled}
+                onChange={(e) => onChange({ investedTiming: e.target.value as PeriodFacts["investedTiming"] })}
+              >
+                <option value="">Choose</option>
+                <option value="DAILY">Yes, from that day</option>
+                <option value="FIRST_DAY">No, the amount on the first day is used for the whole period</option>
+                <option value="NOT_SURE">Not sure</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        <div className="term-card">
+          <label className="field">
+            <span className="field-label">Did the manager waive any of this period's fee?</span>
+            <select
+              value={facts.waiverAnswer}
+              disabled={disabled}
+              onChange={(e) => onChange({ waiverAnswer: e.target.value as PeriodFacts["waiverAnswer"] })}
+            >
+              <option value="">Choose</option>
+              <option value="YES">Yes</option>
+              <option value="NO">No</option>
+              <option value="NOT_SURE">Not sure</option>
+            </select>
+          </label>
+          {facts.waiverAnswer === "YES" && (
+            <>
+              <Text
+                label="Waived amount"
+                value={facts.waiverAmount}
+                disabled={disabled}
+                onChange={(v) => onChange({ waiverAmount: readTypedAmount(v) })}
+              />
+              <div className="doc-row">
+                <Text
+                  label="Document"
+                  value={facts.waiverDocument}
+                  disabled={disabled}
+                  onChange={(v) => onChange({ waiverDocument: v })}
+                />
+                <Text
+                  label="Page"
+                  value={facts.waiverPage}
+                  disabled={disabled}
+                  onChange={(v) => onChange({ waiverPage: v })}
+                />
+              </div>
+              <label className="field">
+                <span className="field-label">Is it shared among fee-paying investors by commitment?</span>
+                <select
+                  value={facts.waiverSharedByCommitment}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    onChange({ waiverSharedByCommitment: e.target.value as PeriodFacts["waiverSharedByCommitment"] })
+                  }
+                >
+                  <option value="">Choose</option>
+                  <option value="YES">Yes</option>
+                  <option value="NO">No</option>
+                  <option value="NOT_SURE">Not sure</option>
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+
+        <div className="term-card">
+          <label className="field">
+            <span className="field-label">
+              Does this bill include a catch-up charge for an investor who joined late or increased their commitment?
+            </span>
+            <select
+              value={facts.lateInvestorAnswer}
+              disabled={disabled}
+              onChange={(e) => onChange({ lateInvestorAnswer: e.target.value as PeriodFacts["lateInvestorAnswer"] })}
+            >
+              <option value="">Choose</option>
+              <option value="YES">Yes</option>
+              <option value="NO">No</option>
+              <option value="NOT_SURE">Not sure</option>
+            </select>
+          </label>
+          {facts.lateInvestorAnswer === "YES" && (
+            <p className="small muted">
+              Late-investor catch-up lines are marked "Not checked: Caliper does not calculate late-investor catch-up." and need a decision before sign-off.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImport, onError }: PanelProps) {
   const [draft, setDraft] = useState(EMPTY_INVESTMENT);
   const [editing, setEditing] = useState<number | null>(null);
@@ -147,6 +254,7 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
             ? "This period's fee is charged on invested capital, so these costs decide the answer."
             : "Not used for this period: the fee is charged on commitments."}{" "}
           The purchase day counts. From the day of a sale or write-down, the lower amount is used. Enter a write-down only if the agreement lowers the fee for it.
+          If part of an investment was sold on different dates, enter one row for each part, with its own cost and sale.
         </p>
       </div>
 

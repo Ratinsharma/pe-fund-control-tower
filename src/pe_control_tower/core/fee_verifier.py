@@ -1166,8 +1166,28 @@ def verify_fee_notice(
             ItemCategory.EQUALIZATION_PRINCIPAL,
             ItemCategory.EQUALIZATION_INTEREST,
         ):
-            expected = eq_expected_map.get((it.category, canon_pid), ZERO)
-            calc_proof = eq_proof_map.get((it.category, canon_pid)) or proofs.get(canon_pid)
+            eq_key = (it.category, canon_pid)
+            if eq_key not in eq_expected_map:
+                prelim_items.append(
+                    FeeVerificationItem(
+                        item_id=it.item_id,
+                        partner_id=canon_pid,
+                        category=it.category,
+                        reported_amount=q_cents(it.reported_amount),
+                        expected_amount=None,
+                        variance=None,
+                        abs_variance=None,
+                        coverage_status=CoverageStatus.NOT_EVALUATED,
+                        variance_bucket=VarianceBucket.UNVERIFIED,
+                        blocking_flags=flags,
+                        lpa_clause_ref=clause_refs.get(canon_pid, terms.lpa_version),
+                        explanation="Not checked: Caliper does not calculate late-investor catch-up.",
+                        source_ref=it.source_ref,
+                    )
+                )
+                continue
+            expected = eq_expected_map[eq_key]
+            calc_proof = eq_proof_map.get(eq_key) or proofs.get(canon_pid)
         else:
             prelim_items.append(
                 FeeVerificationItem(

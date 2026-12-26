@@ -46,6 +46,9 @@ export const SAMPLE_TERMS: FeeTermSheetInput = {
 export const SAMPLE_FACTS: PeriodFacts = {
   ...EMPTY_FACTS,
   offsetAnswer: "NO",
+  investedTiming: "DAILY",
+  waiverAnswer: "NO",
+  lateInvestorAnswer: "NO",
   investments: [
     {
       company: "Meridian Industrial (Invented)",
