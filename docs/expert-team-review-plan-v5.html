@@ -1,0 +1,105 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caliper — Expert Team Verdict & Plan v5</title>
+<style>
+:root{--ink:#101828;--mut:#667085;--line:#e4e7ec;--bg:#f8f9fb;--navy:#1f3864;--red:#d92d20;--amber:#dc6803;--green:#067647;--soft:#eef4ff}
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+.wrap{max-width:1080px;margin:0 auto;padding:40px 20px 80px}h1{font-size:40px;line-height:1.1;margin:0 0 8px}h2{font-size:27px;margin:52px 0 6px}h3{font-size:19px;margin:26px 0 6px}
+.sub{color:var(--mut);font-size:17.5px;max-width:820px}.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;margin:16px 0}
+.tag{display:inline-block;background:var(--soft);color:var(--navy);border-radius:999px;padding:3px 12px;font-size:13px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14.5px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-size:12.5px;text-transform:uppercase;letter-spacing:.05em}
+.step{display:grid;grid-template-columns:44px 1fr;gap:14px;margin:14px 0}.n{width:36px;height:36px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:700}
+.gate{border-left:4px solid var(--green);background:#ecfdf3;padding:14px 18px;border-radius:0 12px 12px 0;margin:12px 0}
+.kill{border-left:4px solid var(--red);background:#fef3f2;padding:14px 18px;border-radius:0 12px 12px 0;margin:12px 0}
+.warn{border-left:4px solid var(--amber);background:#fffaeb;padding:14px 18px;border-radius:0 12px 12px 0;margin:12px 0}
+.red{color:var(--red)}.green{color:var(--green)}.mut{color:var(--mut)}
+.bar-row{display:grid;grid-template-columns:230px 1fr 60px;gap:12px;align-items:center;margin:9px 0;font-size:14px}
+.bar{height:15px;background:#eaecf0;border-radius:8px;position:relative;overflow:hidden}.bar i{position:absolute;inset:0 auto 0 0;background:var(--navy);border-radius:8px}
+@media(max-width:760px){h1{font-size:31px}.bar-row{grid-template-columns:150px 1fr 50px}}
+</style></head><body><div class="wrap">
+<span class="tag">CALIPER · SIX-SPECIALIST EXPERT REVIEW · 27 DEC 2026 · PLAN v4 vs PRODUCT @ 042d0d2</span>
+<h1>Expert team verdict: plan v4 scores 4.2/10</h1>
+<p class="sub">Six specialists independently read plan v4 against the actual code and product. They converged without seeing each other: the funnel maths was the least of the problems. The list is on the wrong side of the market, the legal gate is blocking not parallel, real notices will be refused by scope, and the effort estimates are 3–5× too small.</p>
+
+<h2>1 · Scores by specialist</h2>
+<div class="card" id="scores"></div>
+
+<h2>2 · Consensus gaps — where specialists independently agreed</h2>
+<div class="card"><table>
+<tr><th>#</th><th>Gap</th><th>Who flagged it</th><th>Evidence</th></tr>
+<tr><td>1</td><td><b>Wrong-side list.</b> Citco/State Street/JPMorgan/BNY are GP service providers, not LP buyers. Asking them to validate fees they calculated ≈ 0 conversion, and burns goodwill at live job-search targets.</td><td>GTM, Product</td><td>Buyer = LP; network = admin/audit/sales</td></tr>
+<tr><td>2</td><td><b>Funnel rates 2–4× inflated.</b> Realistic tiered rates → Gate 0 pass <b>~7%</b>, not 82%. Need ~370 right-side names for v4 confidence.</td><td>GTM</td><td>30k-trial re-simulation; B2B reply benchmarks 10–20% warm</td></tr>
+<tr><td>3</td><td><b>No ICP, pain, or price tested.</b> User/buyer/approver conflated; willingness-to-pay asked at week 9 with no number to react to.</td><td>Product, GTM</td><td>No price hypothesis anywhere in v4</td></tr>
+<tr><td>4</td><td><b>Legal gate is blocking.</b> Outreach + concierge may already be "operating a business" on Stamp 1G before any invoice. Solicitor unsent since 11 Dec. ILPA permission scheduled after outreach — inverted.</td><td>Legal, Product</td><td>Plan stages B–E assume permission</td></tr>
+<tr><td>5</td><td><b>Scope rejects real notices.</b> Advance billing (market norm) unmodelled; ILPA importer refuses whole notice if any distribution/expense/carry line present (only 4 of 27 types map); NAV/net-invested not modelled; carry + expenses absent — where most money sits.</td><td>Domain, Product, Eng</td><td>ilpaImport.ts:104; feeEngine fail-closed list</td></tr>
+<tr><td>6</td><td><b>Estimates fantasy.</b> Stage A "5 days" = 3–5 calendar weeks part-time. Stage D "4 weeks" = 12–20 weeks focused / 4–6 months part-time. Carry alone 4–8 weeks.</td><td>Eng, UX, Domain</td><td>35,433 LOC; App.tsx 1,824 lines; Python 14,982 LOC &gt; TS 10,657</td></tr>
+<tr><td>7</td><td><b>Demo ≠ trust.</b> Compliance/DLP blocks dropping confidential files into unknown sites; "check network tab" is a dev proof. Hosted JS supply-chain breaks privacy proof without bundle hashes/headers/no-analytics rules.</td><td>Product, Legal, UX</td><td>CSP connect-src 'none' is strong; serving trust unaddressed</td></tr>
+<tr><td>8</td><td><b>Seasonality backwards.</b> Mid-Jan = Q4 close/audit/ILPA deadlines — worst window. Late Feb–Mar or May–Jun.</td><td>GTM</td><td>Kill gate would measure calendar, not demand</td></tr>
+<tr><td>9</td><td><b>Mockup/product mismatch.</b> Mockups sell $60k catch; sample fund difference is $138,630.14. No drag-drop exists. No landing route. 6 themes × 3 layouts. No autosave. Mobile entry (LinkedIn click) undesigned.</td><td>UX, Eng</td><td>App.tsx:157 Untitled Fund; zero onDrop</td></tr>
+<tr><td>10</td><td><b>Liability unpriced.</b> MIT covers software, not concierge advice or GP accusation letters. No ToS, disclaimer, insurance, entity. Typed-name "sign-off" overclaims vs audit standards.</td><td>Legal, Product</td><td>Unsigned checksum; identity NOT_VERIFIED</td></tr>
+</table></div>
+
+<h2>3 · What the team confirmed is genuinely strong</h2>
+<div class="card"><p>Exact rational arithmetic, zero float; fail-closed NOT_MODELLED naming the field; cause named only when recalculation reproduces billed amount; CSP <code>default-src 'none'; connect-src 'none'</code> with tests grepping built output for network calls — better than most funded SaaS; hand-rolled parsers with size caps; hash-chained log with honest limits; EDG/TZP synthetic cases flagged to the cent; kill-gate discipline in the plan itself. <b>The engine and honesty are not the problem. Access, scope, legality and estimates are.</b></p></div>
+
+<h2>4 · Plan v5 — matched to the highest standard the team set</h2>
+
+<h3>Stage 0 — Blocking gates (before any outreach or demo marketing)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div><b>Identity decision in writing:</b> portfolio vs product vs learning; endgame if product (open standard / niche depth / acquisition target). Replaces the 25 Dec "not for sale" statement explicitly or reaffirms it.</div></div>
+<div class="step"><div class="n">2</div><div><b>Solicitor sent AND answered</b> (€99 draft): Stamp 1G limits on validation/outreach/concierge/charging; liability for findings + GP letters; ILPA permission + trademark limits. <b>No outreach until answered.</b></div></div>
+<div class="step"><div class="n">3</div><div><b>One ICP:</b> family offices / small FoFs / small-mid LPs, 10–50 funds, priced out of FAIR. Count ONLY LP-side names with warm path + budget authority logged. <b>≥60 → proceed. 30–60 → intro-building phase. &lt;30 → portfolio path.</b> Ban outreach to live job-search targets (BNY/Citco/etc.).</div></div>
+<div class="step"><div class="n">4</div><div><b>Supported-terms matrix published:</b> exactly which bases/billing/scope check end-to-end (arrears, committed/invested, mgmt-fee only today). Demo claims narrowed to match. Screen prospects against it.</div></div>
+<div class="kill"><b>Kill:</b> solicitor says no commercial route on 1G, or LP-side list &lt;30 → portfolio path immediately. This is the cheapest falsification in the whole plan.</div></div>
+
+<h3>Stage A — Demo done honestly (3–5 calendar weeks part-time, or cut scope and say so)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div><b>Day 1:</b> bare hosted static demo of current app (vite build, header CSP + HSTS, zero third-party requests CI-checked on deployed URL, published bundle SHA-256, version in footer). Kill docs/browser_demo Pyodide page same day.</div></div>
+<div class="step"><div class="n">2</div><div><b>Landing-first route</b> (Mockup A), one CTA, sample verdict ≤3 clicks; fix catch number consistency ($138,630.14 everywhere or rebuild sample); SAMPLE watermark on every screen/print.</div></div>
+<div class="step"><div class="n">3</div><div><b>Drag-drop + paste anywhere,</b> inline row-level error fixing; <b>ILPA importer tolerates full notices</b> — all 27 types mapped or shown "present, not checked" reconciled to total, never whole-file refusal for a distribution line.</div></div>
+<div class="step"><div class="n">4</div><div><b>Fuzz parsers + nasty-workbook corpus</b> before strangers touch it; parse in worker; large-file perf test; browser-support matrix (Safari/old Edge).</div></div>
+<div class="step"><div class="n">5</div><div><b>Trust + legal surface live with demo:</b> privacy notice, ToS, "not audit/legal advice" disclaimer, how-to-verify popover (airplane-mode test), no analytics/fonts. Autosave only encrypted or session-only — plaintext IndexedDB of fund data contradicts the pitch.</div></div>
+<div class="step"><div class="n">6</div><div>Cut rail to brand+nav+saved-state; themes/layouts behind settings (default one); WCAG 2.2 AA pass (drawer focus trap, 44px targets); mobile-first landing at 390px.</div></div>
+<div class="gate"><b>Exit:</b> 5 non-friends matching controller profile, ≥4/5 reach sample verdict unaided ≤60s; malformed real-style workbook fails gracefully with row shown.</div></div>
+
+<h3>Stage B — Market-truth outreach (late Feb start, ~8 hrs/week stated trade vs job search)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div>Waves within ICP only; ILPA v2.0 first-delivery hook A/B vs generic; intro ask at end of every call ("who else checks GP fees?"); dual funnel (self-serve demo link in every message).</div></div>
+<div class="step"><div class="n">2</div><div><b>Pain quantified per call:</b> funds covered, last fee error (when/how much/how found), hours checking today. <b>Price in the conversation from Wave 1:</b> specific €/fund/quarter, two price points across waves, budget source named or it doesn't count.</div></div>
+<div class="step"><div class="n">3</div><div><b>Three-rung trust ladder:</b> sample → redacted/scaled notice → full notice. Measure per-rung conversion; rung-3 ≈ 0 means service business, not self-serve.</div></div>
+<div class="step"><div class="n">4</div><div>Judge waves 1+2 combined (n≥50) with pre-registered decision rule; track reply quality (LP-side? budget owner?) not just rate. GDPR: privacy notice, lawful basis, opt-out honoured permanently.</div></div>
+<div class="gate"><b>Gate 0+Market pass:</b> ≥3 completed real checks (representative funds per terms matrix) AND ≥5 interviewees with fee error/near-miss in 24 months or ≥2 hrs/fund/quarter manual checking AND ≥2 call a specific price reasonable naming its budget.</div>
+<div class="kill"><b>Fail any leg → portfolio path.</b> Passing activity gates while failing market truth is the most expensive outcome.</div></div>
+
+<h3>Stage C — Concierge proof (only with legal clearance)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div>Findings as Mockup C; GP letter as solicitor-checked "reconciliation query," never accusation. Consent script for screen-share; evidence log anonymised (no fund names, banded amounts, delayed publication).</div></div>
+<div class="step"><div class="n">2</div><div>Deliberately recruit one NAV/credit and one multi-close fund — volunteer bias toward simple funds makes evidence lie.</div></div>
+<div class="step"><div class="n">3</div><div>Domain-expert review of term taxonomy against real LPAs before build scope locks.</div></div>
+<div class="gate"><b>Gate 1:</b> ≥2 valued findings + ≥1 budget owner engaged + checkable-% of screened funds ≥50% (else scope is binding constraint).</div></div>
+
+<h3>Stage D — Build in money order (quarters, not weeks — stated honestly)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div><b>Advance billing + true-up</b> (market norm; disqualifies majority today), then <b>NAV/net-invested + lesser-of-cost-or-NAV</b>, then capital-account-statement ingestion + inception-to-date.</div></div>
+<div class="step"><div class="n">2</div><div><b>Freeze Python at Stage 0 or never</b> — Stage D timing is worst (divergence during concierge). Mechanical freeze 2–4 days; cost stated: crosscheck oracle fossilises, MCP/CLI/PDF capabilities lost.</div></div>
+<div class="step"><div class="n">3</div><div>Carry waterfall (4–8 wks) and expenses and sister-fund (3–6 wks) are explicit in-or-out decisions priced into timeline; "management-fee only" marketed honestly if out. Rename sign-off to "recorded approval (identity not verified)" or add passkey signing.</div></div>
+<div class="step"><div class="n">4</div><div>SECURITY.md, Dependabot, SHA-pinned actions, parser fuzz in CI, security whitepaper mapping local-first to enterprise questionnaires.</div></div>
+</div>
+
+<h3>Stage E — Repeat, pay, procure (months 5–14 realistic)</h3>
+<div class="card">
+<div class="step"><div class="n">1</div><div>5 unaided users, second-quarter return. Retention across 90-day gaps needs touchpoints designed, not hoped for.</div></div>
+<div class="step"><div class="n">2</div><div>Procurement reality: entity, insurance (PI quote as gate), DPA, security questionnaire, possible SOC 2 — 3–9 month cycle, only post-immigration-status clarity. First money month 10–14 if everything works.</div></div>
+<div class="gate"><b>10/10:</b> five LP-side controllers, unaided, trust verdict enough to query GP, return next quarter, budget owner pays. Anything less is a score, not a 10.</div></div>
+
+<h2>5 · The team's bottom line</h2>
+<div class="card">
+<p><b>Product:</b> "A quarterly, low-frequency check, of a narrow fee slice, sold to a person who may not hold the documents, may not own the budget, and may not be allowed to drop files into websites, by a builder who may not legally be able to charge."</p>
+<p><b>GTM:</b> "Gate 0 as designed passes ~7% of the time. It needs LP-side access he does not currently have — built over months via intros, or honestly declared absent."</p>
+<p><b>Legal:</b> "The demo is the moment Caliper stops being a personal MIT project and becomes a service processing strangers' confidential documents, marketed by someone whose permission may not allow operating it. That transition is the binding constraint."</p>
+<p><b>Domain:</b> "Correct, honest, narrow — a minority slice of LPA mechanics, not where the largest money sits."</p>
+<div class="warn"><b>Synthesis:</b> v5 does not make 10/10 likely. It makes every failure cheap, early and informative, and it protects the two assets that actually matter right now — your job search and your immigration status. The demo is worth building on every path. The product path now has to earn its way past Stage 0 arithmetic and a solicitor's answer before it costs you a single outreach.</div></div>
+</div>
+<script>
+const rows=[["GTM / Distribution",3.5],["Product & Market",4],["Security / Legal / Compliance",4],["UX / Design",4.5],["Fund Accounting Domain",4.5],["Principal Engineer",5]];
+document.getElementById('scores').innerHTML=rows.map(r=>`<div class="bar-row"><span>${r[0]}</span><span class="bar"><i style="width:${r[1]*10}%"></i></span><span>${r[1]}/10</span></div>`).join('')+'<p class="mut">Mean 4.2/10 for plan v4 as a route to 10/10. Engine correctness within scope rated 7.5 by domain; privacy engineering ~7 by legal. The plan, not the engine, scored low.</p>';
+</script></body></html>
