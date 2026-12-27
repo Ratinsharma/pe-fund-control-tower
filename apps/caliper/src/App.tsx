@@ -52,6 +52,7 @@ import {
 import { SAMPLE_BILL, SAMPLE_FACTS, SAMPLE_SOURCES, SAMPLE_TERMS } from "./sampleFund.ts";
 import { useWorkspace } from "./useWorkspace.ts";
 import { openFundFile } from "./upgrade.ts";
+import { readBillFile } from "./ilpaImport.ts";
 import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
 
 type View = "overview" | "setup" | "bill" | "results" | "history";
@@ -1138,7 +1139,8 @@ export function App() {
             <section className="card stack">
               <h2>Administrator's bill</h2>
               <p className="muted small">
-                Needs <span className="mono">partner_id, reported_amount</span>. May include{" "}
+                An ILPA Capital Call &amp; Distribution notice (.xlsx) is read as it stands. Otherwise needs{" "}
+                <span className="mono">partner_id, reported_amount</span>. May include{" "}
                 <span className="mono">item_id, partner_name, category, deal_id, description</span>. If there is a TOTAL row, the
                 file is refused unless the lines add up to it.
               </p>
@@ -1196,8 +1198,8 @@ export function App() {
                   disabled={isSigned}
                   onFile={(f) => {
                     const savedMap = adminName.trim() ? findColumnMap(localSettings.adminColumnMaps, adminName) : null;
-                    void readTableFile(f, (text) =>
-                      parseBillCsv(savedMap ? applyColumnMapToCsv(text, savedMap) : text),
+                    void readBillFile(f, (text) =>
+                      savedMap ? applyColumnMapToCsv(text, savedMap) : text,
                     ).then((r) => loadBill(r, f.name));
                   }}
                 />

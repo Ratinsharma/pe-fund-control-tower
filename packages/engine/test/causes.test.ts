@@ -100,6 +100,32 @@ describe("a cause is named only when it reproduces the bill", () => {
     expect(check(terms, "498630.14").item.causeCode).toBe("OFFSET_NOT_APPLIED");
   });
 
+  test("deferred-interest offset left out (TZP-style case)", () => {
+    // $400m at 2% for a quarter: gross $2,000,000. Offset owed is the
+    // $1,000,000 transaction fee plus $40,000 interest on deferring it at
+    // 8% for six months, so the correct net fee is $960,000. Billing
+    // $1,000,000 is exactly offsetting the principal and keeping the interest.
+    const terms: FeeTermSheetInput = {
+      ...base,
+      period_start: "2023-01-01",
+      period_end: "2023-03-31",
+      step_down_trigger: "NONE",
+      step_down_date: null,
+      day_count: "QUARTERLY_1_4",
+      offset_percentage: "1",
+      partners: [{ partner_id: "LP-1", commitment_usd: "400000000" }],
+      portfolio_fee_items: [
+        { item_id: "T1", portfolio_company: "Gamma", fee_type: "TRANSACTION", gross_amount: "1000000" },
+        { item_id: "T2", portfolio_company: "Gamma", fee_type: "DEFERRED_INTEREST", gross_amount: "40000" },
+      ],
+    };
+    expect(check(terms, "960000.00").report.status).toBe("VERIFIED");
+    const { item } = check(terms, "1000000.00");
+    expect(item.expectedAmount).toBe("960000.00");
+    expect(item.causeCode).toBe("DEFERRED_INTEREST_OFFSET_MISSING");
+    expect(item.plainCause).toContain("Interest on deferred");
+  });
+
   test("two rules that both fit are reported as not settled", () => {
     // 2027 is not a leap year, so ACT/365 and ACT/ACT give the same fee.
     const terms: FeeTermSheetInput = {
