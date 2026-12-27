@@ -145,3 +145,38 @@ def test_bought_and_sold_in_one_period_counts_only_the_days_held() -> None:
     for bad in ({"event_type": "ACQUISITION"}, {"effective_date": date(2026, 7, 1)}):
         with pytest.raises(ValueError):
             item(**bad)
+
+
+def test_deferred_interest_offset_left_out_is_named() -> None:
+    # $400m at 2% for a quarter: gross $2,000,000. Offset owed is the
+    # $1,000,000 transaction fee plus $40,000 interest on deferring it at
+    # 8% for six months, so the correct net fee is $960,000. Billing
+    # $1,000,000 is exactly offsetting the principal and keeping the interest.
+    terms = _terms(
+        period_start=date(2023, 1, 1),
+        period_end=date(2023, 3, 31),
+        step_down_trigger="NONE",
+        step_down_date=None,
+        day_count="QUARTERLY_1_4",
+        fee_line_basis="NET",
+        offset_percentage=Decimal("1"),
+        partners=[PartnerFeeOverride(partner_id="LP-1", commitment_usd=Decimal("400000000"))],
+        portfolio_fee_items=[
+            PortfolioCompanyFeeInput(
+                item_id="T1",
+                portfolio_company="Gamma",
+                fee_type="TRANSACTION",
+                gross_amount=Decimal("1000000"),
+            ),
+            PortfolioCompanyFeeInput(
+                item_id="T2",
+                portfolio_company="Gamma",
+                fee_type="DEFERRED_INTEREST",
+                gross_amount=Decimal("40000"),
+            ),
+        ],
+    )
+    assert _check(terms, "960000.00").items[0].expected_amount == Decimal("960000.00")
+    item = _check(terms, "1000000.00").items[0]
+    assert item.expected_amount == Decimal("960000.00")
+    assert item.cause_code == "DEFERRED_INTEREST_OFFSET_MISSING"

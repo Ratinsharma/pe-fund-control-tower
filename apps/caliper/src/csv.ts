@@ -119,7 +119,7 @@ function plainRate(raw: string): string | null {
   return negative ? `-${plain}` : plain;
 }
 
-function parseExactCents(raw: string): bigint | null {
+export function parseExactCents(raw: string): bigint | null {
   const plain = plainAmount(raw);
   const r = plain === null ? null : parseDecimal(plain);
   return r === null ? null : ratToCents(r);

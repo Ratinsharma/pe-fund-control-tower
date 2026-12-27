@@ -652,6 +652,20 @@ def _cause_hypotheses(
     ):
         changes.append(("PURCHASE_DATE_IGNORED", without_event("ACQUISITION")))
     changes.append(("OFFSET_NOT_APPLIED", {"offset_percentage": ZERO}))
+    if any(i.fee_type == "DEFERRED_INTEREST" and i.gross_amount > ZERO for i in terms.portfolio_fee_items):
+        changes.append(
+            (
+                "DEFERRED_INTEREST_OFFSET_MISSING",
+                {
+                    "portfolio_fee_items": [
+                        i.model_copy(update={"gross_amount": ZERO})
+                        if i.fee_type == "DEFERRED_INTEREST"
+                        else i
+                        for i in terms.portfolio_fee_items
+                    ]
+                },
+            )
+        )
     if any(p.prior_offset_carryforward > ZERO for p in terms.partners):
         changes.append(("CARRYFORWARD_NOT_APPLIED", partners_with(prior_offset_carryforward=ZERO)))
     if any(p.fee_discount_pct > ZERO for p in terms.partners):

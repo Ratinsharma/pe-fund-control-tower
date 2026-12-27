@@ -26,6 +26,8 @@ const CAUSE_TEXT: Record<string, string> = {
   SALE_IGNORED: "An investment that was sold was still in the fee basis.",
   PURCHASE_DATE_IGNORED: "An investment was charged for days before it was bought.",
   OFFSET_NOT_APPLIED: "The credit for income from portfolio companies was left out.",
+  DEFERRED_INTEREST_OFFSET_MISSING:
+    "Interest on deferred portfolio-company fees was left out of the fee offset.",
   CARRYFORWARD_NOT_APPLIED: "The offset credit brought forward from earlier periods was left out.",
   DISCOUNT_NOT_APPLIED: "This investor's fee discount was left out.",
   RATE_OVERRIDE_NOT_APPLIED: "This investor's own fee rate was not used.",
@@ -110,6 +112,16 @@ export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
     ]);
   }
   candidates.push(["OFFSET_NOT_APPLIED", { offset_percentage: "0" }]);
+  if (deals.some((d) => d.fee_type === "DEFERRED_INTEREST" && positive(d.gross_amount))) {
+    candidates.push([
+      "DEFERRED_INTEREST_OFFSET_MISSING",
+      {
+        portfolio_fee_items: deals.map((d) =>
+          d.fee_type === "DEFERRED_INTEREST" ? { ...d, gross_amount: "0" } : d,
+        ),
+      },
+    ]);
+  }
   if (partners.some((p) => positive(p.prior_offset_carryforward))) {
     candidates.push([
       "CARRYFORWARD_NOT_APPLIED",
