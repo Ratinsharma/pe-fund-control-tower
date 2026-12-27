@@ -4,6 +4,9 @@ import {
   computeDailyFeeSeries,
   computeQuarterBridge,
   findCausePair,
+  formatCents,
+  parseDecimal,
+  ratToCents,
   testRuleHypotheses,
   type FeeTermSheetInput,
   type NoticeVerificationItem,
@@ -84,22 +87,34 @@ export function DiagnosticsPanel({ terms, priorTerms, item, fmt }: DiagnosticsPa
             </div>
           )}
 
-          {data.daily.length > 0 && (
-            <div className="step-box small">
-              <strong>Daily series:</strong> {data.daily.length} day(s) — first day {fmt(data.daily[0]!.dailyFee)}, last day cumulative{" "}
-              {fmt(data.daily[data.daily.length - 1]!.cumulativeFee)}
-              {data.daily.some((d) => d.events.length > 0) && (
-                <span>
-                  {" "}
-                  · events:{" "}
-                  {data.daily
-                    .filter((d) => d.events.length > 0)
-                    .map((d) => `${d.date} (${d.events.join(", ")})`)
-                    .join("; ")}
-                </span>
-              )}
-            </div>
-          )}
+          {data.daily.length > 0 && (() => {
+            const cumStr = data.daily[data.daily.length - 1]!.cumulativeFee;
+            const cumRat = parseDecimal(cumStr);
+            const expRat = item.expectedAmount !== null ? parseDecimal(item.expectedAmount) : null;
+            const driftCents = cumRat && expRat ? ratToCents(expRat) - ratToCents(cumRat) : null;
+            return (
+              <div className="step-box small">
+                <strong>Daily series:</strong> {data.daily.length} day(s) — first day {fmt(data.daily[0]!.dailyFee)}, last day cumulative{" "}
+                {fmt(cumStr)}
+                {driftCents !== null && driftCents !== 0n && (
+                  <span>
+                    {" "}
+                    (daily rounding diff vs. period fee {fmt(item.expectedAmount)}: {fmt(formatCents(driftCents))})
+                  </span>
+                )}
+                {data.daily.some((d) => d.events.length > 0) && (
+                  <span>
+                    {" "}
+                    · events:{" "}
+                    {data.daily
+                      .filter((d) => d.events.length > 0)
+                      .map((d) => `${d.date} (${d.events.join(", ")})`)
+                      .join("; ")}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           {data.bridge && (
             <div className="step-box">
