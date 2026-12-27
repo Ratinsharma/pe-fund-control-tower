@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseDecimal,
   ratToCents,
@@ -8,13 +8,26 @@ import {
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { AuditorRecord } from "./AuditorRecord.tsx";
+import { buildStandaloneAuditZip } from "./auditZip.ts";
+import { computeBalanceLine } from "./balanceLine.ts";
+import { DifferenceBarsChart } from "./Charts.tsx";
+import { CheckReplyTracker, makeCheckRequest } from "./checkWorkerClient.ts";
+import type { CheckReply } from "./checkWorker.ts";
+import { applyColumnMapToCsv, findColumnMap, upsertColumnMap } from "./columnMapping.ts";
+import { DiagnosticsPanel } from "./DiagnosticsPanel.tsx";
+import { summarizeFundWorkspace, type FundSummaryRow } from "./multiFund.ts";
 import { SignedLines } from "./SignedLines.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
+import { DEFAULT_VIEW_STATE, exportFeesCsv, selectFees, type FeeSortField, type FeeViewState } from "./rowModel.ts";
+import { LAYOUT_LABELS, loadLocalSettings, saveLocalSettings, THEME_LABELS, type LayoutMode, type LocalSettings, type ThemeId } from "./settings.ts";
+import { buildAllStatementsZip } from "./statements.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { buildNextPeriod } from "./nextPeriod.ts";
-import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
+import { EMPTY_FACTS, periodLabel, preparePeriod, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
+import { createTabLock, findHistoryDivergence } from "./workspaceGuards.ts";
 import {
   currentDecision,
+  decisionKey,
   downloadWorkspaceFile,
   record,
   verifyChain,
@@ -269,11 +282,20 @@ export function App() {
   const [investorText, setInvestorText] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedExpectedId, setSelectedExpectedId] = useState<string | null>(null);
+  const [localSettings, setLocalSettings] = useState<LocalSettings>(() => loadLocalSettings());
+  const [feeView, setFeeView] = useState<FeeViewState>(DEFAULT_VIEW_STATE);
   const [decisionNote, setDecisionNote] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [historyTerms, setHistoryTerms] = useState<number | null>(null);
   const [historyBill, setHistoryBill] = useState<number | null>(null);
   const [compareBillVer, setCompareBillVer] = useState<number | null>(null);
+  const [secondWindowOpen, setSecondWindowOpen] = useState(false);
+  const [workerBusy, setWorkerBusy] = useState(false);
+  const [multiFunds, setMultiFunds] = useState<FundSummaryRow[]>([]);
+  const [adminName, setAdminName] = useState("");
+  const [mapSpec, setMapSpec] = useState("");
+  const workerRef = useRef<Worker | null>(null);
+  const trackerRef = useRef(new CheckReplyTracker());
 
   const terms: TermsVersion = ws.termsVersions.find((v) => v.version === ws.activeTermsVersion) ?? ws.termsVersions[0]!;
   const bill: BillVersion | null = ws.billVersions.find((v) => v.version === ws.activeBillVersion) ?? null;
@@ -284,6 +306,17 @@ export function App() {
     (s) => s.termsVersion === ws.activeTermsVersion && s.billVersion === ws.activeBillVersion,
   );
   const review = useMemo(() => reviewPeriod(terms, bill), [terms, bill]);
+  const preparedTerms = useMemo(
+    () => preparePeriod(terms.terms, terms.facts).terms,
+    [terms],
+  );
+  const priorPreparedTerms = useMemo(() => {
+    const prevTv = [...ws.termsVersions]
+      .filter((v) => v.version < terms.version)
+      .sort((a, b) => b.version - a.version)[0];
+    if (!prevTv) return null;
+    return preparePeriod(prevTv.terms, prevTv.facts).terms;
+  }, [ws.termsVersions, terms.version]);
   const { report, unconfirmed } = review;
   const chainOk = chain.ok && !ws.integrityFailure;
   const signedLabel = chainOk ? "Signed off" : "Sign-off not valid, file was changed";
@@ -310,6 +343,11 @@ export function App() {
   }, [unsaved]);
 
   useEffect(() => {
+    document.documentElement.dataset.theme = localSettings.theme;
+    saveLocalSettings(localSettings);
+  }, [localSettings]);
+
+  useEffect(() => {
     if (!selectedId && !selectedExpectedId) return;
     const close = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -320,6 +358,32 @@ export function App() {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [selectedId, selectedExpectedId]);
+
+  useEffect(() => {
+    const lock = createTabLock("caliper-workspace-lock", () => setSecondWindowOpen(true));
+    return () => lock.close();
+  }, []);
+
+  useEffect(() => {
+    if (typeof Worker === "undefined") return;
+    const worker = new Worker(new URL("./checkWorker.ts", import.meta.url), { type: "module" });
+    workerRef.current = worker;
+    worker.onmessage = (e: MessageEvent<CheckReply>) => {
+      if (trackerRef.current.accept(e.data)) setWorkerBusy(false);
+    };
+    worker.onerror = () => setWorkerBusy(false);
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workerRef.current || !preparedTerms) return;
+    const id = trackerRef.current.nextId();
+    setWorkerBusy(true);
+    workerRef.current.postMessage(makeCheckRequest(id, preparedTerms, bill?.items ?? []));
+  }, [preparedTerms, bill]);
 
   const who = actor.trim() || "Name not given";
 
@@ -513,8 +577,10 @@ export function App() {
     if (!mayDiscard()) return;
     try {
       const { ws: opened, check, upgraded } = await openFundFile(await file.text(), who);
+      const divergence = ws.log.length > 0 && opened.log.length > 0 ? findHistoryDivergence(ws.log, opened.log) : null;
       replace(opened);
       if (!check.ok) say(null);
+      else if (divergence?.diverged) say(`Opened ${file.name}. Note: ${divergence.message}`);
       else if (!upgraded) say(`Opened ${file.name}. ${check.message}`);
       else {
         say(
@@ -542,7 +608,7 @@ export function App() {
         ...prev,
         decisions: {
           ...prev.decisions,
-          [item.itemId]: {
+          [decisionKey(prev.activeTermsVersion, prev.activeBillVersion, item.itemId)]: {
             itemId: item.itemId,
             action,
             note,
@@ -576,7 +642,11 @@ export function App() {
         ...prev,
         decisions: {
           ...prev.decisions,
-          [item.itemId]: { ...decision, secondApprover: second, secondApprovedAt: new Date().toISOString() },
+          [decisionKey(prev.activeTermsVersion, prev.activeBillVersion, item.itemId)]: {
+            ...decision,
+            secondApprover: second,
+            secondApprovedAt: new Date().toISOString(),
+          },
         },
       }),
       second,
@@ -687,7 +757,7 @@ export function App() {
 
   return (
     <>
-    <div className="shell">
+    <div className={`shell layout-${localSettings.layout}`}>
       <aside className="rail">
         <div className="brand">
           <span className="brand-mark">C</span>
@@ -711,6 +781,30 @@ export function App() {
                 setActor(e.target.value);
               }}
             />
+          </Field>
+          <Field label="Theme">
+            <select
+              value={localSettings.theme}
+              onChange={(e) => setLocalSettings((s) => ({ ...s, theme: e.target.value as ThemeId }))}
+            >
+              {Object.entries(THEME_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Layout">
+            <select
+              value={localSettings.layout}
+              onChange={(e) => setLocalSettings((s) => ({ ...s, layout: e.target.value as LayoutMode }))}
+            >
+              {Object.entries(LAYOUT_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </Field>
           <div>
             <strong>Identity:</strong> not verified
@@ -752,6 +846,16 @@ export function App() {
           {!chainOk && (
             <div className="banner err" role="alert">
               <strong>This file failed its history check.</strong> {ws.integrityFailure ?? chain.message} It cannot be signed off.
+            </div>
+          )}
+          {secondWindowOpen && (
+            <div className="banner warn" role="status">
+              Another Caliper window is open in this browser. Save carefully to avoid conflicting copies.
+            </div>
+          )}
+          {workerBusy && (
+            <div className="small muted" role="status">
+              Checking calculations in background worker…
             </div>
           )}
           {error && (
@@ -800,6 +904,72 @@ export function App() {
                   </button>
                 </div>
               </div>
+              <section className="card stack">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <h2>Multi-fund overview</h2>
+                  <label className="btn">
+                    Add fund files to compare
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      multiple
+                      style={{ display: "none" }}
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (files.length === 0) return;
+                        const rows: FundSummaryRow[] = [];
+                        for (const f of files) {
+                          try {
+                            const { ws: opened } = await openFundFile(await f.text(), who);
+                            rows.push(summarizeFundWorkspace(opened));
+                          } catch (err) {
+                            say(null, `${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+                          }
+                        }
+                        if (rows.length > 0) {
+                          setMultiFunds(rows);
+                          say(`Summarized ${rows.length} fund file(s) locally.`);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {multiFunds.length === 0 ? (
+                  <p className="small muted">Select two or more saved Caliper fund files to review their status side by side.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Fund</th>
+                          <th>Period</th>
+                          <th>Status</th>
+                          <th className="num">Investors</th>
+                          <th className="num">Billed</th>
+                          <th className="num">Expected</th>
+                          <th className="num">Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {multiFunds.map((f) => (
+                          <tr key={`${f.fundId}-${f.periodLabel}`}>
+                            <td>
+                              {f.fundName} <span className="mono small muted">{f.fundId}</span>
+                            </td>
+                            <td>{f.periodLabel}</td>
+                            <td>{f.status}</td>
+                            <td className="num">{f.investorCount}</td>
+                            <td className="num">{f.billed ?? "—"}</td>
+                            <td className="num">{f.expected ?? "—"}</td>
+                            <td className="num">{f.difference ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </>
           )}
 
@@ -973,17 +1143,71 @@ export function App() {
                 file is refused unless the lines add up to it.
               </p>
               <div className="row">
+                <Field label="Administrator (for saved column map)">
+                  <input
+                    placeholder="e.g. Harbor Admin"
+                    value={adminName}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setAdminName(name);
+                      const saved = findColumnMap(localSettings.adminColumnMaps, name);
+                      if (saved) {
+                        setMapSpec(
+                          Object.entries(saved.columns)
+                            .map(([from, to]) => `${from}=${to}`)
+                            .join(", "),
+                        );
+                      }
+                    }}
+                  />
+                </Field>
+                <Field label="Column map (optional, from=to)">
+                  <input
+                    placeholder="LP=partner_id, Fee=reported_amount"
+                    value={mapSpec}
+                    onChange={(e) => setMapSpec(e.target.value)}
+                  />
+                </Field>
+                <button
+                  className="btn"
+                  disabled={!adminName.trim() || !mapSpec.trim()}
+                  onClick={() => {
+                    const columns: Record<string, string> = {};
+                    for (const pair of mapSpec.split(",")) {
+                      const [from, to] = pair.split("=").map((s) => s.trim());
+                      if (from && to) columns[from] = to;
+                    }
+                    if (Object.keys(columns).length === 0) return say(null, "Enter at least one from=to mapping.");
+                    setLocalSettings((s) => ({
+                      ...s,
+                      adminColumnMaps: upsertColumnMap(s.adminColumnMaps, adminName, columns),
+                    }));
+                    say(`Saved column mapping for ${adminName.trim()}.`);
+                  }}
+                >
+                  Save mapping
+                </button>
+              </div>
+              <div className="row">
                 <FileButton
                   primary
                   label="Upload bill (.csv, .xlsx or .xls)"
                   accept={TABLE_FILES}
                   disabled={isSigned}
-                  onFile={(f) => void readTableFile(f, parseBillCsv).then((r) => loadBill(r, f.name))}
+                  onFile={(f) => {
+                    const savedMap = adminName.trim() ? findColumnMap(localSettings.adminColumnMaps, adminName) : null;
+                    void readTableFile(f, (text) =>
+                      parseBillCsv(savedMap ? applyColumnMapToCsv(text, savedMap) : text),
+                    ).then((r) => loadBill(r, f.name));
+                  }}
                 />
                 <button
                   className="btn"
                   disabled={isSigned || !billText.trim()}
-                  onClick={() => void loadBill(parseBillCsv(billText), "pasted rows")}
+                  onClick={() => {
+                    const savedMap = adminName.trim() ? findColumnMap(localSettings.adminColumnMaps, adminName) : null;
+                    void loadBill(parseBillCsv(savedMap ? applyColumnMapToCsv(billText, savedMap) : billText), "pasted rows");
+                  }}
                 >
                   Load pasted rows
                 </button>
@@ -1082,6 +1306,66 @@ export function App() {
                         <span className={`tag ${REPORT_STATUS[report.status].tone}`}>{REPORT_STATUS[report.status].label}</span>
                       </div>
                       <div className="row">
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            const selected = selectFees(report.items, feeView).rows;
+                            const csv = exportFeesCsv(selected);
+                            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${terms.terms.fund_id}-fees.csv`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                        >
+                          Export CSV
+                        </button>
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            const res = buildAllStatementsZip(terms.terms.partners ?? [], report, isSigned);
+                            if (!res.ok) {
+                              setError(res.error);
+                              return;
+                            }
+                            const copy = new Uint8Array(res.zipBytes.byteLength);
+                            copy.set(res.zipBytes);
+                            const blob = new Blob([copy.buffer], { type: "application/zip" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${terms.terms.fund_id}-statements.zip`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            say(`Exported ${res.count} investor statement(s) into one ZIP (cross-investor leak check passed).`);
+                          }}
+                        >
+                          Statements ZIP
+                        </button>
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            const res = buildStandaloneAuditZip(ws, terms, bill, report, isSigned);
+                            if (!res.ok) {
+                              setError(res.error);
+                              return;
+                            }
+                            const copy = new Uint8Array(res.zipBytes.byteLength);
+                            copy.set(res.zipBytes);
+                            const blob = new Blob([copy.buffer], { type: "application/zip" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${terms.terms.fund_id}-audit-packet.zip`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            say(`Exported standalone Audit ZIP (${res.fileCount} files, including PDF statements).`);
+                          }}
+                        >
+                          Audit ZIP
+                        </button>
                         {isSigned ? (
                           <>
                             <span className={`tag ${chainOk ? "plain" : "over"}`}>{chainOk ? "Signed off, name not proven" : signedLabel}</span>
@@ -1099,8 +1383,47 @@ export function App() {
                         )}
                       </div>
                     </div>
+                    <div className="row" style={{ marginBottom: 10 }}>
+                      <input
+                        aria-label="Filter fees"
+                        placeholder="Search investor, cause..."
+                        value={feeView.search}
+                        onChange={(e) => setFeeView((v) => ({ ...v, search: e.target.value }))}
+                        style={{ minHeight: 34, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--ctl)" }}
+                      />
+                      <select
+                        aria-label="Sort fees"
+                        value={feeView.sortField}
+                        onChange={(e) => setFeeView((v) => ({ ...v, sortField: e.target.value as FeeSortField }))}
+                        style={{ minHeight: 34, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--ctl)" }}
+                      >
+                        <option value="partnerId">Sort: Investor</option>
+                        <option value="reported">Sort: Billed</option>
+                        <option value="expected">Sort: Expected</option>
+                        <option value="variance">Sort: Difference</option>
+                        <option value="status">Sort: Result</option>
+                      </select>
+                      {feeView.search && (
+                        <button className="btn" onClick={() => setFeeView(DEFAULT_VIEW_STATE)}>
+                          Clear filter
+                        </button>
+                      )}
+                    </div>
+                    {(() => {
+                      const bl = computeBalanceLine(report);
+                      return (
+                        <div className="balance-bar" style={{ marginBottom: 10 }}>
+                          <span>Correct: <strong>{fmt(bl.formatted.correct)}</strong></span>
+                          <span>+ Overbilled: <strong>{fmt(bl.formatted.overbilled)}</strong></span>
+                          <span>− Underbilled: <strong>{fmt(bl.formatted.underbilled)}</strong></span>
+                          <span>+ Rounding: <strong>{fmt(bl.formatted.rounding)}</strong></span>
+                          <span>= Billed: <strong>{fmt(bl.formatted.billed)}</strong></span>
+                          <span className="tag plain">{bl.reconciled ? "Balanced" : "Check balance"}</span>
+                        </div>
+                      );
+                    })()}
                     <div className="table-wrap">
-                      <table>
+                      <table className={`row-h-${localSettings.rowHeight}`}>
                         <thead>
                           <tr>
                             <th>Investor</th>
@@ -1114,7 +1437,7 @@ export function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {report.items.map((item) => {
+                          {selectFees(report.items, feeView).rows.map((item) => {
                             const dec = currentDecision(ws, item);
                             const status = LINE_STATUS[item.coverageStatus];
                             return (
@@ -1158,6 +1481,11 @@ export function App() {
                       </table>
                     </div>
                   </section>
+                  <DifferenceBarsChart
+                    items={report.items}
+                    fmt={fmt}
+                    onSelectPartner={(pid) => setFeeView((v) => ({ ...v, search: pid }))}
+                  />
                   {bill && (() => {
                     const priors = eligiblePriorBills(
                       ws.billVersions,
@@ -1466,6 +1794,14 @@ export function App() {
                   </div>
                 ))}
               </div>
+            )}
+            {preparedTerms && (
+              <DiagnosticsPanel
+                terms={preparedTerms}
+                priorTerms={priorPreparedTerms}
+                item={selected}
+                fmt={fmt}
+              />
             )}
           </div>
         </div>
