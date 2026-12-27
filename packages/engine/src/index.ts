@@ -1,13 +1,18 @@
 export * from "./types.ts";
 export { computePeriodFees, computePeriodFeesForComparison, detectNotModelled } from "./feeEngine.ts";
 export {
+  backsolveRoundDiscount,
   computeDailyFeeSeries,
+  computeQuarterBridge,
   evaluateOpenQuestionReadings,
   findCausePair,
   testRuleHypotheses,
+  type BridgeStep,
   type CausePairResult,
   type DailyFeePoint,
+  type DiscountBacksolveResult,
   type OpenQuestionRangeResult,
+  type QuarterBridgeResult,
   type ReadingEvaluation,
   type ReadingInput,
   type RuleTestResult,

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const APP_DIR = join(import.meta.dir, "..");
 const SRC_DIR = join(APP_DIR, "src");
+const DIST_DIR = join(APP_DIR, "dist");
 const ENGINE_SRC_DIR = join(APP_DIR, "..", "..", "packages", "engine", "src");
 
 function walkFiles(dir: string, ext: RegExp): string[] {
@@ -45,6 +46,22 @@ describe("offline CSP and zero outside connections", () => {
       for (const re of forbidden) {
         expect(re.test(content), `${file} matched forbidden pattern ${re}`).toBe(false);
       }
+    }
+  });
+
+  test("built dist/ preserves strict CSP and makes zero fetch/XHR/WebSocket calls", () => {
+    if (!existsSync(DIST_DIR)) return;
+    const distHtml = readFileSync(join(DIST_DIR, "index.html"), "utf8");
+    expect(distHtml).toContain("default-src 'none'");
+    expect(distHtml).toContain("connect-src 'none'");
+    const appChunks = walkFiles(join(DIST_DIR, "assets"), /^index-.*\.js$/);
+    expect(appChunks.length).toBeGreaterThan(0);
+    for (const file of appChunks) {
+      const content = readFileSync(file, "utf8");
+      expect(/\bfetch\s*\(/.test(content), `${file} contains fetch()`).toBe(false);
+      expect(/\bnew\s+XMLHttpRequest\b/.test(content), `${file} contains XMLHttpRequest`).toBe(false);
+      expect(/\bnew\s+WebSocket\b/.test(content), `${file} contains WebSocket`).toBe(false);
+      expect(/\bnew\s+EventSource\b/.test(content), `${file} contains EventSource`).toBe(false);
     }
   });
 });

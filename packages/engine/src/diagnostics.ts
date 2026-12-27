@@ -10,7 +10,7 @@
 
 import { cmpYmd, formatYmd, nextDay, parseYmd } from "./calendar.ts";
 import { computePeriodFeesForComparison } from "./feeEngine.ts";
-import { cmpRat, formatCents, parseDecimal, ratToCents, ZERO } from "./rational.ts";
+import { cmpRat, formatCents, formatRat, mulRat, ONE, parseDecimal, rat, ratToCents, subRat, ZERO } from "./rational.ts";
 import type { FeeTermSheetInput, PortfolioCompanyFeeInput } from "./types.ts";
 
 export interface RuleTestResult {
@@ -54,10 +54,32 @@ export interface OpenQuestionRangeResult {
   readings: ReadingEvaluation[];
 }
 
+export interface DiscountBacksolveResult {
+  matched: boolean;
+  discountPct: string | null;
+  predictedNetFee: string | null;
+}
+
 export interface DailyFeePoint {
   date: string;
+  basisAmount: string;
+  annualRate: string;
   dailyFee: string;
   cumulativeFee: string;
+  events: string[];
+}
+
+export interface BridgeStep {
+  label: string;
+  delta: string;
+}
+
+export interface QuarterBridgeResult {
+  partnerId: string;
+  priorNetFee: string;
+  currentNetFee: string;
+  steps: BridgeStep[];
+  reconciled: boolean;
 }
 
 function centsOf(raw: string): bigint {
@@ -122,6 +144,12 @@ function candidatePatches(terms: FeeTermSheetInput): [string, (t: FeeTermSheetIn
   }
   if (deals.some((d) => d.event_type === "ACQUISITION" || d.acquired_date)) {
     out.push(["PURCHASE_DATE_IGNORED", (t) => ({ ...t, portfolio_fee_items: withoutEvent(t.portfolio_fee_items ?? [], "ACQUISITION") })]);
+  }
+  if (partners.some((p) => (p.excused_deal_ids ?? []).length > 0)) {
+    out.push([
+      "EXCUSED_INVESTMENT_LEFT_IN",
+      (t) => ({ ...t, partners: (t.partners ?? []).map((p) => ({ ...p, excused_deal_ids: [] })) }),
+    ]);
   }
   if (positive(terms.offset_percentage ?? "1") && deals.some((d) => positive(d.gross_amount))) {
     out.push(["OFFSET_NOT_APPLIED", (t) => ({ ...t, offset_percentage: "0" })]);
@@ -267,6 +295,28 @@ export function evaluateOpenQuestionReadings(
   };
 }
 
+export function backsolveRoundDiscount(
+  terms: FeeTermSheetInput,
+  partnerId: string,
+  billedAmount: string,
+): DiscountBacksolveResult {
+  const billedCents = centsOf(billedAmount);
+  for (let halfPct = 1; halfPct <= 100; halfPct += 1) {
+    const disc = formatRat(rat(BigInt(halfPct), 200n));
+    const trial: FeeTermSheetInput = {
+      ...terms,
+      partners: (terms.partners ?? []).map((p) =>
+        p.partner_id === partnerId ? { ...p, fee_discount_pct: disc } : p,
+      ),
+    };
+    const net = partnerNetFee(trial, partnerId);
+    if (centsOf(net) === billedCents) {
+      return { matched: true, discountPct: disc, predictedNetFee: net };
+    }
+  }
+  return { matched: false, discountPct: null, predictedNetFee: null };
+}
+
 export function computeDailyFeeSeries(
   terms: FeeTermSheetInput,
   partnerId: string,
@@ -276,30 +326,108 @@ export function computeDailyFeeSeries(
   if (!start || !end || cmpYmd(end, start) < 0) {
     throw new Error("invalid period dates for daily series");
   }
+  const eventMap = new Map<string, string[]>();
+  for (const d of terms.portfolio_fee_items ?? []) {
+    if (d.effective_date && d.event_type) {
+      const list = eventMap.get(d.effective_date) ?? [];
+      list.push(`${d.event_type}:${d.portfolio_company}`);
+      eventMap.set(d.effective_date, list);
+    }
+  }
+  const partner = (terms.partners ?? []).find((p) => p.partner_id === partnerId);
+  const stepDown = terms.step_down_date ? parseYmd(terms.step_down_date) : null;
   const out: DailyFeePoint[] = [];
   let cursor = start;
   let cumCents = 0n;
   while (cmpYmd(cursor, end) <= 0) {
     const dStr = formatYmd(cursor);
-    const dayFeeStr = partnerNetFee(
-      {
-        ...terms,
-        period_start: dStr,
-        period_end: dStr,
-        offset_percentage: "0",
-        fee_waiver_amount: "0",
-        prior_period_true_up: "0",
-      },
-      partnerId,
+    const isPost =
+      (terms.step_down_trigger ?? "INVESTMENT_PERIOD_END") !== "NONE" &&
+      stepDown !== null &&
+      cmpYmd(cursor, stepDown) > 0;
+    const baseRateStr = isPost
+      ? String(terms.annual_fee_rate_post ?? "0.015")
+      : String(terms.annual_fee_rate_pre ?? "0.02");
+    const overrideStr = partner?.fee_rate_override !== undefined && partner?.fee_rate_override !== null
+      ? String(partner.fee_rate_override)
+      : baseRateStr;
+    const effRate = mulRat(
+      parseDecimal(overrideStr) ?? ZERO,
+      subRat(ONE, parseDecimal(String(partner?.fee_discount_pct ?? "0")) ?? ZERO),
     );
-    const dayCents = centsOf(dayFeeStr);
+    const res = computePeriodFeesForComparison({
+      ...terms,
+      period_start: dStr,
+      period_end: dStr,
+      offset_percentage: "0",
+      fee_waiver_amount: "0",
+      prior_period_true_up: "0",
+    });
+    const pRes = res.partners.find((x) => x.partnerId === partnerId);
+    const dayCents = centsOf(pRes?.netFee ?? "0.00");
     cumCents += dayCents;
     out.push({
       date: dStr,
+      basisAmount: pRes?.feeBaseAmount ?? "0.00",
+      annualRate: formatRat(effRate),
       dailyFee: formatCents(dayCents),
       cumulativeFee: formatCents(cumCents),
+      events: eventMap.get(dStr) ?? [],
     });
     cursor = nextDay(cursor);
   }
   return out;
+}
+
+export function computeQuarterBridge(
+  priorTerms: FeeTermSheetInput,
+  currentTerms: FeeTermSheetInput,
+  partnerId: string,
+): QuarterBridgeResult {
+  const netCentsOf = (t: FeeTermSheetInput) => centsOf(partnerNetFee(t, partnerId));
+  const priorCents = netCentsOf(priorTerms);
+  const currentCents = netCentsOf(currentTerms);
+
+  let stage: FeeTermSheetInput = priorTerms;
+  const steps: BridgeStep[] = [];
+  const step = (label: string, updated: FeeTermSheetInput) => {
+    const before = netCentsOf(stage);
+    const after = netCentsOf(updated);
+    stage = updated;
+    steps.push({ label, delta: formatCents(after - before) });
+  };
+
+  step("days", {
+    ...stage,
+    period_start: currentTerms.period_start,
+    period_end: currentTerms.period_end,
+    day_count: currentTerms.day_count,
+    step_down_trigger: currentTerms.step_down_trigger,
+    step_down_date: currentTerms.step_down_date,
+  });
+  step("rate", {
+    ...stage,
+    annual_fee_rate_pre: currentTerms.annual_fee_rate_pre,
+    annual_fee_rate_post: currentTerms.annual_fee_rate_post,
+  });
+  step("basis", {
+    ...stage,
+    fee_basis_pre_step_down: currentTerms.fee_basis_pre_step_down,
+    fee_basis_post_step_down: currentTerms.fee_basis_post_step_down,
+    portfolio_fee_items: currentTerms.portfolio_fee_items,
+  });
+  step("discounts", { ...stage, partners: currentTerms.partners });
+  step("credits", { ...stage, offset_percentage: currentTerms.offset_percentage });
+  step("waiver", { ...stage, fee_waiver_amount: currentTerms.fee_waiver_amount });
+  step("true_up", { ...stage, prior_period_true_up: currentTerms.prior_period_true_up });
+
+  let sumDelta = 0n;
+  for (const s of steps) sumDelta += centsOf(s.delta);
+  return {
+    partnerId,
+    priorNetFee: formatCents(priorCents),
+    currentNetFee: formatCents(currentCents),
+    steps,
+    reconciled: priorCents + sumDelta === currentCents,
+  };
 }
