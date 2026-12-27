@@ -198,12 +198,29 @@ export async function recordEdits(
   return changes ? record(current, who, "EDIT", changes.oldValue, changes.newValue) : current;
 }
 
+/** Composite storage key so a later quarter or corrected bill can never overwrite an earlier decision. */
+export function decisionKey(termsVersion: number, billVersion: number, itemId: string): string {
+  return JSON.stringify([termsVersion, billVersion, itemId]);
+}
+
+/** Looks up a decision by composite key first, falling back to legacy bare itemId keys. */
+export function findDecision(
+  ws: FundWorkspaceFile,
+  termsVersion: number,
+  billVersion: number,
+  itemId: string,
+): LineDecision | null {
+  const key = decisionKey(termsVersion, billVersion, itemId);
+  if (Object.hasOwn(ws.decisions, key)) return ws.decisions[key]!;
+  return Object.hasOwn(ws.decisions, itemId) ? ws.decisions[itemId]! : null;
+}
+
 /** The decision for a line, only if it was made on exactly these figures and versions. */
 export function currentDecision(
   ws: FundWorkspaceFile,
   item: { itemId: string; reportedAmount: string; expectedAmount: string | null },
 ): LineDecision | null {
-  const d = Object.hasOwn(ws.decisions, item.itemId) ? ws.decisions[item.itemId]! : null;
+  const d = findDecision(ws, ws.activeTermsVersion, ws.activeBillVersion, item.itemId);
   return d &&
     d.termsVersion === ws.activeTermsVersion &&
     d.billVersion === ws.activeBillVersion &&

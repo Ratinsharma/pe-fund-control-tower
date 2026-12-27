@@ -12,7 +12,7 @@ import {
   type PeriodFeeResult,
 } from "@caliper/engine";
 import { preparePeriod, type Problem } from "./facts.ts";
-import { currentDecision, type BillVersion, type FundWorkspaceFile, type LineDecision, type TermsVersion } from "./ledger.ts";
+import { currentDecision, findDecision, type BillVersion, type FundWorkspaceFile, type LineDecision, type TermsVersion } from "./ledger.ts";
 
 export const TERM_LABELS = {
   currency: "Currency",
@@ -160,7 +160,7 @@ export function signedLines(ws: FundWorkspaceFile, bill: BillVersion): SignedLin
   };
   return bill.items.map((item) => {
     const billed = cents(String(item.reported_amount));
-    const d = Object.hasOwn(ws.decisions, item.item_id) ? ws.decisions[item.item_id]! : null;
+    const d = findDecision(ws, ws.activeTermsVersion, bill.version, item.item_id);
     const decision =
       d &&
       billed !== null &&

@@ -1,9 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const APP_DIR = join(import.meta.dir, "..");
 const SRC_DIR = join(APP_DIR, "src");
+const ENGINE_SRC_DIR = join(APP_DIR, "..", "..", "packages", "engine", "src");
+
+function walkFiles(dir: string, ext: RegExp): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    const st = statSync(full);
+    if (st.isDirectory()) out.push(...walkFiles(full, ext));
+    else if (ext.test(name)) out.push(full);
+  }
+  return out;
+}
 
 describe("offline CSP and zero outside connections", () => {
   test("index.html sets strict offline Content-Security-Policy", () => {
@@ -14,9 +26,12 @@ describe("offline CSP and zero outside connections", () => {
     expect(html).not.toMatch(/https?:\/\//i);
   });
 
-  test("source files make zero network calls or external URL references", () => {
-    const files = readdirSync(SRC_DIR).filter((f) => /\.(ts|tsx|css)$/.test(f));
-    expect(files.length).toBeGreaterThan(0);
+  test("app and engine source trees make zero network calls or external URL references", () => {
+    const files = [
+      ...walkFiles(SRC_DIR, /\.(ts|tsx|css)$/),
+      ...walkFiles(ENGINE_SRC_DIR, /\.(ts|tsx)$/),
+    ];
+    expect(files.length).toBeGreaterThan(5);
     const forbidden = [
       /\bfetch\s*\(/,
       /\bXMLHttpRequest\b/,
@@ -26,7 +41,7 @@ describe("offline CSP and zero outside connections", () => {
       /https?:\/\//i,
     ];
     for (const file of files) {
-      const content = readFileSync(join(SRC_DIR, file), "utf8");
+      const content = readFileSync(file, "utf8");
       for (const re of forbidden) {
         expect(re.test(content), `${file} matched forbidden pattern ${re}`).toBe(false);
       }

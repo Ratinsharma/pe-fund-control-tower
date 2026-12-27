@@ -8,13 +8,19 @@ import {
 } from "@caliper/engine";
 import { parseBillCsv, parseInvestorsCsv, } from "./csv.ts";
 import { AuditorRecord } from "./AuditorRecord.tsx";
+import { computeBalanceLine } from "./balanceLine.ts";
+import { DifferenceBarsChart } from "./Charts.tsx";
 import { SignedLines } from "./SignedLines.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
+import { DEFAULT_VIEW_STATE, exportFeesCsv, selectFees, type FeeSortField, type FeeViewState } from "./rowModel.ts";
+import { LAYOUT_LABELS, loadLocalSettings, saveLocalSettings, THEME_LABELS, type LayoutMode, type LocalSettings, type ThemeId } from "./settings.ts";
+import { buildAllStatementsZip } from "./statements.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { buildNextPeriod } from "./nextPeriod.ts";
 import { EMPTY_FACTS, periodLabel, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import {
   currentDecision,
+  decisionKey,
   downloadWorkspaceFile,
   record,
   verifyChain,
@@ -269,6 +275,8 @@ export function App() {
   const [investorText, setInvestorText] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedExpectedId, setSelectedExpectedId] = useState<string | null>(null);
+  const [localSettings, setLocalSettings] = useState<LocalSettings>(() => loadLocalSettings());
+  const [feeView, setFeeView] = useState<FeeViewState>(DEFAULT_VIEW_STATE);
   const [decisionNote, setDecisionNote] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [historyTerms, setHistoryTerms] = useState<number | null>(null);
@@ -308,6 +316,11 @@ export function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = localSettings.theme;
+    saveLocalSettings(localSettings);
+  }, [localSettings]);
 
   useEffect(() => {
     if (!selectedId && !selectedExpectedId) return;
@@ -542,7 +555,7 @@ export function App() {
         ...prev,
         decisions: {
           ...prev.decisions,
-          [item.itemId]: {
+          [decisionKey(prev.activeTermsVersion, prev.activeBillVersion, item.itemId)]: {
             itemId: item.itemId,
             action,
             note,
@@ -576,7 +589,11 @@ export function App() {
         ...prev,
         decisions: {
           ...prev.decisions,
-          [item.itemId]: { ...decision, secondApprover: second, secondApprovedAt: new Date().toISOString() },
+          [decisionKey(prev.activeTermsVersion, prev.activeBillVersion, item.itemId)]: {
+            ...decision,
+            secondApprover: second,
+            secondApprovedAt: new Date().toISOString(),
+          },
         },
       }),
       second,
@@ -687,7 +704,7 @@ export function App() {
 
   return (
     <>
-    <div className="shell">
+    <div className={`shell layout-${localSettings.layout}`}>
       <aside className="rail">
         <div className="brand">
           <span className="brand-mark">C</span>
@@ -711,6 +728,30 @@ export function App() {
                 setActor(e.target.value);
               }}
             />
+          </Field>
+          <Field label="Theme">
+            <select
+              value={localSettings.theme}
+              onChange={(e) => setLocalSettings((s) => ({ ...s, theme: e.target.value as ThemeId }))}
+            >
+              {Object.entries(THEME_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Layout">
+            <select
+              value={localSettings.layout}
+              onChange={(e) => setLocalSettings((s) => ({ ...s, layout: e.target.value as LayoutMode }))}
+            >
+              {Object.entries(LAYOUT_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </Field>
           <div>
             <strong>Identity:</strong> not verified
@@ -1082,6 +1123,44 @@ export function App() {
                         <span className={`tag ${REPORT_STATUS[report.status].tone}`}>{REPORT_STATUS[report.status].label}</span>
                       </div>
                       <div className="row">
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            const selected = selectFees(report.items, feeView).rows;
+                            const csv = exportFeesCsv(selected);
+                            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${terms.terms.fund_id}-fees.csv`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                        >
+                          Export CSV
+                        </button>
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            const res = buildAllStatementsZip(terms.terms.partners ?? [], report, isSigned);
+                            if (!res.ok) {
+                              setError(res.error);
+                              return;
+                            }
+                            const copy = new Uint8Array(res.zipBytes.byteLength);
+                            copy.set(res.zipBytes);
+                            const blob = new Blob([copy.buffer], { type: "application/zip" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${terms.terms.fund_id}-statements.zip`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            say(`Exported ${res.count} investor statement(s) into one ZIP (cross-investor leak check passed).`);
+                          }}
+                        >
+                          Statements ZIP
+                        </button>
                         {isSigned ? (
                           <>
                             <span className={`tag ${chainOk ? "plain" : "over"}`}>{chainOk ? "Signed off, name not proven" : signedLabel}</span>
@@ -1099,8 +1178,47 @@ export function App() {
                         )}
                       </div>
                     </div>
+                    <div className="row" style={{ marginBottom: 10 }}>
+                      <input
+                        aria-label="Filter fees"
+                        placeholder="Search investor, cause..."
+                        value={feeView.search}
+                        onChange={(e) => setFeeView((v) => ({ ...v, search: e.target.value }))}
+                        style={{ minHeight: 34, padding: "4px 10px", borderRadius: 6, border: "1px solid var(--ctl)" }}
+                      />
+                      <select
+                        aria-label="Sort fees"
+                        value={feeView.sortField}
+                        onChange={(e) => setFeeView((v) => ({ ...v, sortField: e.target.value as FeeSortField }))}
+                        style={{ minHeight: 34, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--ctl)" }}
+                      >
+                        <option value="partnerId">Sort: Investor</option>
+                        <option value="reported">Sort: Billed</option>
+                        <option value="expected">Sort: Expected</option>
+                        <option value="variance">Sort: Difference</option>
+                        <option value="status">Sort: Result</option>
+                      </select>
+                      {feeView.search && (
+                        <button className="btn" onClick={() => setFeeView(DEFAULT_VIEW_STATE)}>
+                          Clear filter
+                        </button>
+                      )}
+                    </div>
+                    {(() => {
+                      const bl = computeBalanceLine(report);
+                      return (
+                        <div className="balance-bar" style={{ marginBottom: 10 }}>
+                          <span>Correct: <strong>{fmt(bl.formatted.correct)}</strong></span>
+                          <span>+ Overbilled: <strong>{fmt(bl.formatted.overbilled)}</strong></span>
+                          <span>− Underbilled: <strong>{fmt(bl.formatted.underbilled)}</strong></span>
+                          <span>+ Rounding: <strong>{fmt(bl.formatted.rounding)}</strong></span>
+                          <span>= Billed: <strong>{fmt(bl.formatted.billed)}</strong></span>
+                          <span className="tag plain">{bl.reconciled ? "Balanced" : "Check balance"}</span>
+                        </div>
+                      );
+                    })()}
                     <div className="table-wrap">
-                      <table>
+                      <table className={`row-h-${localSettings.rowHeight}`}>
                         <thead>
                           <tr>
                             <th>Investor</th>
@@ -1114,7 +1232,7 @@ export function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {report.items.map((item) => {
+                          {selectFees(report.items, feeView).rows.map((item) => {
                             const dec = currentDecision(ws, item);
                             const status = LINE_STATUS[item.coverageStatus];
                             return (
@@ -1158,6 +1276,11 @@ export function App() {
                       </table>
                     </div>
                   </section>
+                  <DifferenceBarsChart
+                    items={report.items}
+                    fmt={fmt}
+                    onSelectPartner={(pid) => setFeeView((v) => ({ ...v, search: pid }))}
+                  />
                   {bill && (() => {
                     const priors = eligiblePriorBills(
                       ws.billVersions,
