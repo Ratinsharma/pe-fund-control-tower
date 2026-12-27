@@ -1,6 +1,18 @@
 export * from "./types.ts";
 export { computePeriodFees, computePeriodFeesForComparison, detectNotModelled } from "./feeEngine.ts";
 export {
+  computeDailyFeeSeries,
+  evaluateOpenQuestionReadings,
+  findCausePair,
+  testRuleHypotheses,
+  type CausePairResult,
+  type DailyFeePoint,
+  type OpenQuestionRangeResult,
+  type ReadingEvaluation,
+  type ReadingInput,
+  type RuleTestResult,
+} from "./diagnostics.ts";
+export {
   verifyFeeNotice,
   type BlockingFlag,
   type CoverageStatus,
