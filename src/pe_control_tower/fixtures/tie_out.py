@@ -100,6 +100,73 @@ class TieOutResult:
     source_url: str
     source_locator: str
     tolerance_pct: Decimal = D("0")
+    # Residual rigor: audited fee back-solved to implied average basis.
+    # entered = mean of four quarter bases; implied = audited / rate
+    # (annual fee = rate x average basis under rate/4 x sum-of-quarters).
+    entered_basis_usd: Decimal = D("0")
+    implied_basis_usd: Decimal = D("0")
+    basis_difference_usd: Decimal = D("0")  # implied - entered
+    basis_difference_pct: Decimal = D("0")  # % units, e.g. 0.0064 = 0.0064%
+    quantified_question: str = ""
+
+
+@dataclass(frozen=True)
+class ResidualPatternResult:
+    pattern: str  # RANDOM_ROUNDING | SYSTEMATIC_POSITIVE | SYSTEMATIC_NEGATIVE | MIXED
+    periods: int
+    positive: int
+    negative: int
+    zero: int
+    mean_diff_pct: Decimal  # % units, (filed-expected)/expected x100
+    max_abs_diff_pct: Decimal
+    explanation: str
+
+
+def detect_residual_pattern(
+    diff_pcts: tuple[Decimal, ...], rounding_band_pct: Decimal = D("0.01")
+) -> ResidualPatternResult:
+    """Sign/magnitude consistency across periods (mirror of tieOut.ts).
+
+    Rounding alone is tiny and sign-random; a same-sign run beyond the
+    rounding band is a systematic GP-only fact, not noise. Systematic =
+    >=75% of non-zero periods one sign and |mean| beyond the band.
+    """
+    n = len(diff_pcts)
+    pos = sum(1 for r in diff_pcts if r > 0)
+    neg = sum(1 for r in diff_pcts if r < 0)
+    mean = sum(diff_pcts, D("0")) / n if n else D("0")
+    max_abs = max((abs(r) for r in diff_pcts), default=D("0"))
+    nonzero = pos + neg
+    threshold = -(-3 * nonzero // 4)  # ceil(0.75 x nonzero)
+    if n < 3:
+        pattern = "MIXED"
+        explanation = f"Only {n} period(s): too few to call a pattern. No systematic claim is made."
+    elif max_abs <= rounding_band_pct:
+        pattern = "RANDOM_ROUNDING"
+        explanation = f"All {n} residuals within ±{rounding_band_pct}%: consistent with filing rounding alone."
+    elif pos >= threshold and mean > rounding_band_pct:
+        pattern = "SYSTEMATIC_POSITIVE"
+        explanation = (
+            f"{pos} of {n} residuals positive, mean +{mean:.4f}%: systematic, not rounding — "
+            "a GP-only fact (e.g. intra-quarter basis adjustment) is likely raising the filed fee."
+        )
+    elif neg >= threshold and mean < -rounding_band_pct:
+        pattern = "SYSTEMATIC_NEGATIVE"
+        explanation = (
+            f"{neg} of {n} residuals negative, mean {mean:.4f}%: systematic, not rounding — "
+            "a GP-only fact (e.g. undisclosed waiver/offset) is likely lowering the filed fee."
+        )
+    else:
+        pattern = "MIXED"
+        explanation = (
+            f"Signs alternate ({pos} positive, {neg} negative, mean {mean:.4f}%): no systematic "
+            "bias; residuals are undisclosed basis components, not a one-direction adjustment."
+        )
+    return ResidualPatternResult(
+        pattern=pattern, periods=n, positive=pos, negative=neg,
+        zero=n - pos - neg, mean_diff_pct=mean, max_abs_diff_pct=max_abs,
+        explanation=explanation,
+    )
 
 
 def _quarter_fee(terms: TieOutTerms, year: int, quarter: int, basis_usd: Decimal) -> Decimal:
@@ -166,6 +233,22 @@ def tie_out(
             text for key, text in UNSEEN_FACTS
             if key not in period.confirmed_absent
         )
+        entered_basis = sum(period.quarter_basis_usd, D("0")) / 4
+        implied_basis = (
+            period.audited_total_usd / terms.annual_rate
+            if terms.annual_rate > 0 else D("0")
+        )
+        basis_diff = implied_basis - entered_basis
+        basis_diff_pct = (
+            basis_diff / entered_basis * 100 if entered_basis else D("0")
+        )
+        quantified_question = (
+            f"Our recalculation implies a fee basis of {implied_basis:,.2f} USD "
+            f"for {terms.fund_name} {year}, against {entered_basis:,.2f} USD "
+            f"disclosed ({period.source_locator}) — a difference of "
+            f"{basis_diff:,.2f} ({basis_diff_pct:.4f}%). Please confirm the "
+            "component that explains this difference, or the correct basis."
+        )
         results.append(TieOutResult(
             fund_name=terms.fund_name, year=year, computed_usd=computed,
             audited_total_usd=period.audited_total_usd, gap_usd=gap,
@@ -181,6 +264,10 @@ def tie_out(
             unseen_facts=unseen, entry_count=len(manifest),
             entry_manifest=manifest, source_url=period.source_url,
             source_locator=period.source_locator,
+            entered_basis_usd=entered_basis, implied_basis_usd=implied_basis,
+            basis_difference_usd=basis_diff,
+            basis_difference_pct=basis_diff_pct,
+            quantified_question=quantified_question,
         ))
     return tuple(results)
 

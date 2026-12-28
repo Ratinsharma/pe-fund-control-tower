@@ -108,3 +108,44 @@ def test_step4_pass_bar_two_funds_tied() -> None:
     assert all(r.verdict == "TIES_WITHIN_ROUNDING" for r in tcw)
     assert gbdc[0].verdict == "NEAR_TIE_WITHIN_PCT"
     assert tcw[0].entry_count <= 20 and tcw[1].entry_count <= 5
+
+
+def test_implied_basis_back_solve_gbdc_and_kennedy() -> None:
+    # GBDC hand: entered avg = 35,154,163,000/4 = 8,788,540,750;
+    # implied = 87,891,000 / 1.0% = 8,789,100,000; diff +559,250.
+    (gbdc,) = tie_out(GBDC_TERMS, GBDC_PERIODS)
+    assert gbdc.entered_basis_usd == D("8788540750")
+    assert gbdc.implied_basis_usd == D("8789100000")
+    assert gbdc.basis_difference_usd == D("559250")
+    assert abs(gbdc.basis_difference_pct - D("0.006364")) < D("0.000001")
+    assert "8,789,100,000.00" in gbdc.quantified_question
+    assert "559,250.00" in gbdc.quantified_question
+    # Kennedy hand: implied = 7,110,837 / 1.25% = 568,866,960;
+    # entered avg = 2,273,123,879.5/4 = 568,280,969.875; diff +585,990.125.
+    (kennedy,) = tie_out(KENNEDY_TERMS, KENNEDY_PERIODS)
+    assert kennedy.implied_basis_usd == D("568866960")
+    assert kennedy.entered_basis_usd == D("568280969.875")
+    assert kennedy.basis_difference_usd == D("585990.125")
+
+
+def test_residual_pattern_kennedy_systematic_gbdc_mixed() -> None:
+    from pe_control_tower.fixtures.tie_out import detect_residual_pattern
+
+    # fund3.md filed-expected %: 7/8 positive, mean +0.0565%.
+    kennedy = detect_residual_pattern(tuple(map(D, (
+        "0.073", "0.085", "0.099", "0.135", "0.092", "0.021", "0.006", "-0.059",
+    ))))
+    assert kennedy.pattern == "SYSTEMATIC_POSITIVE"
+    assert kennedy.positive == 7 and kennedy.negative == 1
+    assert kennedy.mean_diff_pct == D("0.0565")
+    assert kennedy.max_abs_diff_pct == D("0.135")
+    # fund2.md diff is expected-filed; negated to filed-expected.
+    gbdc = detect_residual_pattern(tuple(map(D, (
+        "0.43", "0.77", "-0.69", "-0.54", "0.49", "0.52", "-1.78", "-0.55", "0.37",
+    ))))
+    assert gbdc.pattern == "MIXED"
+    assert gbdc.positive == 5 and gbdc.negative == 4
+    rounding = detect_residual_pattern(tuple(map(D, ("0.004", "-0.007", "0.002"))))
+    assert rounding.pattern == "RANDOM_ROUNDING"
+    negative = detect_residual_pattern(tuple(map(D, ("-0.20", "-0.15", "-0.30", "0.01"))))
+    assert negative.pattern == "SYSTEMATIC_NEGATIVE"
