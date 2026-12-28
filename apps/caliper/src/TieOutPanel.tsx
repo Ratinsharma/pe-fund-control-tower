@@ -72,6 +72,12 @@ export function TieOutPanel({ fundName, fmt }: { fundName: string; fmt: (raw: st
           <p className="small">Expected fee (clause × basis): <strong>{fmt(result.expected)}</strong></p>
           <p className="small">Filed fee (accounts, as printed): <strong>{fmt(result.filed)}</strong></p>
           <p className="small">Difference: <strong>{fmt(result.difference)}</strong></p>
+          {result.impliedBasis && (
+            <p className="small">
+              Implied basis (back-solved from filed fee): <strong>{fmt(result.impliedBasis)}</strong> vs entered{" "}
+              <strong>{fmt(result.enteredBasis)}</strong> — difference {fmt(result.basisDifference)} ({result.basisDifferencePct}%)
+            </p>
+          )}
           <p><strong>{result.wording}</strong></p>
         </div>
       )}

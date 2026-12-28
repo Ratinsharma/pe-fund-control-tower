@@ -25,9 +25,62 @@ export type TieOutVerdict = "MATCH" | "MISMATCH" | "NEAR_TIE";
 export interface TieOutResult {
   problems: Problem[]; verdict: TieOutVerdict | null; wording: string | null;
   expected: string | null; filed: string | null; difference: string | null; tolerance: string | null;
+  // Residual rigor: filed fee back-solved to the basis it implies.
+  impliedBasis: string | null; enteredBasis: string | null;
+  basisDifference: string | null; basisDifferencePct: string | null;
+  quantifiedQuestion: string | null;
   notDisclosed: string[]; unseen: readonly string[]; draftQuestion: string;
 }
+export type ResidualPattern = "RANDOM_ROUNDING" | "SYSTEMATIC_POSITIVE" | "SYSTEMATIC_NEGATIVE" | "MIXED";
+export interface ResidualPeriod { label: string; diffPct: string } // (filed-expected)/expected x100
+export interface ResidualPatternResult {
+  pattern: ResidualPattern; periods: number; positive: number; negative: number; zero: number;
+  meanDiffPct: string; maxAbsDiffPct: string; explanation: string;
+}
+/**
+ * Sign/magnitude consistency across periods. Rounding alone is tiny and
+ * sign-random; a same-sign run beyond the rounding band is a systematic
+ * GP-only fact (e.g. intra-quarter issuance adjustment), not noise.
+ * Systematic = >=75% of non-zero periods one sign and |mean| beyond band.
+ */
+export function detectResidualPattern(periods: ResidualPeriod[], roundingBandPct = "0.01"): ResidualPatternResult {
+  const band = parseDecimal(roundingBandPct) ?? parseDecimal("0.01")!;
+  const pcts = periods.map((p) => parseDecimal(p.diffPct)).filter((r): r is Rat => r !== null);
+  const n = pcts.length;
+  const pos = pcts.filter((r) => cmpRat(r, ZERO) > 0).length;
+  const neg = pcts.filter((r) => cmpRat(r, ZERO) < 0).length;
+  const abs = (r: Rat) => (cmpRat(r, ZERO) < 0 ? subRat(ZERO, r) : r);
+  const sum = pcts.reduce((a, r) => addRat(a, r), ZERO);
+  const mean = n ? divRat(sum, parseDecimal(String(n))!) : ZERO;
+  const maxAbs = pcts.reduce((a, r) => (cmpRat(abs(r), a) > 0 ? abs(r) : a), ZERO);
+  const fmtPct = fmtPct4;
+  let pattern: ResidualPattern; let explanation: string;
+  if (n < 3) {
+    pattern = "MIXED";
+    explanation = `Only ${n} period(s): too few to call a pattern. No systematic claim is made.`;
+  } else if (cmpRat(maxAbs, band) <= 0) {
+    pattern = "RANDOM_ROUNDING";
+    explanation = `All ${n} residuals within ±${roundingBandPct}%: consistent with filing rounding alone.`;
+  } else if (pos >= Math.ceil(0.75 * (pos + neg)) && cmpRat(mean, band) > 0) {
+    pattern = "SYSTEMATIC_POSITIVE";
+    explanation = `${pos} of ${n} residuals positive, mean +${fmtPct(mean)}%: systematic, not rounding — a GP-only fact (e.g. intra-quarter basis adjustment) is likely raising the filed fee.`;
+  } else if (neg >= Math.ceil(0.75 * (pos + neg)) && cmpRat(mean, subRat(ZERO, band)) < 0) {
+    pattern = "SYSTEMATIC_NEGATIVE";
+    explanation = `${neg} of ${n} residuals negative, mean ${fmtPct(mean)}%: systematic, not rounding — a GP-only fact (e.g. undisclosed waiver/offset) is likely lowering the filed fee.`;
+  } else {
+    pattern = "MIXED";
+    explanation = `Signs alternate (${pos} positive, ${neg} negative, mean ${fmtPct(mean)}%): no systematic bias; residuals are undisclosed basis components, not a one-direction adjustment.`;
+  }
+  return { pattern, periods: n, positive: pos, negative: neg, zero: n - pos - neg, meanDiffPct: fmtPct(mean), maxAbsDiffPct: fmtPct(maxAbs), explanation };
+}
 const money = (s: string): Rat | null => (s.trim() ? parseDecimal(s.trim()) : null);
+/** Percent value (already in % units) to 4dp, exact rational rounding. */
+export function fmtPct4(r: Rat): string {
+  const units = ratToCents(mulRat(r, parseDecimal("100")!)); // r x 10,000
+  const sign = units < 0n ? "-" : "";
+  const a = units < 0n ? -units : units;
+  return `${sign}${a / 10000n}.${String(a % 10000n).padStart(4, "0")}`;
+}
 function days(a: string, b: string): number | null {
   const x = parseYmd(a), y = parseYmd(b);
   if (!x || !y) return null;
@@ -41,6 +94,7 @@ export function tieOut(input: TieOutInput): TieOutResult {
   if (!input.waiverDisclosed.trim()) notDisclosed.push("waiver");
   const base: TieOutResult = {
     problems, verdict: null, wording: null, expected: null, filed: null, difference: null, tolerance: null,
+    impliedBasis: null, enteredBasis: null, basisDifference: null, basisDifferencePct: null, quantifiedQuestion: null,
     notDisclosed, unseen: GP_ONLY_FACTS,
     draftQuestion: gpFactsQuestion(input.fundName, periodLabel(input.periodStart, input.periodEnd)),
   };
@@ -86,7 +140,14 @@ export function tieOut(input: TieOutInput): TieOutResult {
   }
   const offset = money(input.offsetDisclosed) ?? ZERO;
   const waiver = money(input.waiverDisclosed) ?? ZERO;
+  const grossExpected = expected;
   expected = subRat(subRat(expected, offset), waiver);
+  // Back-solve: effective factor (incl. step-down blend) = gross / basis.
+  // Implied basis = (filed + disclosed offset + waiver) / factor.
+  const factor = divRat(grossExpected, basisAmt);
+  const impliedBasis = divRat(addRat(addRat(filed, offset), waiver), factor);
+  const basisDiff = subRat(impliedBasis, basisAmt);
+  const basisDiffPct = mulRat(divRat(basisDiff, basisAmt), parseDecimal("100")!);
 
   const unit = money(input.roundingUnit) ?? parseDecimal("1000")!;
   const tolerance = divRat(unit, parseDecimal("2")!);
@@ -109,7 +170,15 @@ export function tieOut(input: TieOutInput): TieOutResult {
       wording = `Arithmetic does not match. Difference ${fmt(diff)}, beyond filing rounding (±${fmt(tolerance)}). Cause not identified.`;
     }
   }
-  return { ...base, verdict, wording, expected: fmt(expected), filed: fmt(filed), difference: fmt(diff), tolerance: fmt(tolerance) };
+  const quantifiedQuestion =
+    `Our recalculation implies a fee basis of ${fmt(impliedBasis)} ${input.currency} for ${periodLabel(input.periodStart, input.periodEnd)}, ` +
+    `against ${fmt(basisAmt)} ${input.currency} disclosed (${input.basisDocument}, p.${input.basisPage}) — a difference of ${fmt(basisDiff)} (${fmtPct4(basisDiffPct)}%). ` +
+    `Please confirm the component that explains this difference, or the correct basis.`;
+  return {
+    ...base, verdict, wording, expected: fmt(expected), filed: fmt(filed), difference: fmt(diff), tolerance: fmt(tolerance),
+    impliedBasis: fmt(impliedBasis), enteredBasis: fmt(basisAmt),
+    basisDifference: fmt(basisDiff), basisDifferencePct: fmtPct4(basisDiffPct), quantifiedQuestion,
+  };
 }
 export function tieOutWorkpaper(input: TieOutInput, r: TieOutResult): string {
   const lines = [
@@ -119,11 +188,13 @@ export function tieOutWorkpaper(input: TieOutInput, r: TieOutResult): string {
     `Filed fee: ${input.filedFee} (${input.feeDocument}, p.${input.feePage}), rounding unit ${input.roundingUnit}`,
     `Expected: ${r.expected ?? "Not known"}  Filed: ${r.filed ?? "Not known"}  Difference: ${r.difference ?? "Not known"}  Tolerance: ±${r.tolerance ?? "Not known"}`,
     r.wording ?? "No verdict — problems must be resolved first.",
+    ...(r.impliedBasis ? [`Implied basis (back-solved from filed fee): ${r.impliedBasis} vs entered ${r.enteredBasis}; difference ${r.basisDifference} (${r.basisDifferencePct}%).`] : []),
     "",
     "Arithmetic checked. Facts only the GP knows — not verified",
     ...GP_ONLY_FACTS.map((f) => `- ${f}`),
     ...(r.notDisclosed.length ? [`Not disclosed in the accounts you entered: ${r.notDisclosed.join(", ")}. Blank was treated as not disclosed, never as zero.`] : []),
     "",
+    ...(r.quantifiedQuestion ? [r.quantifiedQuestion, ""] : []),
     r.draftQuestion,
     "",
     "Recorded approval, identity not verified. Inputs, sources and engine version are in the fund file history.",

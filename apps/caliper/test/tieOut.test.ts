@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EMPTY_TIE_OUT, tieOut, tieOutWorkpaper, type TieOutInput } from "../src/tieOut.ts";
+import { EMPTY_TIE_OUT, detectResidualPattern, tieOut, tieOutWorkpaper, type TieOutInput } from "../src/tieOut.ts";
 import { gpFactsQuestion } from "../src/review.ts";
 
 // TCW Q1 2020 hand-worked: cost basis 1,073,039,675 x 0.75%/yr / 4 = 2,011,949.39
@@ -55,5 +55,57 @@ describe("tie out fund total", () => {
     const wp = tieOutWorkpaper(TCW, r);
     expect(wp).toContain("Blank was treated as not disclosed, never as zero");
     expect(wp).toContain("Recorded approval, identity not verified");
+  });
+});
+
+describe("residual rigor: implied basis + pattern", () => {
+  test("TCW back-solve: 2,012,000 / 0.1875% = 1,073,066,666.67", () => {
+    // Hand: entered 1,073,039,675; diff +26,991.67 = +0.0025% of entered.
+    const r = tieOut(TCW);
+    expect(r.impliedBasis).toBe("1073066666.67");
+    expect(r.enteredBasis).toBe("1073039675.00");
+    expect(r.basisDifference).toBe("26991.67");
+    expect(r.basisDifferencePct).toBe("0.0025");
+    expect(r.quantifiedQuestion).toContain("implies a fee basis of 1073066666.67");
+    expect(r.quantifiedQuestion).toContain("difference of 26991.67 (0.0025%)");
+    expect(tieOutWorkpaper(TCW, r)).toContain("Implied basis (back-solved");
+  });
+  test("near-tie back-solve: 2,540 / 0.25% = 1,016,000 vs entered 1,000,000", () => {
+    const r = tieOut({ ...TCW, basisAmount: "1000000", annualRate: "0.01", filedFee: "2540", roundingUnit: "1", nearTiePct: "2", totalCommitments: "" });
+    expect(r.impliedBasis).toBe("1016000.00");
+    expect(r.basisDifference).toBe("16000.00");
+    expect(r.basisDifferencePct).toBe("1.6000");
+  });
+  test("no verdict, no implied basis", () => {
+    const r = tieOut({ ...TCW, filedFee: "" });
+    expect(r.impliedBasis).toBeNull();
+    expect(r.quantifiedQuestion).toBeNull();
+  });
+  test("Kennedy Lewis 8Q systematic positive (fund3.md diff %)", () => {
+    // Filed-expected %: 7 of 8 positive, mean 0.452/8 = +0.0565%.
+    const pcts = ["0.073", "0.085", "0.099", "0.135", "0.092", "0.021", "0.006", "-0.059"];
+    const r = detectResidualPattern(pcts.map((diffPct, i) => ({ label: `Q${i}`, diffPct })));
+    expect(r.pattern).toBe("SYSTEMATIC_POSITIVE");
+    expect(r.positive).toBe(7);
+    expect(r.meanDiffPct).toBe("0.0565");
+    expect(r.maxAbsDiffPct).toBe("0.1350");
+  });
+  test("GBDC 9Q mixed, signs alternate (fund2.md, filed-expected)", () => {
+    // fund2 Diff is expected-filed; negated here. 5 pos / 4 neg, mean -0.1089%.
+    const pcts = ["0.43", "0.77", "-0.69", "-0.54", "0.49", "0.52", "-1.78", "-0.55", "0.37"];
+    const r = detectResidualPattern(pcts.map((diffPct, i) => ({ label: `Q${i}`, diffPct })));
+    expect(r.pattern).toBe("MIXED");
+    expect(r.positive).toBe(5);
+    expect(r.negative).toBe(4);
+    expect(r.meanDiffPct).toBe("-0.1089");
+  });
+  test("rounding-only and systematic-negative", () => {
+    const round = detectResidualPattern(["0.004", "-0.007", "0.002", "-0.001"].map((diffPct) => ({ label: "", diffPct })));
+    expect(round.pattern).toBe("RANDOM_ROUNDING");
+    const neg = detectResidualPattern(["-0.20", "-0.15", "-0.30", "0.01"].map((diffPct) => ({ label: "", diffPct })));
+    expect(neg.pattern).toBe("SYSTEMATIC_NEGATIVE");
+    const few = detectResidualPattern([{ label: "Q1", diffPct: "5" }]);
+    expect(few.pattern).toBe("MIXED");
+    expect(few.explanation).toContain("too few");
   });
 });
