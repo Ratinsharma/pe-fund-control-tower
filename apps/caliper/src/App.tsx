@@ -17,6 +17,7 @@ import { applyColumnMapToCsv, findColumnMap, upsertColumnMap } from "./columnMap
 import { DiagnosticsPanel } from "./DiagnosticsPanel.tsx";
 import { summarizeFundWorkspace, type FundSummaryRow } from "./multiFund.ts";
 import { SignedLines } from "./SignedLines.tsx";
+import { TieOutPanel } from "./TieOutPanel.tsx";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { DEFAULT_VIEW_STATE, exportFeesCsv, selectFees, type FeeSortField, type FeeViewState } from "./rowModel.ts";
 import { LAYOUT_LABELS, loadLocalSettings, saveLocalSettings, THEME_LABELS, type LayoutMode, type LocalSettings, type ThemeId } from "./settings.ts";
@@ -57,7 +58,7 @@ import { openFundFile } from "./upgrade.ts";
 import { readBillFile } from "./ilpaImport.ts";
 import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
 
-type View = "overview" | "setup" | "bill" | "results" | "history";
+type View = "overview" | "setup" | "bill" | "results" | "tieout" | "history";
 
 const NO_SOURCE: TermSourceRef = { document: "", page: "", confirmed: false };
 
@@ -744,6 +745,7 @@ export function App() {
     ["setup", "Fund setup", stops.length > 0 ? String(review.problems.length + unconfirmed.length) : null],
     ["bill", "Load bill", bill ? `v${bill.version}` : null],
     ["results", "Results and decisions", openLines > 0 ? String(openLines) : null],
+    ["tieout", "Tie out fund total", null],
     ["history", "History", ws.log.length > 0 ? String(ws.log.length) : null],
   ];
   const panelProps = {
@@ -1586,6 +1588,8 @@ export function App() {
               )}
             </>
           )}
+
+          {view === "tieout" && <TieOutPanel fundName={terms.terms.fund_name ?? ""} fmt={fmt} />}
 
           {view === "history" && (
             <>

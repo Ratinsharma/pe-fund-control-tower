@@ -403,7 +403,11 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         );
       }
     }
-    const payingScale = facts.costIncludesNonPaying === "YES" ? share : null;
+    // Engine allocates invested basis pro-rata by total commitments, so
+    // costs including non-paying shares need no scaling; costs entered for
+    // paying investors only are grossed up to the whole-fund figure.
+    const payingScale =
+      facts.costIncludesNonPaying === "NO" && share ? divRat(parseDecimal("1")!, share) : null;
     const scale = fundScale && payingScale ? mulRat(fundScale, payingScale) : (fundScale ?? payingScale);
     facts.investments.forEach((row, i) => {
       const error = investmentError(row);
