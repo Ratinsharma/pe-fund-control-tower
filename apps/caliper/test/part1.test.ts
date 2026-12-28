@@ -26,6 +26,7 @@ const BASE_FACTS: PeriodFacts = {
   investedTiming: "DAILY",
   waiverAnswer: "NO",
   lateInvestorAnswer: "NO",
+  costScope: "ENTERED_INVESTORS",
 };
 
 describe("Part 1a: how invested capital is measured", () => {

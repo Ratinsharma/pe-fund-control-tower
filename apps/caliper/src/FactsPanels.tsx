@@ -277,6 +277,37 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
         </p>
       </div>
 
+      {usesInvestedCapital(terms) && (
+        <>
+          <label className="field" style={{ maxWidth: 560 }}>
+            <span className="field-label">Are these costs the whole fund's, or only the entered investors' share?</span>
+            <select
+              value={facts.costScope ?? ""}
+              disabled={disabled}
+              onChange={(e) => onChange({ costScope: e.target.value as PeriodFacts["costScope"] })}
+            >
+              <option value="">Choose</option>
+              <option value="FUND_TOTAL">The whole fund's costs</option>
+              <option value="ENTERED_INVESTORS">Only the entered investors' share</option>
+              <option value="NOT_SURE">Not sure</option>
+            </select>
+          </label>
+          {facts.costScope === "FUND_TOTAL" && (
+            <label className="field" style={{ maxWidth: 360 }}>
+              <span className="field-label">Whole fund's total commitments</span>
+              <input
+                value={facts.fundTotalCommitments ?? ""}
+                disabled={disabled}
+                inputMode="decimal"
+                placeholder="e.g. 500000000"
+                onChange={(e) => onChange({ fundTotalCommitments: e.target.value })}
+              />
+              <span className="small muted">Costs are scaled to the entered investors' share of commitments.</span>
+            </label>
+          )}
+        </>
+      )}
+
       {hasNonPayingInvestors(terms) && (
         <label className="field" style={{ maxWidth: 460 }}>
           <span className="field-label">Do these costs include the share of investors who pay no fee?</span>
