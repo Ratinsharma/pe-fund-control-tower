@@ -30,11 +30,28 @@ describe("tie out fund total", () => {
     expect(r.verdict).toBeNull();
     expect(r.problems.some((p) => p.message.includes("fund-vs-share"))).toBe(true);
   });
-  test("NAV basis is not modelled, no number", () => {
+  test("NAV unknown definition/scope/vintage: no verdict, no number", () => {
     const r = tieOut({ ...TCW, basis: "NAV" });
     expect(r.verdict).toBeNull();
     expect(r.expected).toBeNull();
-    expect(r.problems.some((p) => p.message.includes("Not modelled"))).toBe(true);
+    expect(r.problems.some((p) => p.message.includes("NAV definition unknown"))).toBe(true);
+  });
+  test("NAV average two quarter-ends Kennedy Q1 2025 near-tie, split verdict", () => {
+    // Hand: avg(447,065,753, 514,827,007)=480,946,380 x 0.3125% = 1,502,957.44
+    // Filed 1,504,233 (+0.085%): near-tie within 0.2%, never exact.
+    const r = tieOut({ ...TCW, basis: "NAV", navVariant: "AVERAGE_TWO_QUARTER_ENDS",
+      basisAmount: "514827007", navPriorAmount: "447065753", annualRate: "0.0125",
+      filedFee: "1504233", roundingUnit: "1", nearTiePct: "0.2", totalCommitments: "",
+      navFeeTiming: "PRE_FEE", navCash: "INCLUDED", navLeverage: "EXCLUDED",
+      navUndrawn: "EXCLUDED", navUnrealisedGains: "INCLUDED", navSubLine: "EXCLUDED",
+      navScope: "FUND", navVintage: "AUDITED", valuationLagDays: "45", trueUpExpected: "YES" });
+    expect(r.problems).toEqual([]);
+    expect(r.expected).toBe("1502957.44");
+    expect(r.verdict).toBe("NEAR_TIE");
+    expect(r.wording).toContain("Near-tie — not exact");
+    expect(r.navSplitVerdict).toContain("Valuation not verified");
+    expect(r.navLabels.join(" ")).toContain("True-up expected");
+    expect(tieOutWorkpaper({ ...TCW, basis: "NAV" }, r)).toContain("Valuation not verified");
   });
   test("average-basis near-tie never says matches", () => {
     // Expected 1,000,000 x 1%/4 = 2,500; filed 2,540 = +1.6%, within 2% near-tie, beyond $500? use $ rounding

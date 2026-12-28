@@ -29,7 +29,7 @@ export function TieOutPanel({ fundName, fmt }: { fundName: string; fmt: (raw: st
           <select value={input.basis} onChange={(e) => set({ basis: e.target.value as TieOutInput["basis"] })}>
             <option value="COMMITTED_CAPITAL">Commitments</option>
             <option value="INVESTED_CAPITAL">Invested cost</option>
-            <option value="NAV">Net asset value (not supported)</option>
+            <option value="NAV">Net asset value</option>
           </select>
         </label>
         {field("Annual rate (1.5% as 0.015)", "annualRate")}
@@ -57,6 +57,44 @@ export function TieOutPanel({ fundName, fmt }: { fundName: string; fmt: (raw: st
             <option value="1000000">$m</option>
           </select>
         </label>
+        {input.basis === "NAV" && (<>
+          <label className="field"><span className="field-label">NAV variant</span>
+            <select value={input.navVariant} onChange={(e) => set({ navVariant: e.target.value as TieOutInput["navVariant"] })}>
+              <option value="POINT_IN_TIME">Point-in-time NAV</option>
+              <option value="AVERAGE_TWO_QUARTER_ENDS">Average of two quarter-ends</option>
+              <option value="LESSER_OF_NAV_COMMITMENTS">Lesser of NAV / commitments</option>
+              <option value="GREATER_OF_NAV_COMMITMENTS">Greater of NAV / commitments</option>
+            </select></label>
+          {field("Prior quarter-end NAV (average variant)", "navPriorAmount")}
+          {([["navFeeTiming","Entered NAV is","PRE_FEE","Pre-fee","POST_FEE","Post-fee (circularity solved)"],
+             ["navCash","Cash","INCLUDED","Included","EXCLUDED","Excluded"],
+             ["navLeverage","Leverage gross-up","INCLUDED","Included","EXCLUDED","Excluded"],
+             ["navUndrawn","Undrawn commitments","INCLUDED","Added","EXCLUDED","Not added"],
+             ["navUnrealisedGains","Unrealised gains","INCLUDED","Included","EXCLUDED","Excluded"],
+             ["navSubLine","Subscription-line debt","INCLUDED","Included","EXCLUDED","Excluded"]] as const).map(([key,label,v1,l1,v2,l2]) => (
+            <label className="field" key={key}><span className="field-label">{label}</span>
+              <select value={String(input[key])} onChange={(e) => set({ [key]: e.target.value } as Partial<TieOutInput>)}>
+                <option value="UNKNOWN">Unknown — no verdict</option><option value={v1}>{l1}</option><option value={v2}>{l2}</option>
+              </select></label>))}
+          <label className="field"><span className="field-label">NAV scope</span>
+            <select value={input.navScope} onChange={(e) => set({ navScope: e.target.value as TieOutInput["navScope"] })}>
+              <option value="UNKNOWN">Unknown — no verdict</option><option value="FUND">Whole fund</option><option value="LP">This LP's capital account</option>
+            </select></label>
+          {field("LP commitment (scope guard)", "lpCommitment")}
+          <label className="field"><span className="field-label">NAV vintage</span>
+            <select value={input.navVintage} onChange={(e) => set({ navVintage: e.target.value as TieOutInput["navVintage"] })}>
+              <option value="UNKNOWN">Unknown — no verdict</option><option value="ESTIMATED">Estimated</option><option value="AUDITED">Audited</option><option value="RESTATED">Restated</option>
+            </select></label>
+          {field("Valuation lag days (optional)", "valuationLagDays")}
+          <label className="field"><span className="field-label">True-up expected?</span>
+            <select value={input.trueUpExpected} onChange={(e) => set({ trueUpExpected: e.target.value as TieOutInput["trueUpExpected"] })}>
+              <option value="">Not stated</option><option value="YES">Yes</option><option value="NO">No</option>
+            </select></label>
+          {field("Net evergreen flows in period (signed, optional)", "netFlows")}
+          {field("Fund currency (if different)", "fundCurrency")}
+          {field("FX rate to reporting currency (optional)", "fxRate")}
+          {field("FX rate date", "fxDate", "date")}
+        </>)}
         {field("Offset disclosed (optional)", "offsetDisclosed")}
         {field("Waiver disclosed (optional)", "waiverDisclosed")}
         {field("Near-tie tolerance % (average basis, optional)", "nearTiePct")}
@@ -79,6 +117,10 @@ export function TieOutPanel({ fundName, fmt }: { fundName: string; fmt: (raw: st
             </p>
           )}
           <p><strong>{result.wording}</strong></p>
+          {result.navSplitVerdict && <><p className="small"><strong>{result.navSplitVerdict}</strong></p>
+            {[...result.navLabels, ...result.navAssumptions, ...result.navWarnings].map((l) => <p className="small" key={l}>{l}</p>)}
+            {result.crossingWarning && <p className="small">{result.crossingWarning}</p>}
+            {result.flowBand && <p className="small">Evergreen flow band: ±{fmt(result.flowBand)}</p>}</>}
         </div>
       )}
       <div className="card" aria-label="Facts only the GP knows">
