@@ -66,6 +66,11 @@ export {
 } from "./rational.ts";
 export { CAUSE_NOT_IDENTIFIED, causeLabel, describeCauses } from "./causes.ts";
 export {
+  computeNavBasis, NAV_SPLIT_VERDICT,
+  type NavBasisInput, type NavBasisResult, type NavDefinition,
+  type NavFeeTiming, type NavInclusion, type NavScope, type NavVariant, type NavVintage,
+} from "./navBasis.ts";
+export {
   runRuleTest,
   type RuleLanding,
   type RulePairEntry,

@@ -62,7 +62,7 @@ means Caliper refuses or reports `NOT_MODELLED` rather than guessing.
 | Excused investments | Exact, if disclosed | Excused deal removed from that investor's basis. |
 | Equalization / subsequent-close interest | Partial | ILPA subsequent-close interest lines are imported; full equalization recalculation is not claimed. |
 | Average gross assets (two quarter-ends) | Near-tie only | "Adjusted" components are not fully separable in public filings. Residual is quantified, not exact. |
-| Average net assets / NAV basis | Near-tie only | Intra-quarter issuance/repurchase adjustments are not reproducible from quarter-end snapshots. NAV is not modelled as an exact basis. |
+| NAV basis (point, average two quarter-ends, lesser/greater-of commitments) | Modelled, near-tie verdicts | Evidence gate passed 6/10 public agreements (28 Dec 2026). Definition checklist required — unknown definition/scope/vintage = no verdict. Post-fee circularity solved exactly. Valuation never verified; intra-quarter flows/issuance not reproducible from snapshots. Daily-average NAV not modelled. |
 | Carried interest / waterfall | Not modelled | No carry calculation is offered or implied. |
 | Partnership expenses | Not modelled | Expense lines are not checked; an ILPA notice containing them is refused whole rather than partially checked. |
 | Sister-fund / multi-fund offset allocation | Not modelled | Offsets shared across funds cannot be verified from one fund's inputs. |

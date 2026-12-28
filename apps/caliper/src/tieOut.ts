@@ -1,5 +1,5 @@
 /** Fund-level tie-out: audited accounts + fee clause -> fund total. Arithmetic only. */
-import { addRat, cmpRat, divRat, formatCents, mulRat, parseDecimal, parseYmd, cmpYmd, ratToCents, subRat, ZERO, type Rat } from "@caliper/engine";
+import { addRat, cmpRat, computeNavBasis, divRat, formatCents, mulRat, parseDecimal, parseYmd, cmpYmd, ratToCents, subRat, ZERO, type NavVariant, type Rat } from "@caliper/engine";
 import { GP_ONLY_FACTS, gpFactsQuestion } from "./review.ts";
 import { periodLabel, type Problem } from "./facts.ts";
 
@@ -14,12 +14,31 @@ export interface TieOutInput {
   offsetDisclosed: string; waiverDisclosed: string;
   nearTiePct: string; // e.g. "2" for average-basis funds, blank = none
   periodFraction: "QUARTER" | "YEAR";
+  // NAV basis (step 7): variant + definition checklist. Unknown = no verdict.
+  navVariant: NavVariant; navPriorAmount: string;
+  navFeeTiming: "PRE_FEE" | "POST_FEE" | "UNKNOWN";
+  navCash: "INCLUDED" | "EXCLUDED" | "UNKNOWN";
+  navLeverage: "INCLUDED" | "EXCLUDED" | "UNKNOWN";
+  navUndrawn: "INCLUDED" | "EXCLUDED" | "UNKNOWN";
+  navUnrealisedGains: "INCLUDED" | "EXCLUDED" | "UNKNOWN";
+  navSubLine: "INCLUDED" | "EXCLUDED" | "UNKNOWN";
+  navScope: "FUND" | "LP" | "UNKNOWN"; lpCommitment: string;
+  navVintage: "ESTIMATED" | "AUDITED" | "RESTATED" | "UNKNOWN";
+  valuationLagDays: string; trueUpExpected: "YES" | "NO" | "";
+  netFlows: string; // evergreen subs-redemptions, signed, optional
+  fundCurrency: string; fxRate: string; fxDate: string; // reporting per fund unit
 }
 export const EMPTY_TIE_OUT: TieOutInput = {
   fundName: "", currency: "USD", periodStart: "", periodEnd: "", basis: "INVESTED_CAPITAL",
   annualRate: "", stepDownDate: "", rateAfter: "", basisAmount: "", basisDocument: "", basisPage: "",
   totalCommitments: "", filedFee: "", feeDocument: "", feePage: "", roundingUnit: "1000",
   offsetDisclosed: "", waiverDisclosed: "", nearTiePct: "", periodFraction: "QUARTER",
+  navVariant: "POINT_IN_TIME", navPriorAmount: "",
+  navFeeTiming: "UNKNOWN", navCash: "UNKNOWN", navLeverage: "UNKNOWN",
+  navUndrawn: "UNKNOWN", navUnrealisedGains: "UNKNOWN", navSubLine: "UNKNOWN",
+  navScope: "UNKNOWN", lpCommitment: "", navVintage: "UNKNOWN",
+  valuationLagDays: "", trueUpExpected: "", netFlows: "",
+  fundCurrency: "", fxRate: "", fxDate: "",
 };
 export type TieOutVerdict = "MATCH" | "MISMATCH" | "NEAR_TIE";
 export interface TieOutResult {
@@ -30,6 +49,9 @@ export interface TieOutResult {
   basisDifference: string | null; basisDifferencePct: string | null;
   quantifiedQuestion: string | null;
   notDisclosed: string[]; unseen: readonly string[]; draftQuestion: string;
+  // NAV split verdict + labels (null/empty for non-NAV bases).
+  navSplitVerdict: string | null; navLabels: string[]; navWarnings: string[];
+  navAssumptions: string[]; crossingWarning: string | null; flowBand: string | null;
 }
 export type ResidualPattern = "RANDOM_ROUNDING" | "SYSTEMATIC_POSITIVE" | "SYSTEMATIC_NEGATIVE" | "MIXED";
 export interface ResidualPeriod { label: string; diffPct: string } // (filed-expected)/expected x100
@@ -95,10 +117,10 @@ export function tieOut(input: TieOutInput): TieOutResult {
   const base: TieOutResult = {
     problems, verdict: null, wording: null, expected: null, filed: null, difference: null, tolerance: null,
     impliedBasis: null, enteredBasis: null, basisDifference: null, basisDifferencePct: null, quantifiedQuestion: null,
-    notDisclosed, unseen: GP_ONLY_FACTS,
+    notDisclosed, unseen: GP_ONLY_FACTS, navSplitVerdict: null, navLabels: [],
+    navWarnings: [], navAssumptions: [], crossingWarning: null, flowBand: null,
     draftQuestion: gpFactsQuestion(input.fundName, periodLabel(input.periodStart, input.periodEnd)),
   };
-  if (input.basis === "NAV") add("basis", "Not modelled: NAV basis is not supported until step-7 evidence. No number is shown.");
   const start = parseYmd(input.periodStart), end = parseYmd(input.periodEnd);
   if (!start || !end || cmpYmd(end, start) < 0) add("period", "Period start and end must be real dates, end after start.");
   const rate = money(input.annualRate);
@@ -126,8 +148,38 @@ export function tieOut(input: TieOutInput): TieOutResult {
 
   const fraction = input.periodFraction === "YEAR" ? parseDecimal("1")! : divRat(parseDecimal("1")!, parseDecimal("4")!);
   let expected = mulRat(mulRat(basisAmt, rate), fraction);
+  let navExtra: Partial<TieOutResult> = {};
+  let effectiveBasis = basisAmt;
+  if (input.basis === "NAV") {
+    const lag = input.valuationLagDays.trim() ? Number(input.valuationLagDays) : null;
+    if (lag !== null && (!Number.isInteger(lag) || lag < 0)) add("nav_lag", "Valuation lag must be whole days at or above zero.");
+    if (input.fxRate.trim() && !input.fxDate.trim()) add("fx_date", "FX conversion needs the rate date (spot vs average is an assumption).");
+    const nav = computeNavBasis({
+      variant: input.navVariant, annualRate: rate, periodFraction: fraction,
+      navCurrent: basisAmt, navPrior: money(input.navPriorAmount),
+      commitments, definition: {
+        feeTiming: input.navFeeTiming, cash: input.navCash, leverage: input.navLeverage,
+        undrawnCommitments: input.navUndrawn, unrealisedGains: input.navUnrealisedGains,
+        subscriptionLineDebt: input.navSubLine,
+      },
+      scope: input.navScope, lpCommitment: money(input.lpCommitment),
+      fundCommitments: commitments, valuationLagDays: lag,
+      trueUpExpected: input.trueUpExpected === "YES",
+      netFlows: money(input.netFlows), fxRate: money(input.fxRate),
+      vintage: input.navVintage,
+    });
+    nav.problems.forEach((m, i) => add(`nav_${i}`, m));
+    if (problems.length > 0 || !nav.fee || !nav.basis) return { ...base, problems };
+    expected = nav.fee; effectiveBasis = nav.basis;
+    navExtra = {
+      navSplitVerdict: nav.splitVerdict, navLabels: nav.labels,
+      navWarnings: nav.warnings, navAssumptions: nav.assumptions,
+      crossingWarning: nav.crossingWarning,
+      flowBand: nav.flowBand ? formatCents(ratToCents(nav.flowBand)) : null,
+    };
+  }
   const totalDays = days(input.periodStart, input.periodEnd);
-  if (input.stepDownDate.trim() && rateAfter && totalDays) {
+  if (input.basis !== "NAV" && input.stepDownDate.trim() && rateAfter && totalDays) {
     const sd = parseYmd(input.stepDownDate)!;
     if (cmpYmd(sd, start!) > 0 && cmpYmd(sd, end!) <= 0) {
       const before = days(input.periodStart, input.stepDownDate)! - 1;
@@ -144,10 +196,10 @@ export function tieOut(input: TieOutInput): TieOutResult {
   expected = subRat(subRat(expected, offset), waiver);
   // Back-solve: effective factor (incl. step-down blend) = gross / basis.
   // Implied basis = (filed + disclosed offset + waiver) / factor.
-  const factor = divRat(grossExpected, basisAmt);
+  const factor = divRat(grossExpected, effectiveBasis);
   const impliedBasis = divRat(addRat(addRat(filed, offset), waiver), factor);
-  const basisDiff = subRat(impliedBasis, basisAmt);
-  const basisDiffPct = mulRat(divRat(basisDiff, basisAmt), parseDecimal("100")!);
+  const basisDiff = subRat(impliedBasis, effectiveBasis);
+  const basisDiffPct = mulRat(divRat(basisDiff, effectiveBasis), parseDecimal("100")!);
 
   const unit = money(input.roundingUnit) ?? parseDecimal("1000")!;
   const tolerance = divRat(unit, parseDecimal("2")!);
@@ -162,9 +214,10 @@ export function tieOut(input: TieOutInput): TieOutResult {
     const pct = money(input.nearTiePct);
     const nearLimit = pct && cmpRat(filed, ZERO) !== 0
       ? mulRat(cmpRat(filed, ZERO) < 0 ? subRat(ZERO, filed) : filed, divRat(pct, parseDecimal("100")!)) : null;
-    if (nearLimit && cmpRat(absDiff, nearLimit) <= 0) {
+    const flowLimit = navExtra.flowBand ? money(navExtra.flowBand) : null;
+    if ((nearLimit && cmpRat(absDiff, nearLimit) <= 0) || (flowLimit && cmpRat(absDiff, addRat(tolerance, flowLimit)) <= 0)) {
       verdict = "NEAR_TIE";
-      wording = `Near-tie within ${input.nearTiePct.trim()}% — not exact. The basis in the accounts is an average Caliper cannot reproduce from period-end figures.`;
+      wording = input.basis === "NAV" ? `Near-tie — not exact. NAV fees with flows, lag or undisclosed adjustments do not reproduce to the cent from period-end NAV.` : `Near-tie within ${input.nearTiePct.trim()}% — not exact. The basis in the accounts is an average Caliper cannot reproduce from period-end figures.`;
     } else {
       verdict = "MISMATCH";
       wording = `Arithmetic does not match. Difference ${fmt(diff)}, beyond filing rounding (±${fmt(tolerance)}). Cause not identified.`;
@@ -172,11 +225,11 @@ export function tieOut(input: TieOutInput): TieOutResult {
   }
   const quantifiedQuestion =
     `Our recalculation implies a fee basis of ${fmt(impliedBasis)} ${input.currency} for ${periodLabel(input.periodStart, input.periodEnd)}, ` +
-    `against ${fmt(basisAmt)} ${input.currency} disclosed (${input.basisDocument}, p.${input.basisPage}) — a difference of ${fmt(basisDiff)} (${fmtPct4(basisDiffPct)}%). ` +
+    `against ${fmt(effectiveBasis)} ${input.currency} disclosed (${input.basisDocument}, p.${input.basisPage}) — a difference of ${fmt(basisDiff)} (${fmtPct4(basisDiffPct)}%). ` +
     `Please confirm the component that explains this difference, or the correct basis.`;
   return {
-    ...base, verdict, wording, expected: fmt(expected), filed: fmt(filed), difference: fmt(diff), tolerance: fmt(tolerance),
-    impliedBasis: fmt(impliedBasis), enteredBasis: fmt(basisAmt),
+    ...base, ...navExtra, verdict, wording, expected: fmt(expected), filed: fmt(filed), difference: fmt(diff), tolerance: fmt(tolerance),
+    impliedBasis: fmt(impliedBasis), enteredBasis: fmt(effectiveBasis),
     basisDifference: fmt(basisDiff), basisDifferencePct: fmtPct4(basisDiffPct), quantifiedQuestion,
   };
 }
@@ -188,6 +241,7 @@ export function tieOutWorkpaper(input: TieOutInput, r: TieOutResult): string {
     `Filed fee: ${input.filedFee} (${input.feeDocument}, p.${input.feePage}), rounding unit ${input.roundingUnit}`,
     `Expected: ${r.expected ?? "Not known"}  Filed: ${r.filed ?? "Not known"}  Difference: ${r.difference ?? "Not known"}  Tolerance: ±${r.tolerance ?? "Not known"}`,
     r.wording ?? "No verdict — problems must be resolved first.",
+    ...(r.navSplitVerdict ? [r.navSplitVerdict, ...r.navLabels, ...r.navAssumptions, ...r.navWarnings, ...(r.crossingWarning ? [r.crossingWarning] : []), ...(r.flowBand ? [`Evergreen flow band: ±${r.flowBand}.`] : [])] : []),
     ...(r.impliedBasis ? [`Implied basis (back-solved from filed fee): ${r.impliedBasis} vs entered ${r.enteredBasis}; difference ${r.basisDifference} (${r.basisDifferencePct}%).`] : []),
     "",
     "Arithmetic checked. Facts only the GP knows — not verified",
