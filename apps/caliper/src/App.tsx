@@ -57,8 +57,16 @@ import { useWorkspace } from "./useWorkspace.ts";
 import { openFundFile } from "./upgrade.ts";
 import { readBillFile } from "./ilpaImport.ts";
 import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
+import {
+  CALIPER_BUILD_SHA,
+  CALIPER_VERSION,
+  SAMPLE_VERDICT,
+  loadSessionAutosave,
+  saveSessionAutosave,
+  sessionStore,
+} from "./demo.ts";
 
-type View = "overview" | "setup" | "bill" | "results" | "tieout" | "history";
+type View = "home" | "overview" | "setup" | "bill" | "results" | "tieout" | "history";
 
 const NO_SOURCE: TermSourceRef = { document: "", page: "", confirmed: false };
 
@@ -275,8 +283,11 @@ function Problems({ messages }: { messages: string[] }) {
 }
 
 export function App() {
-  const { ws, unsaved, edit, run, replace, markSaved } = useWorkspace(makeEmptyWorkspace);
-  const [view, setView] = useState<View>("overview");
+  const { ws, unsaved, edit, run, replace, markSaved } = useWorkspace(
+    () => loadSessionAutosave<FundWorkspaceFile>(sessionStore()) ?? makeEmptyWorkspace(),
+  );
+  const [view, setView] = useState<View>("home");
+  const [dragging, setDragging] = useState(false);
   const [actor, setActor] = useState("");
   const [secondActor, setSecondActor] = useState("");
   const [chain, setChain] = useState<ChainCheckResult>({ ok: true, message: "" });
@@ -338,6 +349,12 @@ export function App() {
   useEffect(() => {
     void verifyChain(ws.log).then(setChain);
   }, [ws.log]);
+
+  // Session-only autosave: survives reload in this tab, cleared on tab close.
+  useEffect(() => {
+    const t = setTimeout(() => saveSessionAutosave(sessionStore(), ws), 300);
+    return () => clearTimeout(t);
+  }, [ws]);
 
   useEffect(() => {
     if (!unsaved) return;
@@ -501,7 +518,7 @@ export function App() {
     say(`Loaded ${res.items.length} investor(s) from ${from}.`);
   }
 
-  async function loadBill(res: ReturnType<typeof parseBillCsv>, fileName: string) {
+  async function loadBill(res: Awaited<ReturnType<typeof readBillFile>>, fileName: string) {
     if (closed()) return;
     if (!res.ok) return say(null, res.error.message);
     const version = Math.max(0, ...ws.billVersions.map((b) => b.version)) + 1;
@@ -520,7 +537,13 @@ export function App() {
       `v${version} (${fileName}, ${res.items.length} lines, total ${next.totalReported})`,
       (prev) => ({ ...prev, activeBillVersion: version, billVersions: [...prev.billVersions, next] }),
     );
-    say(`Loaded bill v${version}: ${res.items.length} line(s), total ${fmt(next.totalReported)}.`);
+    const notChecked = res.ilpa?.notChecked ?? [];
+    say(
+      `Loaded bill v${version}: ${res.items.length} line(s) checked, total ${fmt(next.totalReported)}.` +
+        (notChecked.length
+          ? ` Present, not checked: ${notChecked.map((l) => `${l.type} ${l.amount} (row ${l.row})`).join("; ")}.`
+          : ""),
+    );
     setView("results");
   }
 
@@ -574,7 +597,7 @@ export function App() {
     const file = await act("SAVE_FILE", "", "Saved to a file");
     downloadWorkspaceFile(file);
     markSaved(file);
-    say("Saved. Keep the file: nothing is stored in this browser.");
+    say("Saved. Keep the file: the session autosave in this tab is cleared when the tab closes.");
   }
 
   async function openFile(file: File) {
@@ -740,7 +763,17 @@ export function App() {
     );
   }
 
+  const isSample = terms.terms.fund_id === SAMPLE_TERMS.fund_id;
+  async function dropBill(file: File) {
+    const savedMap = adminName.trim() ? findColumnMap(localSettings.adminColumnMaps, adminName) : null;
+    await loadBill(
+      await readBillFile(file, (text) => (savedMap ? applyColumnMapToCsv(text, savedMap) : text)),
+      file.name,
+    );
+  }
+
   const nav: [View, string, string | null][] = [
+    ["home", "Start", null],
     ["overview", "Overview", null],
     ["setup", "Fund setup", stops.length > 0 ? String(review.problems.length + unconfirmed.length) : null],
     ["bill", "Load bill", bill ? `v${bill.version}` : null],
@@ -823,7 +856,20 @@ export function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main
+        className={`main${dragging ? " dragging" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f) void dropBill(f);
+        }}
+      >
         <div className="topbar">
           <div>
             <h1>{terms.terms.fund_name}</h1>
@@ -872,6 +918,33 @@ export function App() {
             <div className="banner ok" role="status">
               {notice}
             </div>
+          )}
+
+          {isSample && view !== "home" && (
+            <div className="sample-watermark" aria-label="Sample data">
+              SAMPLE — invented fund, not a real bill
+            </div>
+          )}
+          {view === "home" && (
+            <section className="card stack hero">
+              <p className="small muted">SAMPLE — invented fund. Nothing leaves this browser.</p>
+              <h2>Your GP billed you. Was the number right?</h2>
+              <div className="kpi-grid">
+                <div className="kpi"><div className="kpi-label">Billed (sample)</div><div className="kpi-val">{fmt(SAMPLE_VERDICT.billed)}</div></div>
+                <div className="kpi"><div className="kpi-label">Correct (sample)</div><div className="kpi-val">{fmt(SAMPLE_VERDICT.correct)}</div></div>
+                <div className="kpi"><div className="kpi-label">Difference</div><div className="kpi-val">{fmt(SAMPLE_VERDICT.difference)}</div></div>
+              </div>
+              <p className="muted">
+                A mid-quarter step-down the biller ignored. See the full verdict, then drop your own
+                ILPA notice or bill anywhere on this page — it is read locally, never uploaded.
+              </p>
+              <div className="row">
+                <button className="btn primary" onClick={() => void loadSample()}>See sample verdict</button>
+                <button className="btn" onClick={() => setView("setup")}>Start with my fund</button>
+                <button className="btn" onClick={() => setView("bill")}>Load a bill</button>
+              </div>
+              <p className="small muted">Drag and drop a .csv, .xlsx or .xls bill onto this page to check it.</p>
+            </section>
           )}
 
           {view === "overview" && (
@@ -1697,6 +1770,10 @@ export function App() {
             </>
           )}
         </div>
+        <footer className="app-footer small muted">
+          Caliper v{CALIPER_VERSION} · build {CALIPER_BUILD_SHA.slice(0, 12)} · zero third-party requests ·
+          documents stay on this computer · session autosave clears when this tab closes
+        </footer>
       </main>
 
       {selectedExpectedId && review.expected && (() => {

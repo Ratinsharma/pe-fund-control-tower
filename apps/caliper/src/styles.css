@@ -635,3 +635,11 @@ summary:focus-visible {
     padding: 4px 6px 4px 0;
   }
 }
+
+.hero h2 { font-size: 1.6rem; margin: 0; }
+.sample-watermark {
+  border: 1.5px dashed currentColor; padding: 6px 10px; font-weight: 700;
+  letter-spacing: 0.08em; text-align: center; opacity: 0.75;
+}
+.main.dragging { outline: 3px dashed var(--accent, #067647); outline-offset: -8px; }
+.app-footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--rule, #ddd); }

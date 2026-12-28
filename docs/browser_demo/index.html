@@ -3,162 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caliper · PE Fund Control Tower — One-quarter fee check</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23067647'/%3E%3Cpath d='M10 9v14M10 9h4M10 23h4M22 9v14M22 9h-4M22 23h-4' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E" />
-  <style>
-    :root {
-      --bg: #f6f7f9; --surface: #ffffff; --subtle: #f1f3f6; --border: #e4e7ec;
-      --text: #0f172a; --muted: #667085; --accent: #067647; --accent-soft: #ecfdf3;
-      --fail: #b42318; --fail-bg: #fef3f2;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 28px 20px 56px; }
-    .container { max-width: 980px; margin: 0 auto; }
-    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 18px; margin-bottom: 20px; }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .mark { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; }
-    .pill { background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 16px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-    label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-    input, select { width: 100%; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 7px; font-size: 13px; background: var(--surface); color: var(--text); }
-    button { background: var(--accent); color: #fff; font-weight: 600; border: 0; padding: 9px 16px; border-radius: 7px; cursor: pointer; margin-top: 14px; font-size: 13px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
-    .kpi { background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-    .kpi.alert { background: var(--fail-bg); color: var(--fail); }
-    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    pre { background: var(--subtle); border: 1px solid var(--border); padding: 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.55; overflow-x: auto; margin: 0; }
-    .footer { font-size: 11.5px; color: var(--muted); margin-top: 16px; }
-  </style>
-  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none';" />
+  <title>Caliper demo moved</title>
+  <style>body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;line-height:1.5}</style>
 </head>
 <body>
-  <div class="container">
-    <div class="topbar">
-      <div class="brand">
-        <div class="mark">
-          <svg width="18" height="18" viewBox="0 0 32 32" fill="none">
-            <path d="M9.5 8.5v15M9.5 8.5h4.5M9.5 23.5h4.5M22.5 8.5v15M22.5 8.5H18M22.5 23.5H18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="16" cy="16" r="2.2" fill="currentColor"/>
-          </svg>
-        </div>
-        <div>
-          <strong>Caliper · PE Fund Control Tower</strong>
-          <div style="font-size:11.5px;color:var(--muted);">Checks one simple quarter in your browser. This is not the full Caliper engine</div>
-        </div>
-      </div>
-      <span class="pill">Your figures stay in this browser</span>
-    </div>
-
-    <div class="card">
-      <div class="grid">
-        <div>
-          <label for="caseSelect">Example, invented amounts</label>
-          <select id="caseSelect">
-            <option value="TZP_2025">TZP Management (Aug 2025) — Deferred Interest</option>
-            <option value="INSIGHT_2023">Insight Venture (Jun 2023) — Security Basis</option>
-            <option value="EIC_2022">Energy Innovation (Sep 2022) — Step-Down</option>
-          </select>
-        </div>
-        <div>
-          <label for="currSelect">Currency</label>
-          <select id="currSelect">
-            <option value="$">USD ($)</option>
-            <option value="€">EUR (€)</option>
-            <option value="£">GBP (£)</option>
-          </select>
-        </div>
-        <div>
-          <label for="feeBaseInput">LP Fee Base</label>
-          <input id="feeBaseInput" type="text" value="100000000.00" />
-        </div>
-        <div>
-          <label for="rateInput">LPA Annual Rate (Decimal)</label>
-          <input id="rateInput" type="text" value="0.0200" />
-        </div>
-        <div>
-          <label for="offsetInput">Eligible Offset Credit</label>
-          <input id="offsetInput" type="text" value="160000.00" />
-        </div>
-        <div>
-          <label for="reportedInput">Notice Reported Fee</label>
-          <input id="reportedInput" type="text" value="400000.00" />
-        </div>
-      </div>
-      <button id="runBtn" type="button">Recalculate in Pure Decimal (WASM)</button>
-    </div>
-
-    <div class="card">
-      <div class="kpi-grid">
-        <div class="kpi"><div style="font-size:11px;color:var(--muted);">Reported Notice</div><div id="kRep" class="kpi-val">—</div></div>
-        <div class="kpi"><div style="font-size:11px;color:var(--muted);">LPA Expected</div><div id="kExp" class="kpi-val">—</div></div>
-        <div id="kVarBox" class="kpi"><div style="font-size:11px;">Variance</div><div id="kVar" class="kpi-val">—</div></div>
-      </div>
-      <pre id="output">Loading Pyodide Decimal engine...</pre>
-      <p class="footer"><strong>Non-Reliance Oversight Evidence:</strong> Automated mathematical tie-out against user-supplied terms. Not an audit, certification, or legal opinion. The Python runtime is downloaded from cdn.jsdelivr.net when the page opens.</p>
-    </div>
-  </div>
-
-  <script>
-    const PRESETS = {
-      TZP_2025: { feeBase: "100000000.00", rate: "0.0200", offset: "160000.00", reported: "400000.00" },
-      INSIGHT_2023: { feeBase: "30000000.00", rate: "0.0150", offset: "0.00", reported: "150000.00" },
-      EIC_2022: { feeBase: "30000000.00", rate: "0.0150", offset: "0.00", reported: "250000.00" }
-    };
-
-    let pyodideReady = null;
-    async function initPy() {
-      pyodideReady = await loadPyodide();
-      document.getElementById("output").textContent = "Pyodide Decimal engine ready. Click Recalculate.";
-    }
-    initPy();
-
-    document.getElementById("caseSelect").addEventListener("change", (e) => {
-      const p = PRESETS[e.target.value];
-      document.getElementById("feeBaseInput").value = p.feeBase;
-      document.getElementById("rateInput").value = p.rate;
-      document.getElementById("offsetInput").value = p.offset;
-      document.getElementById("reportedInput").value = p.reported;
-    });
-
-    document.getElementById("runBtn").addEventListener("click", async () => {
-      const py = await pyodideReady;
-      const sym = document.getElementById("currSelect").value;
-      py.globals.set("sym_s", sym);
-      py.globals.set("fee_base_s", document.getElementById("feeBaseInput").value);
-      py.globals.set("rate_s", document.getElementById("rateInput").value);
-      py.globals.set("offset_s", document.getElementById("offsetInput").value);
-      py.globals.set("reported_s", document.getElementById("reportedInput").value);
-      const jsonOut = py.runPython(`
-import json
-from decimal import Decimal, ROUND_HALF_UP
-def q(v): return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-base = Decimal(fee_base_s)
-rate = Decimal(rate_s)
-gross = q(base * rate * Decimal("0.25"))
-applied_off = min(gross, Decimal(offset_s))
-expected = q(gross - applied_off)
-reported = q(Decimal(reported_s))
-variance = q(reported - expected)
-status = "VERIFIED_FULL" if variance == Decimal("0.00") else "DISAGREEMENT"
-proof = "\\n".join([
-    f"Status: {status}",
-    f"1. Fee Base: {sym_s}{base:,.2f}",
-    f"2. Gross Fee: {sym_s}{base:,.2f} x {rate*100:.2f}% x 0.25 = {sym_s}{gross:,.2f}",
-    f"3. Applied Offset: -{sym_s}{applied_off:,.2f}",
-    f"4. Expected Net Fee: {sym_s}{expected:,.2f}",
-    f"5. Reported Notice Fee: {sym_s}{reported:,.2f}",
-    f"6. Variance: {sym_s}{variance:,.2f}",
-])
-json.dumps({"rep": f"{sym_s}{reported:,.2f}", "exp": f"{sym_s}{expected:,.2f}", "var": f"{sym_s}{variance:,.2f}", "is_diff": variance != Decimal("0.00"), "proof": proof})
-      `);
-      const parsed = JSON.parse(jsonOut);
-      document.getElementById("kRep").textContent = parsed.rep;
-      document.getElementById("kExp").textContent = parsed.exp;
-      document.getElementById("kVar").textContent = parsed.var;
-      document.getElementById("kVarBox").className = parsed.is_diff ? "kpi alert" : "kpi";
-      document.getElementById("output").textContent = parsed.proof;
-    });
-  </script>
+  <h1>Caliper demo moved</h1>
+  <p>The old Pyodide browser demo has been retired: it downloaded a Python
+  runtime from a third-party CDN, which contradicted Caliper's
+  zero-third-party, documents-stay-local promise.</p>
+  <p>Use the Caliper app in <code>apps/caliper</code> instead
+  (<code>bun install &amp;&amp; bun run dev</code>, or the hosted static build).
+  It opens on an invented sample verdict and reads bills locally.</p>
 </body>
 </html>
