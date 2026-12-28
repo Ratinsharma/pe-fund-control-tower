@@ -81,21 +81,44 @@ describe("ILPA Capital Call & Distribution adapter", () => {
     expect(res.totalCents).toBe("320000.00");
   });
 
-  test("refuses the whole notice on a transaction type it does not model", () => {
+  test("tolerates unmodelled lines: present, not checked, fee still read", () => {
     const res = parseIlpaNotice(
       ilpaRows({
         lines: [
           ["", "Capital Call: Management Fees Q1 2017 (inside commitment)", "", "", "Capital Call: Management Fees", "", "", "300000", "Decrease", "-300000", "300000", "Inside"],
           ["", "Income distribution", "", "", "Distribution: Income", "", "", "50000", "No Impact", "0", "-50000", "Inside"],
+          ["", "Partnership expenses", "", "", "Capital Call: Partnership Expenses", "", "", "12000", "Decrease", "-12000", "12000", "Inside"],
         ],
       }),
     );
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.error.row).toBe(10);
-      expect(res.error.message).toContain("Distribution: Income");
-      expect(res.error.message).toContain("refused rather than partly read");
-    }
+    if (!res.ok) throw new Error(res.error.message);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]!.reported_amount).toBe("300000.00");
+    expect(res.totalCents).toBe("300000.00");
+    expect(res.meta.notChecked).toEqual([
+      { row: 10, type: "Distribution: Income", description: "Income distribution", amount: "50000" },
+      { row: 11, type: "Capital Call: Partnership Expenses", description: "Partnership expenses", amount: "12000" },
+    ]);
+  });
+
+  test("still fail-closed on a bad fee line and on no modelled lines", () => {
+    const badFee = parseIlpaNotice(
+      ilpaRows({
+        lines: [
+          ["", "Fees", "", "", "Capital Call: Management Fees", "", "", "-5", "Decrease", "5", "-5", "Inside"],
+        ],
+      }),
+    );
+    expect(badFee.ok).toBe(false);
+    const noneModelled = parseIlpaNotice(
+      ilpaRows({
+        lines: [
+          ["", "Income distribution", "", "", "Distribution: Income", "", "", "50000", "No Impact", "0", "-50000", "Inside"],
+        ],
+      }),
+    );
+    expect(noneModelled.ok).toBe(false);
+    if (!noneModelled.ok) expect(noneModelled.error.message).toContain("no modelled");
   });
 
   test("refuses when the supplemental net fee is not the fee lines", () => {

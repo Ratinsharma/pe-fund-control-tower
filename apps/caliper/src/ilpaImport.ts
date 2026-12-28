@@ -6,8 +6,10 @@
  * transaction type, and the management-fee working sits in an optional
  * supplemental section. This reads that layout into ordinary bill lines.
  *
- * Fail-closed: a transaction type Caliper does not model rejects the whole
- * file, naming the row. Lines are never silently dropped.
+ * Fee and other modelled lines are fail-closed (bad amount, supplemental
+ * mismatch, blank LP identity all refuse). Transaction types Caliper does
+ * not model are tolerated: listed as present, not checked, never silently
+ * dropped and never counted in the checked total.
  */
 
 import { formatCents, type ItemCategory, type NoticeLineItemInput } from "@caliper/engine";
@@ -18,7 +20,16 @@ import { readXlsx } from "./xlsxReader.ts";
 
 export const ILPA_SHEET_NAME = "Call & Distribution Template";
 
+export interface IlpaNotCheckedLine {
+  row: number;
+  type: string;
+  description: string;
+  amount: string;
+}
+
 export interface IlpaNoticeMeta {
+  /** Unmodelled lines: present in the notice, not checked. */
+  notChecked: IlpaNotCheckedLine[];
   fundName: string;
   currency: string;
   lpId: string;
@@ -88,6 +99,7 @@ export function parseIlpaNotice(rows: readonly (readonly string[])[]): IlpaResul
   if (amtCol < 0) return fail(headerIdx + 1, "ILPA notice: no LP Amount column in the transaction table.");
 
   const items: NoticeLineItemInput[] = [];
+  const notChecked: IlpaNotCheckedLine[] = [];
   let sumCents = 0n;
   let feeCents = 0n;
   for (let i = headerIdx + 1; i < rows.length; i += 1) {
@@ -97,14 +109,17 @@ export function parseIlpaNotice(rows: readonly (readonly string[])[]): IlpaResul
     if (norm(row[descCol] ?? "").startsWith("supplemental calculations")) break;
     const type = norm(row[typeCol] ?? "");
     if (!type) continue;
+    const amtRaw = (row[amtCol] ?? "").trim();
     const category = TYPE_CATEGORY[type];
     if (!category) {
-      return fail(
-        i + 1,
-        `Row ${i + 1}: ILPA transaction type "${(row[typeCol] ?? "").trim()}" is not modelled yet, so the whole notice is refused rather than partly read.`,
-      );
+      notChecked.push({
+        row: i + 1,
+        type: (row[typeCol] ?? "").trim(),
+        description: (row[descCol] ?? "").trim(),
+        amount: amtRaw,
+      });
+      continue;
     }
-    const amtRaw = (row[amtCol] ?? "").trim();
     const cents = parseExactCents(amtRaw);
     if (cents === null || cents < 0n) {
       return fail(i + 1, `Row ${i + 1}: invalid LP Amount "${amtRaw}" (ILPA amounts are entered positive).`);
@@ -121,7 +136,8 @@ export function parseIlpaNotice(rows: readonly (readonly string[])[]): IlpaResul
       description: (row[descCol] ?? "").trim(),
     });
   }
-  if (items.length === 0) return fail(headerIdx + 2, "ILPA notice: no transaction lines found.");
+  if (items.length === 0)
+    return fail(headerIdx + 2, "ILPA notice: no modelled transaction lines found, so there is no fee to check.");
 
   const supplemental = {
     gross: labelValue(rows, "gross calculation"),
@@ -143,6 +159,7 @@ export function parseIlpaNotice(rows: readonly (readonly string[])[]): IlpaResul
     items,
     totalCents: formatCents(sumCents),
     meta: {
+      notChecked,
       fundName: labelValue(rows, "fund name"),
       currency: labelValue(rows, "fund currency"),
       lpId,
