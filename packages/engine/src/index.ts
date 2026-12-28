@@ -64,4 +64,11 @@ export {
   ZERO,
   type Rat,
 } from "./rational.ts";
-export { CAUSE_NOT_IDENTIFIED, describeCauses } from "./causes.ts";
+export { CAUSE_NOT_IDENTIFIED, causeLabel, describeCauses } from "./causes.ts";
+export {
+  runRuleTest,
+  type RuleLanding,
+  type RulePairEntry,
+  type RuleTestEntry,
+  type RuleTestReport,
+} from "./ruleTest.ts";

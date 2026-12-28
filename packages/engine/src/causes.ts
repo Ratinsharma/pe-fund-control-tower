@@ -25,6 +25,8 @@ const CAUSE_TEXT: Record<string, string> = {
   WRITE_DOWN_IGNORED: "A write-down was left out of the fee basis.",
   SALE_IGNORED: "An investment that was sold was still in the fee basis.",
   PURCHASE_DATE_IGNORED: "An investment was charged for days before it was bought.",
+  EXCUSED_INVESTMENT_LEFT_IN:
+    "An investment this investor is excused from was left in their fee basis.",
   OFFSET_NOT_APPLIED: "The credit for income from portfolio companies was left out.",
   DEFERRED_INTEREST_OFFSET_MISSING:
     "Interest on deferred portfolio-company fees was left out of the fee offset.",
@@ -72,7 +74,9 @@ function withoutEvent(
 }
 
 /** One changed rule per entry. Rules that do not apply to these terms are skipped. */
-export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
+export function causeCandidatePatches(
+  terms: FeeTermSheetInput,
+): [string, Partial<FeeTermSheetInput>][] {
   const deals = terms.portfolio_fee_items ?? [];
   const partners = terms.partners ?? [];
   const preBasis = terms.fee_basis_pre_step_down ?? "COMMITTED_CAPITAL";
@@ -109,6 +113,12 @@ export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
     candidates.push([
       "PURCHASE_DATE_IGNORED",
       { portfolio_fee_items: withoutEvent(deals, "ACQUISITION") },
+    ]);
+  }
+  if (partners.some((p) => (p.excused_deal_ids ?? []).length > 0)) {
+    candidates.push([
+      "EXCUSED_INVESTMENT_LEFT_IN",
+      { partners: partners.map((p) => ({ ...p, excused_deal_ids: [] })) },
     ]);
   }
   candidates.push(["OFFSET_NOT_APPLIED", { offset_percentage: "0" }]);
@@ -153,12 +163,21 @@ export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
     }
   }
 
-  return candidates.map(([code, change]) => ({
+  return candidates;
+}
+
+export function causeHypotheses(terms: FeeTermSheetInput): CauseHypothesis[] {
+  return causeCandidatePatches(terms).map(([code, change]) => ({
     code,
     partners: new Map(
       computePeriodFeesForComparison({ ...terms, ...change }).partners.map((p) => [p.partnerId, p]),
     ),
   }));
+}
+
+/** Plain words for one cause code. */
+export function causeLabel(code: string): string {
+  return singleCause(code);
 }
 
 function singleCause(code: string): string {

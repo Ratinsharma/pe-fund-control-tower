@@ -526,7 +526,6 @@ function investedByPartner(
   partners: readonly NormalizedPartner[],
   deals: readonly NormalizedDeal[],
   feePayingPartners: readonly NormalizedPartner[],
-  totalFeePayingComm: Rat,
   excuseMode: string,
   applyWriteDown: boolean,
   periodStart: YMD,
@@ -548,7 +547,9 @@ function investedByPartner(
     );
     let denom = ZERO;
     if (excuseMode === "REDUCE_DEAL_BASIS") {
-      denom = totalFeePayingComm;
+      // Pro-rata by total commitments: an exempt/GP/excused share is removed,
+      // never reallocated onto the remaining investors.
+      for (const p of partners) denom = addRat(denom, p.commitment);
     } else {
       for (const p of participating) denom = addRat(denom, p.commitment);
     }
@@ -648,7 +649,6 @@ function computeInternal(terms: FeeTermSheetInput, strictNotModelled: boolean): 
     partners,
     deals,
     feePayingPartners,
-    totalFeePayingComm,
     excuseMode,
     traps.apply_write_down_step_down,
     periodStart,
@@ -659,7 +659,6 @@ function computeInternal(terms: FeeTermSheetInput, strictNotModelled: boolean): 
         partners,
         deals,
         feePayingPartners,
-        totalFeePayingComm,
         excuseMode,
         traps.apply_write_down_step_down,
         periodStart,
@@ -671,7 +670,6 @@ function computeInternal(terms: FeeTermSheetInput, strictNotModelled: boolean): 
         partners,
         deals,
         feePayingPartners,
-        totalFeePayingComm,
         excuseMode,
         traps.apply_write_down_step_down,
         nextDay(stepDownDate),

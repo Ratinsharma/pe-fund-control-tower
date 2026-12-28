@@ -321,7 +321,9 @@ def _invested_by_partner(
             if deal_key not in p.excused_deal_ids and item.portfolio_company not in p.excused_deal_ids
         ]
         if terms.excuse_allocation_mode == ExcuseAllocationMode.REDUCE_DEAL_BASIS:
-            denom = total_fee_paying_comm
+            # Pro-rata by total commitments: exempt/GP/excused shares are
+            # removed, never reallocated onto remaining investors.
+            denom = sum((p.commitment_usd for p in terms.partners), ZERO)
         else:
             denom = sum((p.commitment_usd for p in participating), ZERO)
         if denom > ZERO:
@@ -651,6 +653,10 @@ def _cause_hypotheses(
         for i in terms.portfolio_fee_items
     ):
         changes.append(("PURCHASE_DATE_IGNORED", without_event("ACQUISITION")))
+    if any(p.excused_deal_ids for p in terms.partners):
+        changes.append(
+            ("EXCUSED_INVESTMENT_LEFT_IN", partners_with(excused_deal_ids=[]))
+        )
     changes.append(("OFFSET_NOT_APPLIED", {"offset_percentage": ZERO}))
     if any(i.fee_type == "DEFERRED_INTEREST" and i.gross_amount > ZERO for i in terms.portfolio_fee_items):
         changes.append(
