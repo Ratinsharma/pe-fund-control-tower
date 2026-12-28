@@ -180,3 +180,26 @@ export function signedLines(ws: FundWorkspaceFile, bill: BillVersion): SignedLin
     };
   });
 }
+
+/**
+ * Split verdict: Caliper can only verify arithmetic on entered facts.
+ * These are facts only the GP/administrator knows; an arithmetic match
+ * must never be presented as a clean bill while they are undisclosed.
+ */
+export const GP_ONLY_FACTS: readonly string[] = [
+  "Portfolio-company income that reduces the fee (transaction, monitoring, directors' and break-up fees), including interest on deferred fees",
+  "Write-downs or impairments that should lower the invested-capital fee basis",
+  "Fee waivers, holidays or rebates agreed for this period",
+  "Side-letter terms for other investors that change the shared fee basis or offset pool",
+];
+
+export function gpFactsQuestion(fundName: string, periodLabel: string): string {
+  return [
+    `For ${fundName || "this fund"}, ${periodLabel || "this period"}, please confirm in writing:`,
+    "1. All portfolio-company income credited against the management fee, including any deferred amounts and interest on them;",
+    "2. Any write-downs or impairments affecting the fee basis, with dates;",
+    "3. Any fee waiver, holiday or rebate for the period;",
+    "4. Whether the fee basis and offset pool reflect all side-letter terms.",
+    "Our check verified the arithmetic on the terms and amounts entered; it cannot verify facts that were not disclosed to us.",
+  ].join("\n");
+}

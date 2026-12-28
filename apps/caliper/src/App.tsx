@@ -39,6 +39,8 @@ import {
   type TermsVersion,
 } from "./ledger.ts";
 import {
+  GP_ONLY_FACTS,
+  gpFactsQuestion,
   needsDecision,
   approvalLimitCents,
   needsSecondPerson,
@@ -100,14 +102,14 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 const LINE_STATUS = {
-  VERIFIED_FULL: { label: "Matches", tone: "ok" },
+  VERIFIED_FULL: { label: "Arithmetic matches entered terms", tone: "ok" },
   DISAGREEMENT: { label: "Differs", tone: "over" },
   PARTIAL: { label: "Partly checked", tone: "jud" },
   NOT_EVALUATED: { label: "Not checked", tone: "jud" },
 };
 
 const REPORT_STATUS = {
-  VERIFIED: { label: "Matches the terms entered", tone: "ok" },
+  VERIFIED: { label: "Arithmetic matches entered terms — GP-only facts not verified", tone: "ok" },
   DISAGREEMENTS_FOUND: { label: "Differences found", tone: "over" },
   INCOMPLETE_MISSING_PARTNERS: { label: "Investors missing from bill", tone: "over" },
   NOT_EVALUATED: { label: "Not fully checked", tone: "jud" },
@@ -1424,6 +1426,26 @@ export function App() {
                         </div>
                       );
                     })()}
+                    <div className="card" style={{ marginBottom: 10 }} aria-label="Facts only the GP knows">
+                      <h3 style={{ marginTop: 0 }}>Arithmetic checked. Facts only the GP knows — not verified</h3>
+                      <p className="small muted">
+                        A match above means the arithmetic matches the terms and amounts entered. It does not prove
+                        these were disclosed to you:
+                      </p>
+                      <ul className="small">
+                        {GP_ONLY_FACTS.map((fact) => (
+                          <li key={fact}>{fact}</li>
+                        ))}
+                      </ul>
+                      <label className="field">
+                        <span className="field-label">Draft question to the GP / administrator (copy and send)</span>
+                        <textarea
+                          readOnly
+                          rows={7}
+                          value={gpFactsQuestion(terms.terms.fund_name ?? "", periodLabel(terms.terms.period_start, terms.terms.period_end))}
+                        />
+                      </label>
+                    </div>
                     <div className="table-wrap">
                       <table className={`row-h-${localSettings.rowHeight}`}>
                         <thead>
@@ -1455,7 +1477,7 @@ export function App() {
                                 </td>
                                 <td className="small">
                                   {!needsDecision(item) ? (
-                                    <span className="muted">None needed</span>
+                                    <span className="muted">No arithmetic decision — see GP-only facts panel</span>
                                   ) : dec ? (
                                     <>
                                       <strong>{DECISION_LABELS[dec.action]}</strong>

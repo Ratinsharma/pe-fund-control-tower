@@ -54,6 +54,7 @@ const facts = (patch: Partial<PeriodFacts>): PeriodFacts => ({
   investedTiming: "DAILY",
   waiverAnswer: "NO",
   lateInvestorAnswer: "NO",
+  costScope: "ENTERED_INVESTORS",
   ...patch,
 });
 

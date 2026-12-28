@@ -51,6 +51,8 @@ export interface CompanyFeeRow {
 export type OffsetAnswer = "" | "YES" | "NO" | "NOT_SURE";
 export type InvestedTimingAnswer = "" | "DAILY" | "FIRST_DAY" | "NOT_SURE";
 export type YesNoNotSure = "" | "YES" | "NO" | "NOT_SURE";
+/** Whether entered investment costs are the whole fund's or only entered investors' share. */
+export type CostScope = "" | "FUND_TOTAL" | "ENTERED_INVESTORS" | "NOT_SURE";
 
 export interface PeriodFacts {
   offsetAnswer: OffsetAnswer;
@@ -58,6 +60,10 @@ export interface PeriodFacts {
   noIncomeThisPeriod: boolean;
   /** Whether the costs entered include the share of investors who pay no fee. */
   costIncludesNonPaying: "" | "YES" | "NO";
+  /** Optional for saved files from before this question existed; unanswered blocks invested-capital verdicts. */
+  costScope?: CostScope;
+  /** Whole-fund commitments, required to scale fund-total costs to entered investors. */
+  fundTotalCommitments?: string;
   /** Part 1a: whether mid-period buys/sales/write-downs change this period's fee. */
   investedTiming: InvestedTimingAnswer;
   /** Part 1b: whether the manager waived any of this period's fee. */
@@ -78,6 +84,8 @@ export const EMPTY_FACTS: PeriodFacts = {
   offsetAnswer: "",
   noIncomeThisPeriod: false,
   costIncludesNonPaying: "",
+  costScope: "",
+  fundTotalCommitments: "",
   investedTiming: "",
   waiverAnswer: "",
   waiverAmount: "",
@@ -351,7 +359,52 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         "Some investors pay no fee. Say whether the investment costs include their share.",
       );
     }
-    const scale = facts.costIncludesNonPaying === "YES" ? share : null;
+    // LP-share guard: fund-level costs entered for a small LP must never
+    // silently become that LP's fee basis.
+    const enteredCommitments = (terms.partners ?? []).reduce(
+      (sum, partner) => addRat(sum, parseDecimal(String(partner.commitment_usd)) ?? ZERO),
+      ZERO,
+    );
+    let fundScale: Rat | null = null;
+    if (facts.investments.length > 0) {
+      if (!facts.costScope) {
+        add(
+          "cost_share_scope",
+          "Not answered: are these costs the whole fund's, or only the entered investors' share?",
+        );
+      } else if (facts.costScope === "NOT_SURE") {
+        add(
+          "cost_share_scope",
+          "Not known: you are not sure whether these costs are the whole fund's or only the entered investors' share. No verdict can be shown until this is known.",
+        );
+      } else if (facts.costScope === "FUND_TOTAL") {
+        const fundTotal = money(facts.fundTotalCommitments ?? "");
+        if (!fundTotal || cmpRat(fundTotal, ZERO) <= 0) {
+          add("fund_total_commitments", "Enter the whole fund's total commitments so fund-level costs can be scaled to the entered investors.");
+        } else if (cmpRat(fundTotal, enteredCommitments) < 0) {
+          add("fund_total_commitments", "The whole fund's total commitments cannot be less than the entered investors' commitments.");
+        } else {
+          fundScale = divRat(enteredCommitments, fundTotal);
+        }
+      }
+      // Hard guard regardless of the answer: net cost (after scaling fund
+      // totals to entered investors) above entered commitments is the
+      // classic fund-vs-share mix-up.
+      let netCost = ZERO;
+      for (const row of facts.investments) {
+        if (investmentError(row)) continue;
+        const net = subRat(subRat(money(row.cost) ?? ZERO, money(row.soldCost) ?? ZERO), money(row.writtenDown) ?? ZERO);
+        netCost = addRat(netCost, fundScale ? mulRat(net, fundScale) : net);
+      }
+      if (cmpRat(enteredCommitments, ZERO) > 0 && cmpRat(netCost, enteredCommitments) > 0) {
+        add(
+          "cost_exceeds_commitments",
+          "The net investment cost entered is more than the entered investors' total commitments. This usually means whole-fund costs were entered for only some investors. Say the costs are the whole fund's and enter total fund commitments, or enter only the entered investors' share. No verdict is shown.",
+        );
+      }
+    }
+    const payingScale = facts.costIncludesNonPaying === "YES" ? share : null;
+    const scale = fundScale && payingScale ? mulRat(fundScale, payingScale) : (fundScale ?? payingScale);
     facts.investments.forEach((row, i) => {
       const error = investmentError(row);
       if (error) {

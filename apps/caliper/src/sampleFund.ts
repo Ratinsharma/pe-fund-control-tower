@@ -49,6 +49,7 @@ export const SAMPLE_FACTS: PeriodFacts = {
   investedTiming: "DAILY",
   waiverAnswer: "NO",
   lateInvestorAnswer: "NO",
+  costScope: "ENTERED_INVESTORS",
   investments: [
     {
       company: "Meridian Industrial (Invented)",

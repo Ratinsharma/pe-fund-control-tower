@@ -36,6 +36,7 @@ describe("opening a file from the first version", () => {
     expect(r.report).toBeNull();
     expect(r.problems.map((p) => p.id)).toEqual([
       "invested_timing",
+      "cost_share_scope",
       "investment-0",
       "waiver",
       "late_investor",
@@ -51,6 +52,7 @@ describe("opening a file from the first version", () => {
     v.facts.investedTiming = "DAILY";
     v.facts.waiverAnswer = "NO";
     v.facts.lateInvestorAnswer = "NO";
+    v.facts.costScope = "ENTERED_INVESTORS";
     for (const key of review(ws).unconfirmed) v.sources[key] = { document: "LPA", page: "1", confirmed: true };
     expect(review(ws).report!.items[0]!.expectedAmount).toBe("365479.45");
   });
