@@ -14,6 +14,8 @@ import {
   type PartnerFeeOverrideInput,
   type PortfolioFeeType,
 } from "@caliper/engine";
+import { decimalWithinPercentBounds, parsePercentInput, percentToDecimal } from "./percent.ts";
+import { csvTextSizeError } from "./sheet.ts";
 import {
   companyFeeError,
   FEE_TYPE_LABELS,
@@ -119,6 +121,27 @@ function plainRate(raw: string): string | null {
   return negative ? `-${plain}` : plain;
 }
 
+/**
+ * Discount/rate cell -> stored decimal, fail-closed on the percent trap:
+ * "10%" means 10% (0.1); a bare "10" is refused, never read as 1000%.
+ * Bare decimals keep their historic meaning (0.10 = 10%) within bounds.
+ */
+function boundedRate(raw: string, maxPct: number): { value: string } | { error: string } {
+  const text = raw.trim();
+  if (text.endsWith("%")) {
+    const parsed = parsePercentInput(text, { min: 0, max: maxPct, label: "Value" });
+    return parsed.ok ? { value: parsed.decimal } : { error: `is outside 0%–${maxPct}%` };
+  }
+  const plain = plainRate(text);
+  if (plain === null || !decimalWithinPercentBounds(plain, 0, maxPct)) {
+    const asPct = percentToDecimal(text);
+    return {
+      error: `is outside the allowed range. A bare ${text} is never read as a percent — write ${text}% for ${text} percent${asPct ? `, or the decimal ${asPct}` : ""}`,
+    };
+  }
+  return { value: plain };
+}
+
 export function parseExactCents(raw: string): bigint | null {
   const plain = plainAmount(raw);
   const r = plain === null ? null : parseDecimal(plain);
@@ -180,6 +203,8 @@ function isTotalLabel(raw: string): boolean {
 }
 
 export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInput> {
+  const tooLarge = csvTextSizeError(text);
+  if (tooLarge) return { ok: false, error: { row: 1, message: tooLarge } };
   const lines = text.split(/\r?\n/);
   if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "CSV must have a header row and at least one investor row." } };
@@ -228,27 +253,27 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
     }
 
     let discount = "0.00";
-    if (discIdx >= 0 && (cols[discIdx] ?? "").length > 0) {
-      const cleaned = plainRate(cols[discIdx]!);
-      if (cleaned === null) {
+    if (discIdx >= 0 && (cols[discIdx] ?? "").trim().length > 0) {
+      const cleaned = boundedRate(cols[discIdx]!, 100);
+      if ("error" in cleaned) {
         return {
           ok: false,
-          error: { row: rowNum, message: `Row ${rowNum}: invalid fee_discount_pct "${cols[discIdx]}".` },
+          error: { row: rowNum, message: `Row ${rowNum}: fee_discount_pct "${cols[discIdx]}" ${cleaned.error}.` },
         };
       }
-      discount = cleaned;
+      discount = cleaned.value;
     }
 
     let rateOverride: string | null = null;
-    if (rateIdx >= 0 && (cols[rateIdx] ?? "").length > 0) {
-      const cleaned = plainRate(cols[rateIdx]!);
-      if (cleaned === null) {
+    if (rateIdx >= 0 && (cols[rateIdx] ?? "").trim().length > 0) {
+      const cleaned = boundedRate(cols[rateIdx]!, 10);
+      if ("error" in cleaned) {
         return {
           ok: false,
-          error: { row: rowNum, message: `Row ${rowNum}: invalid fee_rate_override "${cols[rateIdx]}".` },
+          error: { row: rowNum, message: `Row ${rowNum}: fee_rate_override "${cols[rateIdx]}" ${cleaned.error}.` },
         };
       }
-      rateOverride = cleaned;
+      rateOverride = cleaned.value;
     }
 
     let carry = "0.00";
@@ -295,6 +320,8 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
  * to the stated total; otherwise the ENTIRE file is rejected citing the row.
  */
 export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
+  const tooLarge = csvTextSizeError(text);
+  if (tooLarge) return { ok: false, error: { row: 1, message: tooLarge } };
   const lines = text.split(/\r?\n/);
   if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "Bill CSV must have a header row and at least one line." } };
@@ -415,6 +442,8 @@ function readTable(
   required: readonly (readonly string[])[],
   headerHelp: string,
 ): { rows: { rowNum: number; get: (aliases: readonly string[]) => string }[] } | { error: CsvParseError } {
+  const tooLarge = csvTextSizeError(text);
+  if (tooLarge) return { error: { row: 1, message: tooLarge } };
   const lines = text.split(/\r?\n/);
   const found = findHeaderRow(lines, required);
   if (!found) return { error: { row: 1, message: headerHelp } };

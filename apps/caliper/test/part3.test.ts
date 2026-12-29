@@ -57,6 +57,8 @@ describe("Part 3: start the next period", () => {
     v1.terms.offset_percentage = "1";
     v1.facts = {
       ...EMPTY_FACTS,
+      billingTiming: "IN_ARREARS",
+      creditScope: "ENTERED_INVESTORS",
       offsetAnswer: "YES",
       investedTiming: "DAILY",
       waiverAnswer: "NO",

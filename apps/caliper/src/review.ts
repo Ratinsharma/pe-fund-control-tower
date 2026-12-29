@@ -11,6 +11,7 @@ import {
   type NoticeVerificationReport,
   type PeriodFeeResult,
 } from "@caliper/engine";
+import { GP_ONLY_CAVEAT } from "./caveat.ts";
 import { preparePeriod, type Problem } from "./facts.ts";
 import { currentDecision, findDecision, type BillVersion, type FundWorkspaceFile, type LineDecision, type TermsVersion } from "./ledger.ts";
 
@@ -200,6 +201,6 @@ export function gpFactsQuestion(fundName: string, periodLabel: string): string {
     "2. Any write-downs or impairments affecting the fee basis, with dates;",
     "3. Any fee waiver, holiday or rebate for the period;",
     "4. Whether the fee basis and offset pool reflect all side-letter terms.",
-    "Our check verified the arithmetic on the terms and amounts entered; it cannot verify facts that were not disclosed to us.",
+    `Our check verified the arithmetic on the terms and amounts entered; ${GP_ONLY_CAVEAT} — it cannot verify facts that were not disclosed to us.`,
   ].join("\n");
 }

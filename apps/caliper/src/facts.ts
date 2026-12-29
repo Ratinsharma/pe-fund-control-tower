@@ -23,6 +23,7 @@ import {
   type PortfolioFeeType,
   type Rat,
 } from "@caliper/engine";
+import { decimalWithinPercentBounds } from "./percent.ts";
 
 export interface InvestmentRow {
   company: string;
@@ -53,8 +54,20 @@ export type InvestedTimingAnswer = "" | "DAILY" | "FIRST_DAY" | "NOT_SURE";
 export type YesNoNotSure = "" | "YES" | "NO" | "NOT_SURE";
 /** Whether entered investment costs are the whole fund's or only entered investors' share. */
 export type CostScope = "" | "FUND_TOTAL" | "ENTERED_INVESTORS" | "NOT_SURE";
+/** Same question for a credit/waiver amount: whole fund, or entered investors only. */
+export type AmountScope = CostScope;
+/** Advance billing is refused, never silently checked as arrears. */
+export type BillingTimingAnswer = "" | "IN_ARREARS" | "IN_ADVANCE" | "NOT_SURE";
 
 export interface PeriodFacts {
+  /** Optional for saved files from before this question; unanswered blocks any verdict. */
+  billingTiming?: BillingTimingAnswer;
+  /** Scope of portfolio-company income amounts; unanswered blocks an offset verdict. */
+  creditScope?: AmountScope;
+  /** Scope of the waiver amount; unanswered blocks a waiver verdict. */
+  waiverScope?: AmountScope;
+  /** Whole fund's fee-paying commitments, to scale fund-total credits/waivers. */
+  fundFeePayingCommitments?: string;
   offsetAnswer: OffsetAnswer;
   /** The user states that no portfolio-company income falls in this period. */
   noIncomeThisPeriod: boolean;
@@ -81,6 +94,10 @@ export interface PeriodFacts {
 }
 
 export const EMPTY_FACTS: PeriodFacts = {
+  billingTiming: "",
+  creditScope: "",
+  waiverScope: "",
+  fundFeePayingCommitments: "",
   offsetAnswer: "",
   noIncomeThisPeriod: false,
   costIncludesNonPaying: "",
@@ -312,9 +329,90 @@ export interface PreparedPeriod {
 
 export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): PreparedPeriod {
   const problems: Problem[] = [];
-  const add = (id: string, message: string) => problems.push({ id, message });
+  const add = (id: string, message: string) => {
+    if (!problems.some((p) => p.id === id)) problems.push({ id, message });
+  };
+
+  if (!facts.billingTiming) {
+    add(
+      "billing_timing",
+      "Not answered: is the fee billed after the period (in arrears) or before it (in advance)? Checking an advance bill as arrears calls a right bill wrong.",
+    );
+  } else if (facts.billingTiming === "NOT_SURE") {
+    add("billing_timing", "Not known: you are not sure whether the fee is billed in advance or in arrears. No verdict can be shown until this is known.");
+  } else if (facts.billingTiming === "IN_ADVANCE") {
+    add(
+      "billing_timing",
+      "Not supported: fees billed in advance are not modelled. An advance bill charges the coming period, so checking it against this period would call a right bill wrong. No verdict is shown.",
+    );
+  }
+
+  const enteredCommitmentsAll = (terms.partners ?? []).reduce(
+    (sum, partner) => addRat(sum, parseDecimal(String(partner.commitment_usd)) ?? ZERO),
+    ZERO,
+  );
+  const enteredPayingCommitments = (terms.partners ?? [])
+    .filter((p) => !p.fee_exempt && !p.is_gp)
+    .reduce((sum, partner) => addRat(sum, parseDecimal(String(partner.commitment_usd)) ?? ZERO), ZERO);
+
+  /**
+   * Scale for a credit/waiver amount, or null for entered-investors amounts.
+   * A fund-total amount must be scaled to the entered fee-paying share:
+   * the engine allocates the whole pool among entered investors, so an
+   * unscaled fund credit would all land on one small LP. Undefined = blocked.
+   */
+  const amountScale = (scope: AmountScope | undefined, id: string, what: string): Rat | null | undefined => {
+    if (!scope) {
+      add(id, `Not answered: is ${what} the whole fund's amount, or only the entered investors' share?`);
+      return undefined;
+    }
+    if (scope === "NOT_SURE") {
+      add(id, `Not known: you are not sure whether ${what} is the whole fund's amount or only the entered investors' share. No verdict can be shown until this is known.`);
+      return undefined;
+    }
+    if (scope === "ENTERED_INVESTORS") return null;
+    const fundPaying = money(facts.fundFeePayingCommitments ?? "");
+    if (!fundPaying || cmpRat(fundPaying, ZERO) <= 0) {
+      add(
+        "fund_fee_paying_commitments",
+        `Enter the whole fund's fee-paying commitments so the fund-level ${what} can be scaled to the entered investors' share.`,
+      );
+      return undefined;
+    }
+    if (cmpRat(fundPaying, enteredPayingCommitments) < 0) {
+      add(
+        "fund_fee_paying_commitments",
+        "The whole fund's fee-paying commitments cannot be less than the entered fee-paying investors' commitments.",
+      );
+      return undefined;
+    }
+    return cmpRat(enteredPayingCommitments, ZERO) > 0
+      ? divRat(enteredPayingCommitments, fundPaying)
+      : undefined;
+  };
+  const scaledAmount = (raw: string, scale: Rat | null): string => {
+    const amount = money(raw) ?? ZERO;
+    return formatCents(ratToCents(scale ? mulRat(amount, scale) : amount));
+  };
 
   if ((terms.partners ?? []).length === 0) add("investors", "No investors are entered.");
+  for (const partner of terms.partners ?? []) {
+    const discount = String(partner.fee_discount_pct ?? "0");
+    if (!decimalWithinPercentBounds(discount, 0, 100)) {
+      add(
+        `discount-${partner.partner_id}`,
+        `${partner.partner_id}: fee discount "${discount}" is outside 0%–100%. Discounts are stored as decimals (10% is 0.1, never 10). No verdict is shown.`,
+      );
+    }
+    const override = partner.fee_rate_override;
+    if (override !== null && override !== undefined && String(override).trim() !== "" &&
+        !decimalWithinPercentBounds(String(override), 0, 10)) {
+      add(
+        `rate-override-${partner.partner_id}`,
+        `${partner.partner_id}: fee rate override "${override}" is outside 0%–10% a year. Rates are stored as decimals (1.5% is 0.015). No verdict is shown.`,
+      );
+    }
+  }
   if (terms.step_down_trigger !== "NONE" && !terms.step_down_date) {
     add("step_down_date", "The agreement has a step-down, but its date is missing.");
   }
@@ -326,7 +424,7 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     const rate = parseDecimal(String(terms[key] ?? "").trim());
     if (rate === null) add(key, `${label} is missing or is not a number.`);
     else if (cmpRat(rate, ZERO) < 0 || cmpRat(rate, parseDecimal("0.1")!) > 0) {
-      add(key, `${label} is above 10% a year or below zero. Enter 2% as 0.02.`);
+      add(key, `${label} is above 10% a year or below zero. Rates are stored as decimals: 2% is 0.02, never 2. No verdict is shown.`);
     }
   }
 
@@ -361,10 +459,7 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     }
     // LP-share guard: fund-level costs entered for a small LP must never
     // silently become that LP's fee basis.
-    const enteredCommitments = (terms.partners ?? []).reduce(
-      (sum, partner) => addRat(sum, parseDecimal(String(partner.commitment_usd)) ?? ZERO),
-      ZERO,
-    );
+    const enteredCommitments = enteredCommitmentsAll;
     let fundScale: Rat | null = null;
     if (facts.investments.length > 0) {
       if (!facts.costScope) {
@@ -439,7 +534,8 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         "Not supported: Caliper only models fee waivers shared among fee-paying investors by commitment.",
       );
     } else if (isPositive(facts.waiverAmount)) {
-      feeWaiverAmount = facts.waiverAmount.trim();
+      const scale = amountScale(facts.waiverScope, "waiver_scope", "the waived amount");
+      if (scale !== undefined) feeWaiverAmount = scaledAmount(facts.waiverAmount, scale);
     }
   }
 
@@ -468,7 +564,10 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
   } else if (facts.offsetAnswer === "YES") {
     const pct = parseDecimal(String(terms.offset_percentage ?? "").trim());
     if (pct === null || cmpRat(pct, ZERO) <= 0 || cmpRat(pct, parseDecimal("1")!) > 0) {
-      add("offset_percentage", "Enter the share of that income credited to investors, from 0.01 to 1 (1 means 100%).");
+      add(
+        "offset_percentage",
+        "Share of that income credited to investors must be above 0% and at most 100%. It is stored as a decimal: 80% is 0.8, never 80.",
+      );
     } else {
       offsetPercentage = String(terms.offset_percentage).trim();
     }
@@ -481,15 +580,19 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     if (counted.length > 0 && facts.noIncomeThisPeriod) {
       add("offset_amounts", "You stated there was no portfolio-company income this period, but amounts are entered for it.");
     }
+    const creditScale =
+      counted.length > 0
+        ? amountScale(facts.creditScope, "credit_scope", "the portfolio-company income")
+        : null;
     counted.forEach((row, i) => {
       const error = companyFeeError(row);
       if (error) add(`company-fee-${i}`, `Portfolio-company income ${i + 1}: ${error}`);
-      else {
+      else if (creditScale !== undefined) {
         items.push({
           item_id: `INC-${i + 1}`,
           portfolio_company: row.company.trim(),
           fee_type: row.feeType,
-          gross_amount: row.amount,
+          gross_amount: scaledAmount(row.amount, creditScale),
         });
       }
     });
@@ -503,6 +606,9 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
   return {
     terms: {
       ...terms,
+      // Only an explicit arrears answer may calculate; anything else is
+      // passed as IN_ADVANCE so the engine refuses even if problems are ignored.
+      billing_timing: facts.billingTiming === "IN_ARREARS" ? "IN_ARREARS" : "IN_ADVANCE",
       offset_percentage: offsetPercentage,
       fee_waiver_amount: feeWaiverAmount,
       portfolio_fee_items: items,

@@ -3,8 +3,7 @@
  * column mappings. Never included in the signed fund record.
  */
 
-export type ThemeId = "ledger" | "graphite" | "paper" | "forest" | "midnight" | "high-contrast";
-export type LayoutMode = "side" | "top" | "focus";
+export type ThemeId = "ledger" | "high-contrast";
 export type RowHeight = 32 | 40 | 48;
 
 export interface SavedColumnMap {
@@ -15,16 +14,17 @@ export interface SavedColumnMap {
 
 export interface LocalSettings {
   theme: ThemeId;
-  layout: LayoutMode;
   rowHeight: RowHeight;
   adminColumnMaps: SavedColumnMap[];
+  /** Typed name for confirmations/decisions. Settings only — never fund data. */
+  actorName: string;
 }
 
 export const DEFAULT_SETTINGS: LocalSettings = {
   theme: "ledger",
-  layout: "side",
   rowHeight: 40,
   adminColumnMaps: [],
+  actorName: "",
 };
 
 const STORAGE_KEY = "caliper_local_settings_v1";
@@ -35,11 +35,13 @@ export function loadLocalSettings(): LocalSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<LocalSettings>;
+    // Removed themes/layouts in stored settings fall back to ledger/side.
+    const themes: ThemeId[] = ["ledger", "high-contrast"];
     return {
-      theme: parsed.theme ?? "ledger",
-      layout: parsed.layout ?? "side",
+      theme: themes.includes(parsed.theme as ThemeId) ? (parsed.theme as ThemeId) : "ledger",
       rowHeight: parsed.rowHeight === 32 || parsed.rowHeight === 48 ? parsed.rowHeight : 40,
       adminColumnMaps: Array.isArray(parsed.adminColumnMaps) ? parsed.adminColumnMaps : [],
+      actorName: typeof parsed.actorName === "string" ? parsed.actorName.slice(0, 120) : "",
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -57,15 +59,5 @@ export function saveLocalSettings(settings: LocalSettings): void {
 
 export const THEME_LABELS: Record<ThemeId, string> = {
   ledger: "Ledger",
-  graphite: "Graphite",
-  paper: "Paper",
-  forest: "Forest",
-  midnight: "Midnight",
   "high-contrast": "High contrast",
-};
-
-export const LAYOUT_LABELS: Record<LayoutMode, string> = {
-  side: "Side menu",
-  top: "Top menu",
-  focus: "Focus",
 };

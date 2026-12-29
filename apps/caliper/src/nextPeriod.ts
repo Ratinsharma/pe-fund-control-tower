@@ -106,6 +106,7 @@ export function buildNextPeriod(
       waiverDocument: "",
       waiverPage: "",
       waiverSharedByCommitment: "",
+      waiverScope: "",
       lateInvestorAnswer: "",
       agreementChanged: "",
       // Keep offsetAnswer, investedTiming, costIncludesNonPaying, investments, companyFees.

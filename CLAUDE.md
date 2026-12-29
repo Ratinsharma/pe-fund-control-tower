@@ -2,31 +2,26 @@
 
 ## Repository Overview
 
-`pe-fund-control-tower` (**Caliper**, `v0.6.0`) checks private fund management fees and offsets against the fund's own terms. It is MIT-licensed, runs on one person's computer and has four views: Overview, Notice Intake, Exception Triage, and Funds & Audit Ledger.
+`pe-fund-control-tower` (**Caliper**) checks private fund management fees and offsets against the fund's own terms. The product is the browser app in `apps/caliper` with its engine in `packages/engine`. Identity and claim limits: `docs/identity-and-claims.md` — never quote a claim stronger than stated there.
 
-**Recorded fee errors: 0.** The 28 hand-worked cases in `tests/test_known_defects.py` pass. Do not change an expected amount in that file to match the engine. Work a new case out by hand and show the working in the test.
+The Python tree under `src/pe_control_tower/` is **not an app**: it is the Python fee engine (`core/fee_verifier.py` + money/manifest/rule-interpreter/capital helper + schemas) plus hand-worked truth-set/tie-out fixtures, kept only as a cross-check guard for the TypeScript engine. The old Python web app, agents, forecast, waterfall, MCP server, benchmark, pilot and team/docker extras were deleted (step-3 cut) — do not re-add them without a decision recorded in the claims doc.
+
+**NAV fee basis is `NOT_EVALUATED`.** The NAV verdict path (engine `navBasis`, tie-out NAV fields, Python mirror) was removed until the core is right. A NAV-basis fund must get no number and no verdict, in the fee engine and in tie-out alike.
+
+**Cause finding has one source.** `packages/engine/src/ruleTest.ts` (`runRuleTest`), built on `causes.ts` candidate patches — the same patches the bill verifier names causes from. The old `diagnostics.ts` cause finder was deleted so the two cannot disagree. Several exact fits are ambiguity: all named, none crowned.
 
 ## Non-Negotiable Engineering Rules
 
-1. **Zero `float` in `src/pe_control_tower/core/`**: Every monetary, rate, day-count, fractional bow-factor (`decimal_pow`), Shapley, term-inference, and XIRR calculation uses `decimal.Decimal`. Verified by `tests/test_no_float_and_security.py::test_zero_float_in_core_ast`.
-2. **Zero `eval()` / `exec()`**: Custom rules use `core/rule_interpreter.py` (`MAX_DEPTH=12`, closed `CustomRuleOp` enum, mandatory `RuleBoundaryTest`s) or parameterized presets in `core/lpa_templates.py`.
-3. **Zero LLM Digits & Strict Epistemic Honesty**:
-   - `agents/copilot.py` renders only `{{FACT:...}}` placeholders via deterministic Python.
-   - `agents/lpa_extractor.py` verifies both `substring_verified` and `value_in_quote_verified`, and emits advisory warnings (never claimed as an unbreakable firewall).
-   - Never use `"all clear"` or `"catch your administrator"` wording; always surface `NOT_EVALUATED` and `AMBIGUOUS_MATCH` explicitly.
-4. **Fail-Closed Controls & Security**:
-   - `mcp_server.py` confines all file access to `Settings.workspace_sandbox_dir` (`resolve_sandboxed_path`), rejecting `..` traversal and external paths.
-   - `core/pecheck_store.py` (`PRAGMA user_version = 3`) stores monetary columns as `TEXT` and requires two different typed names on `exception_signoffs`. There is no login, so never call this two-person approval.
-   - `tests/test_no_outside_connections.py` fails if the app connects to another computer. Do not replace it with a fixed value in the interface.
-   - `web/static/app.js` uses zero `innerHTML`; `web/app.py` enforces strict `Content-Security-Policy` + `X-Content-Type-Options: nosniff`.
-5. **Test Isolation**: All `pytest` tests must use `tmp_path` and `app.dependency_overrides[get_settings]`.
+1. **Zero `float` in `src/pe_control_tower/core/`**: monetary/rate/day-count maths uses `decimal.Decimal`. Verified by `tests/test_no_float_and_security.py::test_zero_float_in_core_ast`. The TS engine likewise uses exact rationals (`packages/engine/src/rational.ts`).
+2. **Zero `eval()` / `exec()`**: custom rules use `core/rule_interpreter.py` (`MAX_DEPTH=12`, closed `CustomRuleOp` enum) in Python; the browser engine reports custom rules as not modelled.
+3. **Epistemic honesty**: never use "all clear" or "catch your administrator" wording; always surface `NOT_EVALUATED` / `NOT_MODELLED` and ambiguous causes explicitly. A tie is "arithmetic matches entered terms — GP-only facts not verified", never proof the fee was right.
+4. **Hand-worked expectations only**: do not change an expected amount in `tests/test_known_defects.py` or the truth set to match the engine. Work a new case out by hand and show the working in the test.
+5. **No network in the browser app**: `connect-src 'none'`, enforced by `apps/caliper/test/csp.test.ts`.
 
 ## Key Commands
 
-- `pytest -v` — Run the full test suite. The 28 recorded fee defects are fixed and must stay passing.
-- `pe-fee-check benchmark --funds 1000` — Plants errors using the solver's own patterns, so a 100% result is not evidence of accuracy.
-- `pe-fee-check demo-sec` — Run three invented examples based on SEC cases.
-- `pe-fee-check forecast --case TZP_2025 --cash 15000000` — Lifetime fees & Takahashi–Alexander Next-4Q liquidity forecast.
-- `pe-close eval` — Run the 22-case scorecard. It mostly tests the older demo calculation, not `core/fee_verifier.py`.
-- `pe-close serve` — Start Caliper workbench at `http://127.0.0.1:8000`.
-- `pe-mcp` — Start workspace-sandboxed 7-tool MCP server (`skills/caliper-pe-verifier/SKILL.md`).
+- `bun test packages/engine` — TS engine tests (from repo root).
+- `cd apps/caliper && bun run test && bun run typecheck && bun run build` — app tests/type-check/build.
+- `pytest -v` — Python guard tests (truth set, tie-out, known defects, proven causes).
+- `python packages/engine/crosscheck/run_crosscheck.py --cases 5000` — Python vs TS fee cross-check.
+- `python packages/engine/crosscheck/run_notice_crosscheck.py --cases 2000` — Python vs TS bill-check cross-check.

@@ -4,6 +4,8 @@
  */
 
 import { formatCents, parseDecimal, ratToCents, type NoticeVerificationItem } from "@caliper/engine";
+import { GP_ONLY_CAVEAT } from "./caveat.ts";
+import type { NotCheckedNoticeLine } from "./ledger.ts";
 
 export type FeeSortField = "partnerId" | "reported" | "expected" | "variance" | "status";
 export type SortDir = "asc" | "desc";
@@ -141,9 +143,17 @@ export function selectFees(
   };
 }
 
-/** Prevents spreadsheet formula injection by prefixing cells starting with =, +, -, or @. */
+/**
+ * Prevents spreadsheet formula injection (CWE-1236) by prefixing dangerous
+ * cells with a quote. Excel/Sheets strip leading whitespace (including tab,
+ * CR and NBSP) before evaluating, so the trigger check runs on the stripped
+ * value and also covers `|`. A plain signed number is not a formula and is
+ * left numeric, so exported amounts stay numbers.
+ */
 export function safeCsvCell(value: string): string {
-  const needsPrefix = /^[=+\-@]/.test(value);
+  const stripped = value.replace(/^[\s\u00a0\ufeff]+/, "");
+  const plainNumber = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(stripped);
+  const needsPrefix = !plainNumber && (/^[=+\-@|]/.test(stripped) || /^[\t\r]/.test(value));
   const safe = needsPrefix ? `'${value}` : value;
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
@@ -151,8 +161,11 @@ export function safeCsvCell(value: string): string {
   return safe;
 }
 
-export function exportFeesCsv(rows: readonly NoticeVerificationItem[]): string {
-  const header = ["Investor", "Category", "Billed", "Expected", "Difference", "Status", "Cause"];
+export function exportFeesCsv(
+  rows: readonly NoticeVerificationItem[],
+  notChecked: readonly NotCheckedNoticeLine[] = [],
+): string {
+  const header = ["Investor", "Category", "Billed", "Expected", "Difference", "Status", "Cause", "Caveat"];
   const lines = [header.join(",")];
   for (const r of rows) {
     lines.push(
@@ -164,6 +177,23 @@ export function exportFeesCsv(rows: readonly NoticeVerificationItem[]): string {
         safeCsvCell(r.variance ?? ""),
         safeCsvCell(r.coverageStatus),
         safeCsvCell(r.plainCause ?? r.explanation),
+        safeCsvCell(GP_ONLY_CAVEAT),
+      ].join(","),
+    );
+  }
+  // Part of the notice that was not modelled (expenses etc.) is exported
+  // too, marked present-not-checked — never silently dropped.
+  for (const l of notChecked) {
+    lines.push(
+      [
+        "",
+        safeCsvCell(l.type),
+        safeCsvCell(l.amount),
+        "",
+        "",
+        "PRESENT_NOT_CHECKED",
+        safeCsvCell(`${l.description} (notice row ${l.row}) — present on the notice, not checked, not in the checked total`),
+        safeCsvCell(GP_ONLY_CAVEAT),
       ].join(","),
     );
   }

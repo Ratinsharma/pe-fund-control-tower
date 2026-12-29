@@ -22,6 +22,8 @@ const Q3_2026_INVESTED: FeeTermSheetInput = {
 
 const BASE_FACTS: PeriodFacts = {
   ...EMPTY_FACTS,
+  billingTiming: "IN_ARREARS",
+  waiverScope: "ENTERED_INVESTORS",
   offsetAnswer: "NO",
   investedTiming: "DAILY",
   waiverAnswer: "NO",

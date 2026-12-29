@@ -7,7 +7,18 @@
  * a list of records, each a type, a length and data ([MS-XLS]).
  */
 
-import { cellRef, fail, isDateFormat, MAX_ROWS, plainNumber, serialToIso, type SheetText } from "./sheet.ts";
+import {
+  cellRef,
+  fail,
+  importFileSizeError,
+  isDateFormat,
+  MAX_ROWS,
+  MAX_SHARED_STRINGS,
+  MAX_TOTAL_CELLS,
+  plainNumber,
+  serialToIso,
+  type SheetText,
+} from "./sheet.ts";
 
 const END_OF_CHAIN = 0xfffffffe;
 const FREE = 0xffffffff;
@@ -183,6 +194,8 @@ const ERRORS: Record<number, string> = {
 };
 
 export function readXls(buffer: ArrayBuffer, wanted?: string): SheetText {
+  const tooLarge = importFileSizeError(buffer.byteLength);
+  if (tooLarge) fail(tooLarge);
   const streams = openCompound(buffer);
   if (streams.has("encryptedpackage")) fail("The workbook has a password. Save a copy without one.");
   const open = streams.get("workbook");
@@ -225,6 +238,7 @@ export function readXls(buffer: ArrayBuffer, wanted?: string): SheetText {
     const reader = new TextReader(textBlocks);
     reader.skip(4);
     const count = reader.number(4);
+    if (count > MAX_SHARED_STRINGS) fail("The workbook has too many text values to read safely.");
     for (let i = 0; i < count; i += 1) shared.push(reader.text(2));
   }
 
@@ -232,10 +246,14 @@ export function readXls(buffer: ArrayBuffer, wanted?: string): SheetText {
   if (!chosen) return fail("The workbook has no sheets.");
 
   const rows: string[][] = [];
+  let totalCells = 0;
   const put = (row: number, col: number, value: string) => {
     if (row >= MAX_ROWS) fail("The sheet has too many rows.");
     while (rows.length <= row) rows.push([]);
     const cells = rows[row]!;
+    // Count materialised cells (padding included) before allocating them.
+    totalCells += Math.max(1, col + 1 - cells.length);
+    if (totalCells > MAX_TOTAL_CELLS) fail("The sheet has too many cells to read safely.");
     while (cells.length < col) cells.push("");
     cells[col] = value.replace(/\s+/g, " ").trim();
   };

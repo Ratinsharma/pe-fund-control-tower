@@ -137,8 +137,13 @@ class PartnerFeeOverride(BaseModel):
             raise ValueError("commitment_usd must be non-negative")
         if not (Decimal("0") <= self.fee_discount_pct <= Decimal("1")):
             raise ValueError("fee_discount_pct must be between 0 and 1")
-        if self.fee_rate_override is not None and not (Decimal("0") <= self.fee_rate_override <= Decimal("1")):
-            raise ValueError("fee_rate_override must be between 0 and 1")
+        if self.fee_rate_override is not None and not (
+            Decimal("0") <= self.fee_rate_override <= Decimal("0.1")
+        ):
+            raise ValueError(
+                "fee_rate_override must be between 0 and 0.1 (at most 10%/yr; "
+                "rates are decimals, 1.5% is 0.015)"
+            )
         if self.prior_offset_carryforward < Decimal("0"):
             raise ValueError("prior_offset_carryforward must be non-negative")
         return self
@@ -286,10 +291,13 @@ class FeeTermSheet(BaseModel):
             raise ValueError("period_label must be non-empty")
         if self.period_end < self.period_start:
             raise ValueError("period_end must be >= period_start")
-        if not (Decimal("0") <= self.annual_fee_rate_pre <= Decimal("1")) or not (
-            Decimal("0") <= self.annual_fee_rate_post <= Decimal("1")
+        if not (Decimal("0") <= self.annual_fee_rate_pre <= Decimal("0.1")) or not (
+            Decimal("0") <= self.annual_fee_rate_post <= Decimal("0.1")
         ):
-            raise ValueError("Annual fee rates must be between 0 and 1")
+            raise ValueError(
+                "Annual fee rates must be between 0 and 0.1 (at most 10%/yr; "
+                "rates are decimals, 2% is 0.02, never 2)"
+            )
         if not (Decimal("0") <= self.offset_percentage <= Decimal("1")):
             raise ValueError("offset_percentage must be between 0 and 1")
         if self.fee_waiver_amount < Decimal("0"):

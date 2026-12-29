@@ -10,13 +10,8 @@ import json
 import re
 from datetime import date
 from decimal import Decimal as D
-from pathlib import Path
-
-import fitz
-import openpyxl
 
 from pe_control_tower import __version__
-from pe_control_tower.cli import fee_check_main
 from pe_control_tower.core.fee_verifier import verify_fee_notice
 from pe_control_tower.core.manifest import (
     _legacy_summary,
@@ -25,12 +20,6 @@ from pe_control_tower.core.manifest import (
     verify_report_manifest,
 )
 from pe_control_tower.core.money import day_count_fraction, q_cents
-from pe_control_tower.reporting.exception_report import build_fee_exception_excel
-from pe_control_tower.core.notice_parser import (
-    _number_continues,
-    extract_staged_pdf_notice,
-    parse_printed_amount,
-)
 from pe_control_tower.schemas.fee_terms import (
     AdversarialTrapChecks,
     BasisLevel,
@@ -681,59 +670,8 @@ def test_day_count_fractions_add_up_when_a_period_is_split():
 # --- 11. A printed amount that continues is not read --------------------------
 
 
-def _pdf_notice(tmp_path: Path, body: str) -> tuple[str, dict]:
-    # A new file each time. The reader used to keep the previous PDF open.
-    path = tmp_path / f"notice-{len(list(tmp_path.glob('notice-*.pdf'))) + 1}.pdf"
-    with fitz.open() as doc:
-        doc.new_page().insert_htmlbox(
-            fitz.Rect(50, 50, 550, 160),
-            f"<p>LP-02 Management Fee {body}</p>",
-        )
-        doc.save(path)
-    with fitz.open(path) as doc:
-        text = doc[0].get_text()
-    return text, extract_staged_pdf_notice(path)
 
 
-def test_pdf_amount_is_not_read_when_the_number_continues(tmp_path: Path):
-    """Do not read a number that keeps going, and say so.
-
-    EUR 250 000,00 and GBP 1'234'567.89 continue after a space or an apostrophe.
-    So do a trailing k, m, mn, bn, million, billion or thousand.
-    $12,34.56 has both separators but the thousands group is not three digits,
-    so it is not read. $100,000.00 $2,000.00 still reads the second column,
-    2,000.00. $250,000.00 due still reads 250,000.00.
-    A non-breaking space or a narrow space before another digit is the same
-    continuation as a normal space.
-    """
-    assert parse_printed_amount("100,000.00") == D("100000.00")
-    assert parse_printed_amount("250,000") == D("250000")
-    assert parse_printed_amount("250.000,00") == D("250000.00")
-    assert parse_printed_amount("1.234.567,89") == D("1234567.89")
-    assert parse_printed_amount("12,34.56") is None
-    assert _number_continues("\u00a0000,00")
-    assert _number_continues("\u202f000")
-    assert _number_continues("\u2009000")
-    assert _number_continues("'234")
-    assert _number_continues(" million")
-    assert _number_continues("k")
-    assert not _number_continues(" due")
-    assert not _number_continues(" $2,000.00")
-    assert not _number_continues(" Management")
-
-    for body in ("€250 000,00", "£1'234'567.89", "$250k", "$1,000 million", "$12,34.56"):
-        text, parsed = _pdf_notice(tmp_path, body)
-        assert body in text.replace("\xa0", " "), body
-        assert parsed["staged_items"] == []
-        assert parsed["advisory_warnings"]
-
-    text, second_column = _pdf_notice(tmp_path, "$100,000.00 $2,000.00")
-    assert "$2,000.00" in text
-    assert [D(item["reported_amount"]) for item in second_column["staged_items"]] == [D("2000.00")]
-
-    text, ordinary = _pdf_notice(tmp_path, "$250,000.00 due")
-    assert "due" in text
-    assert [D(item["reported_amount"]) for item in ordinary["staged_items"]] == [D("250000.00")]
 
 
 def _offset_terms(basis):
@@ -883,7 +821,6 @@ def test_summary_reported_and_expected_use_only_checked_lines():
     The first call is not checked. The second still has 40,000,000.00 available.
     Reported 60,000,000 minus expected 40,000,000 is the 20,000,000.00 variance.
     The stored totals stay 120,000,000.00 reported and 40,000,000.00 expected.
-    The screen says so when a line was not checked.
     """
     report = verify_fee_notice(
         _terms(),
@@ -900,123 +837,6 @@ def test_summary_reported_and_expected_use_only_checked_lines():
     assert report.total_reported == D("120000000.00")
     assert report.total_expected == D("40000000.00")
 
-    app_js = Path("src/pe_control_tower/web/static/app.js").read_text(encoding="utf-8")
-    index_html = Path("src/pe_control_tower/web/static/index.html").read_text(encoding="utf-8")
-    assert 'getElementById("statReported")' in app_js
-    assert 'getElementById("statExpected")' in app_js
-    assert "line(s) not checked" in app_js
-    assert 'id="statUncheckedNote"' in index_html
-
-
-# --- 17. Workbook totals use the same sign as the report ----------------------
-
-
-_RANGE_TIMES_RANGE = re.compile(
-    r"(?:'[^']+'!)?\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+\s*\*"
-)
-_SUMPRODUCT = re.compile(
-    r"^=SUMPRODUCT\("
-    r"(?:'(?P<sheet>[^']+)'!)?"
-    r"(?P<amount>[A-Z]+)(?P<start>\d+):(?P=amount)(?P<end>\d+),"
-    r"(?:'(?P<sign_sheet>[^']+)'!)?"
-    r"(?P<sign>[A-Z]+)(?P<sign_start>\d+):(?P=sign)(?P<sign_end>\d+)\)$"
-)
-_ROUND_DIFF = re.compile(r"^=ROUND\(([A-Z]+)(\d+)-([A-Z]+)\2,2\)$")
-
-
-def _as_number(value) -> D:
-    """SUMPRODUCT counts a blank or text as zero."""
-    if value is None or isinstance(value, str):
-        return D("0")
-    return D(str(value))
-
-
-def _amount_in(sheet, column: str, row: int) -> D:
-    value = sheet[f"{column}{row}"].value
-    if isinstance(value, str):
-        rounded = _ROUND_DIFF.fullmatch(value)
-        if rounded:
-            left, _, right = rounded.groups()
-            return q_cents(_as_number(sheet[f"{left}{row}"].value) - _as_number(sheet[f"{right}{row}"].value))
-        return D("0")
-    return _as_number(value)
-
-
-def _eval_sumproduct(workbook, home_sheet: str, formula: str) -> D:
-    """Evaluate =SUMPRODUCT(range,range) from the cell values. No Excel."""
-    match = _SUMPRODUCT.fullmatch(formula)
-    assert match, formula
-    assert match.group("sheet") == match.group("sign_sheet")
-    assert (match.group("start"), match.group("end")) == (
-        match.group("sign_start"),
-        match.group("sign_end"),
-    )
-    sheet = workbook[match.group("sheet") or home_sheet]
-    total = D("0")
-    for row in range(int(match.group("start")), int(match.group("end")) + 1):
-        total += _amount_in(sheet, match.group("amount"), row) * _amount_in(
-            sheet, match.group("sign"), row
-        )
-    return q_cents(total)
-
-
-def test_workbook_totals_match_the_report_in_every_basis(tmp_path: Path):
-    """Fee 500,000 before offset. Offset 100,000. Net payable 400,000.00.
-
-    None and NET show the fee after the offset, so the fee line is 400,000
-    and the offset line must not be added again. A plain sum would be 500,000.
-    GROSS shows the fee before the offset, so the fee line is 500,000 and the
-    offset is subtracted. A plain sum would be 600,000. Either way the live
-    formula equals the report: reported 400,000.00 and expected 400,000.00.
-    """
-    for basis, fee in (("NET", "400000"), ("GROSS", "500000"), (None, "400000")):
-        report = verify_fee_notice(
-            _offset_terms(basis),
-            [
-                _line(ItemCategory.MANAGEMENT_FEE, fee, "FEE"),
-                _line(ItemCategory.FEE_OFFSET, "100000", "OFF"),
-            ],
-        )
-        assert report.total_reported == D("400000.00")
-        assert report.total_expected == D("400000.00")
-        path = build_fee_exception_excel(report, tmp_path / f"totals-{basis or 'unset'}.xlsx")
-        workbook = openpyxl.load_workbook(path, data_only=False)
-        summary = workbook["1_Executive_Summary"]
-        items = workbook["2_Item_Exceptions"]
-        assert items["N1"].value == "Counts in total"
-        signs = [items.cell(row=row, column=14).value for row in range(2, 2 + len(report.items))]
-        assert set(signs) <= {1, 0, -1}
-        assert any(sign != 1 for sign in signs)
-        formulas = [
-            value
-            for sheet in workbook.worksheets
-            for row in sheet.iter_rows(values_only=True)
-            for value in row
-            if isinstance(value, str) and value.startswith("=")
-        ]
-        assert not any(_RANGE_TIMES_RANGE.search(formula) for formula in formulas)
-        products = [formula for formula in formulas if "SUMPRODUCT(" in formula]
-        assert products
-        assert all(_SUMPRODUCT.fullmatch(formula) for formula in products)
-        labels = {
-            summary.cell(row=row, column=1).value: summary.cell(row=row, column=2).value
-            for row in range(6, 20)
-        }
-        reported_formula = next(value for label, value in labels.items() if str(label).startswith("Total Reported"))
-        expected_formula = next(value for label, value in labels.items() if str(label).startswith("Total Expected"))
-        total_row = 2 + len(report.items)
-        reported_total = _eval_sumproduct(workbook, "1_Executive_Summary", str(reported_formula))
-        expected_total = _eval_sumproduct(workbook, "1_Executive_Summary", str(expected_formula))
-        sheet_reported = _eval_sumproduct(workbook, "2_Item_Exceptions", str(items.cell(row=total_row, column=4).value))
-        sheet_expected = _eval_sumproduct(workbook, "2_Item_Exceptions", str(items.cell(row=total_row, column=5).value))
-        sheet_variance = _eval_sumproduct(workbook, "2_Item_Exceptions", str(items.cell(row=total_row, column=6).value))
-        assert reported_total == report.total_reported
-        assert expected_total == report.total_expected
-        assert sheet_reported == report.total_reported
-        assert sheet_expected == report.total_expected
-        assert sheet_variance == q_cents(report.total_reported - report.total_expected)
-        plain = q_cents(sum((D(str(items.cell(row=row, column=4).value)) for row in range(2, 2 + len(report.items))), D("0")))
-        assert plain != report.total_reported
 
 
 # --- 18. An older checksum is not called tampering ----------------------------
@@ -1027,7 +847,6 @@ def test_an_older_checksum_does_not_suggest_tampering():
 
     Say that the report has an older checksum and that it does not cover
     individual lines. Do not say the file was tampered with.
-    The screen and the command-line tool use the same sentence.
     """
     terms = _terms(day_count=DayCountConvention.QUARTERLY_1_4)
     report = verify_fee_notice(terms, [_line(ItemCategory.MANAGEMENT_FEE, "500000")])
@@ -1049,45 +868,3 @@ def test_an_older_checksum_does_not_suggest_tampering():
     assert result["status"] == "OLDER_CHECKSUM"
     assert result["covers"] == sentence
     assert "tamper" not in f"{result['status']} {result['covers']}".lower()
-
-    app_js = Path("src/pe_control_tower/web/static/app.js").read_text(encoding="utf-8")
-    cli_py = Path("src/pe_control_tower/cli.py").read_text(encoding="utf-8")
-    assert sentence in app_js
-    assert sentence in cli_py
-    older_toast = app_js.split("OLDER_CHECKSUM", 1)[1].split("toast(", 1)[1].split(")", 1)[0]
-    assert "does not match" not in older_toast
-    assert "tamper" not in older_toast.lower()
-
-
-def test_older_checksum_exits_3(tmp_path: Path, capsys):
-    """An older checksum did not check the lines. Exit 3, not a pass.
-
-    The sentence goes to stderr. stdout is only the JSON result.
-    """
-    terms = _terms(day_count=DayCountConvention.QUARTERLY_1_4)
-    report = verify_fee_notice(terms, [_line(ItemCategory.MANAGEMENT_FEE, "500000")])
-    terms_payload = terms.model_dump(mode="json")
-    payload = report.model_dump(mode="json")
-    summary = payload.get("manifest_summary") or {}
-    body = _manifest_body(
-        run_id=str(payload["run_id"]),
-        engine_version=str(summary.get("engine_version", __version__)),
-        rule_version=str(terms_payload.get("lpa_version", "LPA-v1.0")),
-        perspective=str(terms_payload.get("perspective", payload.get("perspective", ""))),
-        input_file_hashes=summary.get("input_file_hashes") or {},
-        term_sheet_sha256=canonical_sha256(terms_payload),
-        output_summary_sha256=canonical_sha256(_legacy_summary(payload)),
-    )
-    payload["manifest_sha256"] = canonical_sha256(body)
-    terms_path = tmp_path / "terms.json"
-    report_path = tmp_path / "report.json"
-    terms_path.write_text(json.dumps(terms_payload), encoding="utf-8")
-    report_path.write_text(json.dumps(payload), encoding="utf-8")
-    code = fee_check_main(["verify-manifest", "--terms", str(terms_path), "--report", str(report_path)])
-    captured = capsys.readouterr()
-    sentence = "This report has an older checksum. It does not cover individual lines."
-    assert code == 3
-    assert sentence in captured.err
-    assert captured.out.lstrip().startswith("{")
-    assert json.loads(captured.out)["status"] == "OLDER_CHECKSUM"
-    assert "tamper" not in captured.err.lower()

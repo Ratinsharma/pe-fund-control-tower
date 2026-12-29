@@ -1,23 +1,6 @@
 export * from "./types.ts";
 export { computePeriodFees, computePeriodFeesForComparison, detectNotModelled } from "./feeEngine.ts";
 export {
-  backsolveRoundDiscount,
-  computeDailyFeeSeries,
-  computeQuarterBridge,
-  evaluateOpenQuestionReadings,
-  findCausePair,
-  testRuleHypotheses,
-  type BridgeStep,
-  type CausePairResult,
-  type DailyFeePoint,
-  type DiscountBacksolveResult,
-  type OpenQuestionRangeResult,
-  type QuarterBridgeResult,
-  type ReadingEvaluation,
-  type ReadingInput,
-  type RuleTestResult,
-} from "./diagnostics.ts";
-export {
   verifyFeeNotice,
   type BlockingFlag,
   type CoverageStatus,
@@ -65,11 +48,6 @@ export {
   type Rat,
 } from "./rational.ts";
 export { CAUSE_NOT_IDENTIFIED, causeLabel, describeCauses } from "./causes.ts";
-export {
-  computeNavBasis, NAV_SPLIT_VERDICT,
-  type NavBasisInput, type NavBasisResult, type NavDefinition,
-  type NavFeeTiming, type NavInclusion, type NavScope, type NavVariant, type NavVintage,
-} from "./navBasis.ts";
 export {
   runRuleTest,
   type RuleLanding,

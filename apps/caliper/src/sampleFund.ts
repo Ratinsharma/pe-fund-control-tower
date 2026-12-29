@@ -45,6 +45,7 @@ export const SAMPLE_TERMS: FeeTermSheetInput = {
 
 export const SAMPLE_FACTS: PeriodFacts = {
   ...EMPTY_FACTS,
+  billingTiming: "IN_ARREARS",
   offsetAnswer: "NO",
   investedTiming: "DAILY",
   waiverAnswer: "NO",

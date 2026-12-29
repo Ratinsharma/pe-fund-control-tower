@@ -1,7 +1,10 @@
 /**
  * Zero-dependency PDF 1.4 writer for investor statements and standalone audit packets.
  * Uses built-in Helvetica Type1 font (no embedded font bloat, no network calls).
+ * Every page footer carries the GP-only caveat, whatever the body says.
  */
+
+import { GP_ONLY_CAVEAT } from "./caveat.ts";
 
 function escapePdfText(text: string): string {
   // Strip non-printable ASCII and escape PDF string literals.
@@ -62,7 +65,7 @@ export function buildPdfDocument(title: string, bodyText: string, draft = false)
       cmds.push("(" + escapePdfText(ln) + ") Tj T*");
     }
     cmds.push("ET");
-    cmds.push(`BT /F1 8 Tf 50 32 Td (Page ${pIdx + 1} of ${pages.length} - Names were typed, not proven.) Tj ET`);
+    cmds.push(`BT /F1 8 Tf 50 32 Td (Page ${pIdx + 1} of ${pages.length} - ${GP_ONLY_CAVEAT}. Names were typed, not proven.) Tj ET`);
     const stream = cmds.join("\n");
     const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
     const pageId = addObj(

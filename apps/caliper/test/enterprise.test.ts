@@ -27,8 +27,9 @@ describe("Enterprise Step 1: balance line & row model", () => {
     expect(none.totals.hiddenCount).toBe(1);
 
     expect(safeCsvCell("=SUM(A1)")).toBe("'=SUM(A1)");
-    expect(safeCsvCell("+100")).toBe("'+100");
-    expect(safeCsvCell("-100")).toBe("'-100");
+    // Plain signed numbers are not formulas and stay numeric (see security.test.ts).
+    expect(safeCsvCell("+100")).toBe("+100");
+    expect(safeCsvCell("-100")).toBe("-100");
     expect(safeCsvCell("@cmd")).toBe("'@cmd");
     expect(exportFeesCsv(report.items)).toContain("LP-02");
   });

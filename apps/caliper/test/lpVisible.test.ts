@@ -40,6 +40,7 @@ const FUND_COST: InvestmentRow = {
 
 const facts = (patch: Partial<PeriodFacts>): PeriodFacts => ({
   ...EMPTY_FACTS,
+  billingTiming: "IN_ARREARS",
   offsetAnswer: "NO",
   investedTiming: "DAILY",
   waiverAnswer: "NO",
@@ -114,6 +115,7 @@ describe("split verdict: arithmetic match is not a clean bill", () => {
     const p = preparePeriod(terms, {
       ...facts({ investments: [] }),
       offsetAnswer: "YES",
+      creditScope: "ENTERED_INVESTORS",
       companyFees: [
         {
           creditDate: "2027-02-01",

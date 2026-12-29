@@ -54,7 +54,7 @@ means Caliper refuses or reports `NOT_MODELLED` rather than guessing.
 
 | Fee feature | Class | Notes |
 |---|---|---|
-| Rate on aggregate commitments | Exact | Including commitment-period fees billed in advance. |
+| Rate on aggregate commitments | Exact | Fees billed in arrears only. Billing timing is asked explicitly; billing in advance (or not sure) is refused — not modelled, never checked as arrears — in the browser tie-out and period checks, and reports `NOT_MODELLED` in the browser engine. (The Python truth-set runner computes TCW's advance-billed filings with a warning; that is test evidence, not a browser verdict.) Fund-level credits/waivers are scaled to the entered investors' share; blank tie-out offset/waiver is not disclosed, never zero, and gives no verdict. |
 | Rate on invested capital / aggregate cost basis | Exact | Cost net of sales and write-downs entered by the user; post-step-down basis. |
 | Step-down (committed → invested, rate change mid-period) | Exact | Including mid-quarter step-down, split by days. |
 | Fee offsets (portfolio-company income) | Exact, if disclosed | Offset pool and percentage entered by the user, including deferred-interest components when disclosed. Undisclosed income is a GP-only fact (see below). |
@@ -62,7 +62,7 @@ means Caliper refuses or reports `NOT_MODELLED` rather than guessing.
 | Excused investments | Exact, if disclosed | Excused deal removed from that investor's basis. |
 | Equalization / subsequent-close interest | Partial | ILPA subsequent-close interest lines are imported; full equalization recalculation is not claimed. |
 | Average gross assets (two quarter-ends) | Near-tie only | "Adjusted" components are not fully separable in public filings. Residual is quantified, not exact. |
-| NAV basis (point, average two quarter-ends, lesser/greater-of commitments) | Modelled, near-tie verdicts | Evidence gate passed 6/10 public agreements (28 Dec 2026). Definition checklist required — unknown definition/scope/vintage = no verdict. Post-fee circularity solved exactly. Valuation never verified; intra-quarter flows/issuance not reproducible from snapshots. Daily-average NAV not modelled. |
+| NAV basis (point, average, lesser/greater-of commitments) | Not modelled — `NOT_EVALUATED` | NAV verdict path removed in the step-3 cut until the core is right. NAV is GP-valued and definition-dependent; point/average snapshots cannot reproduce flow-adjusted fees, and valuation is never verified here. No NAV number or verdict is shown. |
 | Carried interest / waterfall | Not modelled | No carry calculation is offered or implied. |
 | Partnership expenses | Not modelled | Expense lines are not checked; an ILPA notice containing them is refused whole rather than partially checked. |
 | Sister-fund / multi-fund offset allocation | Not modelled | Offsets shared across funds cannot be verified from one fund's inputs. |
@@ -89,7 +89,7 @@ hand-worked expected figure.
 
 | Claim | Evidence | Limit |
 |---|---|---|
-| Exact where inputs are disclosed | TCW Direct Lending LLC: **23/23 cases tie within filing rounding**, including 17 post-step-down quarters at 0.75%/yr on aggregate cost basis and one quarter net of a disclosed offset. | One fund, fund-total fees only; no per-LP fee is disclosed in those filings. |
+| Exact where inputs are disclosed | TCW Direct Lending LLC: 23 recorded periods (3 annual 2014–2016 + 20 quarters 2017–2021, including 17 post-step-down quarters at 0.75%/yr on aggregate cost basis) reproduce the filed fund-total fee within each case's stated tolerance — mostly half the $000 filing unit ($500), a few cases slightly wider, one filed figure derived by subtraction. | One fund, fund-total fees only; no per-LP fee is disclosed in those filings. This is not a 23/23 accuracy score: basis inputs come from the filings, the late-investor catch-up is entered as a true-up, and advance billing is computed only by the Python truth-set runner, not the browser verdict. |
 | Near-tie, quantified, where facts are GP-held | Golub Capital BDC: 9/9 quarters within 1.8% (8/9 within 0.8%); annual tie-out gap 0.006%. Kennedy Lewis Capital: 8/8 quarters within 0.14%. | These are **near-ties, never exact ties**, and are counted separately in the test suite. |
 | Residuals are characterised, not hidden | Pattern detection: Kennedy Lewis residuals are systematically positive (7/8 quarters, mean +0.0565%), consistent with an undisclosed capital-activity adjustment; Golub residuals are mixed-sign, consistent with rounding-level noise. | Pattern labels describe the residual series; they do not identify the undisclosed component. |
 | Implied-basis back-solve | A filed fee is inverted to the basis it implies and compared with the disclosed basis (e.g. Golub FY2025: implied average basis exceeds entered by 0.0064%), producing a quantified question for the GP/administrator. | The back-solve quantifies the gap; it does not prove what caused it. |

@@ -6,12 +6,24 @@
  * result, dates it cannot convert) instead of returning a guess.
  */
 
-import { fail, isDateFormat, MAX_ROWS, plainNumber, serialToIso, type SheetText } from "./sheet.ts";
+import {
+  fail,
+  importFileSizeError,
+  isDateFormat,
+  MAX_ROWS,
+  MAX_SHARED_STRINGS,
+  MAX_TOTAL_CELLS,
+  plainNumber,
+  serialToIso,
+  type SheetText,
+} from "./sheet.ts";
 
 const MAX_PART_BYTES = 64 * 1024 * 1024;
+/** Cumulative decompressed bytes across every part read, not just per part. */
+const MAX_TOTAL_PART_BYTES = 64 * 1024 * 1024;
 const MAX_COLUMNS = 16_384;
 
-async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+async function inflate(data: Uint8Array<ArrayBuffer>, budget: number): Promise<Uint8Array> {
   const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -19,7 +31,7 @@ async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_PART_BYTES) {
+    if (size > budget) {
       await reader.cancel();
       fail("The workbook is too large to read safely.");
     }
@@ -62,15 +74,27 @@ function openZip(buffer: ArrayBuffer): (name: string) => Promise<string | null> 
     });
     at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }
+  const cache = new Map<string, string>();
+  let totalPartBytes = 0;
   return async (name) => {
-    const part = parts.get(name.toLowerCase());
+    const key = name.toLowerCase();
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    const part = parts.get(key);
     if (!part) return null;
     if (part.encrypted) fail("The workbook is encrypted. Save a copy without a password.");
     if (part.size > MAX_PART_BYTES) fail("The workbook is too large to read safely.");
     const start = part.offset + 30 + view.getUint16(part.offset + 26, true) + view.getUint16(part.offset + 28, true);
     const data = new Uint8Array(buffer, start, part.size);
     if (part.method !== 0 && part.method !== 8) fail("The workbook uses a compression method that is not supported.");
-    return new TextDecoder().decode(part.method === 0 ? data : await inflate(data));
+    const budget = Math.min(MAX_PART_BYTES, MAX_TOTAL_PART_BYTES - totalPartBytes);
+    if (budget <= 0) fail("The workbook is too large to read safely.");
+    const bytes = part.method === 0 ? data : await inflate(data, budget);
+    if (bytes.byteLength > budget) fail("The workbook is too large to read safely.");
+    totalPartBytes += bytes.byteLength;
+    const text = new TextDecoder().decode(bytes);
+    cache.set(key, text);
+    return text;
   };
 }
 
@@ -141,6 +165,8 @@ function sheetPath(target: string): string {
 }
 
 export async function readXlsx(buffer: ArrayBuffer, wanted?: string): Promise<SheetText> {
+  const tooLarge = importFileSizeError(buffer.byteLength);
+  if (tooLarge) fail(tooLarge);
   const read = openZip(buffer);
   const workbook = await read("xl/workbook.xml");
   const rels = await read("xl/_rels/workbook.xml.rels");
@@ -157,13 +183,18 @@ export async function readXlsx(buffer: ArrayBuffer, wanted?: string): Promise<Sh
   if (sheet === null) return fail(`Sheet "${chosen.name}" could not be found in the file.`);
 
   const sharedXml = (await read("xl/sharedStrings.xml")) ?? "";
-  const shared = [...elements(sharedXml, "si")].map((si) => richText(si.inner));
+  const shared: string[] = [];
+  for (const si of elements(sharedXml, "si")) {
+    if (shared.length >= MAX_SHARED_STRINGS) fail("The workbook has too many text values to read safely.");
+    shared.push(richText(si.inner));
+  }
   const isDate = dateStyles((await read("xl/styles.xml")) ?? "");
   const flag1904 = first(workbook, "workbookPr")?.attrs.date1904;
   const date1904 = flag1904 === "1" || flag1904 === "true";
 
   const rows: string[][] = [];
   let rowIndex = -1;
+  let totalCells = 0;
   for (const row of elements(first(sheet, "sheetData")?.inner ?? "", "row")) {
     rowIndex = row.attrs.r ? Number(row.attrs.r) - 1 : rowIndex + 1;
     if (!(rowIndex >= 0 && rowIndex < MAX_ROWS)) fail("The sheet has too many rows.");
@@ -174,6 +205,10 @@ export async function readXlsx(buffer: ArrayBuffer, wanted?: string): Promise<Sh
       const ref = cell.attrs.r ?? `(row ${rowIndex + 1})`;
       col = cell.attrs.r ? columnIndex(cell.attrs.r) : col + 1;
       if (col >= MAX_COLUMNS) fail("The sheet has too many columns.");
+      // Count materialised cells (padding included) before allocating them:
+      // a sparse-wide sheet must refuse fast, not pad rows x columns first.
+      totalCells += Math.max(1, col + 1 - cells.length);
+      if (totalCells > MAX_TOTAL_CELLS) fail("The sheet has too many cells to read safely.");
       const type = cell.attrs.t ?? "n";
       const raw = first(cell.inner, "v")?.inner;
       let value = "";
