@@ -70,31 +70,37 @@ function centsOf(raw: string): bigint {
   return ratToCents(r);
 }
 
-function partnerNetCents(terms: FeeTermSheetInput, partnerId: string): bigint {
+function partnerFeeCents(
+  terms: FeeTermSheetInput,
+  partnerId: string,
+  feeLineBasis: "GROSS" | "NET",
+): bigint {
   const p = computePeriodFeesForComparison(terms).partners.find((x) => x.partnerId === partnerId);
   if (!p) throw new Error(`partner ${partnerId} not in terms`);
-  return centsOf(p.netFee);
+  return centsOf(feeLineBasis === "GROSS" ? p.feeLineGross : p.netFee);
 }
 
 export function runRuleTest(
   terms: FeeTermSheetInput,
   partnerId: string,
   billedAmount: string,
-  options?: { nearTolerance?: string },
+  options?: { nearTolerance?: string; feeLineBasis?: "GROSS" | "NET" },
 ): RuleTestReport {
+  const feeLineBasis: "GROSS" | "NET" =
+    options?.feeLineBasis ?? (terms.fee_line_basis === "GROSS" ? "GROSS" : "NET");
   const billedCents = centsOf(billedAmount);
-  const correctCents = partnerNetCents(terms, partnerId);
+  const correctCents = partnerFeeCents(terms, partnerId, feeLineBasis);
   const nearCents = centsOf(String(options?.nearTolerance ?? terms.rounding_tolerance_per_lp ?? "0.05"));
   const candidates = causeCandidatePatches(terms);
 
   const tests: RuleTestEntry[] = candidates.map(([code, change]) => {
-    const recalcCents = partnerNetCents({ ...terms, ...change }, partnerId);
+    const recalcCents = partnerFeeCents({ ...terms, ...change }, partnerId, feeLineBasis);
     const miss = recalcCents - billedCents;
     const landing: RuleLanding =
-      miss === 0n
-        ? "EXACT"
-        : recalcCents === correctCents
-          ? "NO_EFFECT"
+      recalcCents === correctCents
+        ? "NO_EFFECT"
+        : miss === 0n
+          ? "EXACT"
           : (miss < 0n ? -miss : miss) <= nearCents
             ? "NEAR"
             : "MISS";
@@ -132,7 +138,7 @@ export function runRuleTest(
               JSON.stringify(p2[k as keyof FeeTermSheetInput]),
         );
         if (shared.length > 0) continue;
-        const recalcCents = partnerNetCents({ ...terms, ...p1, ...p2 }, partnerId);
+        const recalcCents = partnerFeeCents({ ...terms, ...p1, ...p2 }, partnerId, feeLineBasis);
         if (recalcCents !== billedCents) continue;
         matches.push({
           first: c1,

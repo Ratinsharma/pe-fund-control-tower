@@ -5,6 +5,8 @@
  */
 
 import type { NoticeVerificationReport, PartnerFeeOverrideInput } from "@caliper/engine";
+import { GP_ONLY_CAVEAT_SENTENCE } from "./caveat.ts";
+import type { NotCheckedNoticeLine } from "./ledger.ts";
 import { buildZip, type ZipEntry } from "./zipWriter.ts";
 
 export interface StatementCheckResult {
@@ -17,6 +19,7 @@ export function buildInvestorStatementText(
   partner: PartnerFeeOverrideInput,
   report: NoticeVerificationReport,
   isSigned: boolean,
+  notChecked: readonly NotCheckedNoticeLine[] = [],
 ): string {
   const lines = report.items.filter((i) => i.partnerId === partner.partner_id);
   const header = [
@@ -37,19 +40,36 @@ export function buildInvestorStatementText(
           `  Note: ${line.plainCause ?? line.explanation}`,
           "",
         ]);
-  return [...header, ...body, "Names were typed, not proven. Generated locally with Caliper."].join("\n");
+  const unmodelled =
+    notChecked.length === 0
+      ? []
+      : [
+          "Present on the notice, not checked (not in the checked total):",
+          ...notChecked.map(
+            (l) => `  ${l.type}: ${report.currency} ${l.amount} — ${l.description} (notice row ${l.row})`,
+          ),
+          "",
+        ];
+  return [
+    ...header,
+    ...body,
+    ...unmodelled,
+    GP_ONLY_CAVEAT_SENTENCE,
+    "Names were typed, not proven. Generated locally with Caliper.",
+  ].join("\n");
 }
 
 export function buildAllStatementsZip(
   partners: readonly PartnerFeeOverrideInput[],
   report: NoticeVerificationReport,
   isSigned: boolean,
+  notChecked: readonly NotCheckedNoticeLine[] = [],
 ): { ok: true; zipBytes: Uint8Array; count: number } | { ok: false; error: string } {
   const enc = new TextEncoder();
   const entries: ZipEntry[] = [];
 
   for (const p of partners) {
-    const text = buildInvestorStatementText(p, report, isSigned);
+    const text = buildInvestorStatementText(p, report, isSigned, notChecked);
     // Strict cross-investor leakage check
     for (const other of partners) {
       if (other.partner_id === p.partner_id) continue;

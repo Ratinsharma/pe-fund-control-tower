@@ -14,31 +14,18 @@
 
 import { formatCents, type ItemCategory, type NoticeLineItemInput } from "@caliper/engine";
 import { parseBillCsv, parseExactCents, type CsvResult } from "./csv.ts";
+import type { NoticeMeta, NotCheckedNoticeLine } from "./ledger.ts";
+import { csvTextSizeError, importFileSizeError } from "./sheet.ts";
 import { isCompoundFile, readXls } from "./xlsReader.ts";
 import { parseWorkbook } from "./xlsxImport.ts";
 import { readXlsx } from "./xlsxReader.ts";
 
 export const ILPA_SHEET_NAME = "Call & Distribution Template";
 
-export interface IlpaNotCheckedLine {
-  row: number;
-  type: string;
-  description: string;
-  amount: string;
-}
-
-export interface IlpaNoticeMeta {
-  /** Unmodelled lines: present in the notice, not checked. */
-  notChecked: IlpaNotCheckedLine[];
-  fundName: string;
-  currency: string;
-  lpId: string;
-  lpCommitment: string;
-  noticeDate: string;
-  dueDate: string;
-  /** Supplemental management-fee working, as printed. "" when not given. */
-  supplemental: { gross: string; waiver: string; offset: string; net: string };
-}
+/** Unmodelled lines: present in the notice, not checked. Saved with the
+ * bill in the fund file (see ledger.ts), never silently dropped. */
+export type IlpaNotCheckedLine = NotCheckedNoticeLine;
+export type IlpaNoticeMeta = NoticeMeta;
 
 export type IlpaResult =
   | { ok: true; items: NoticeLineItemInput[]; totalCents: string; meta: IlpaNoticeMeta }
@@ -205,7 +192,11 @@ export async function readBillFile(
   file: File,
   mapText: (text: string) => string = (text) => text,
 ): Promise<CsvResult<NoticeLineItemInput> & { sheetName?: string; ilpa?: IlpaNoticeMeta }> {
-  return /\.xlsx?$/i.test(file.name)
-    ? parseBillWorkbook(await file.arrayBuffer(), mapText)
-    : parseBillCsv(mapText(await file.text()));
+  const tooLarge = importFileSizeError(file.size);
+  if (tooLarge) return { ok: false, error: { row: 1, message: tooLarge } };
+  if (/\.xlsx?$/i.test(file.name)) return parseBillWorkbook(await file.arrayBuffer(), mapText);
+  const text = await file.text();
+  const csvTooLarge = csvTextSizeError(text);
+  if (csvTooLarge) return { ok: false, error: { row: 1, message: csvTooLarge } };
+  return parseBillCsv(mapText(text));
 }

@@ -11,6 +11,7 @@ import {
   type NoticeVerificationReport,
   type PeriodFeeResult,
 } from "@caliper/engine";
+import { GP_ONLY_CAVEAT } from "./caveat.ts";
 import { preparePeriod, type Problem } from "./facts.ts";
 import { currentDecision, findDecision, type BillVersion, type FundWorkspaceFile, type LineDecision, type TermsVersion } from "./ledger.ts";
 
@@ -22,6 +23,7 @@ export const TERM_LABELS = {
   annual_fee_rate_pre: "Annual rate",
   step_down_trigger: "Step-down",
   step_down_date: "Last day before the step-down",
+  step_down_period_rule: "Period containing a step-down",
   fee_basis_post_step_down: "After the step-down, fee is charged on",
   annual_fee_rate_post: "Annual rate after the step-down",
   day_count: "Day-count method",
@@ -34,9 +36,12 @@ const STEP_DOWN_KEYS = new Set<TermKey>(["step_down_date", "fee_basis_post_step_
 
 /** Terms that must be confirmed against a document. Unused step-down terms are left out. */
 export function requiredTermKeys(terms: FeeTermSheetInput): TermKey[] {
-  return (Object.keys(TERM_LABELS) as TermKey[]).filter(
-    (k) => terms.step_down_trigger !== "NONE" || !STEP_DOWN_KEYS.has(k),
-  );
+  return (Object.keys(TERM_LABELS) as TermKey[]).filter((k) => {
+    if (k === "step_down_period_rule") {
+      return terms.step_down_trigger !== "NONE" && terms.billing_timing === "IN_ADVANCE";
+    }
+    return terms.step_down_trigger !== "NONE" || !STEP_DOWN_KEYS.has(k);
+  });
 }
 
 export interface Review {
@@ -200,6 +205,6 @@ export function gpFactsQuestion(fundName: string, periodLabel: string): string {
     "2. Any write-downs or impairments affecting the fee basis, with dates;",
     "3. Any fee waiver, holiday or rebate for the period;",
     "4. Whether the fee basis and offset pool reflect all side-letter terms.",
-    "Our check verified the arithmetic on the terms and amounts entered; it cannot verify facts that were not disclosed to us.",
+    `Our check verified the arithmetic on the terms and amounts entered; ${GP_ONLY_CAVEAT} — it cannot verify facts that were not disclosed to us.`,
   ].join("\n");
 }

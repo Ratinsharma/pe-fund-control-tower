@@ -5,9 +5,11 @@
  */
 
 import type { NoticeVerificationReport, PeriodFeeResult } from "@caliper/engine";
+import { GP_ONLY_CAVEAT_SENTENCE } from "./caveat.ts";
 import { FEE_TYPE_LABELS, periodLabel, usesInvestedCapital } from "./facts.ts";
 import {
   currentDecision,
+  latestTieOut,
   type BillVersion,
   type FundWorkspaceFile,
   type TermsVersion,
@@ -64,6 +66,14 @@ const PLAIN_ANSWER: Record<string, string> = {
   NOT_SURE: "Not sure",
   DAILY: "Yes, from that day",
   FIRST_DAY: "No, the amount on the first day is used",
+  IN_ARREARS: "After the period (in arrears)",
+  IN_ADVANCE: "Before the period (in advance)",
+  SPLIT_BY_DAYS: "Split by days",
+  OPENING_WHOLE_PERIOD: "Opening rate and basis for the whole period",
+  OTHER: "Something else (not modelled)",
+  STEP_DOWN_DATE: "On the step-down date",
+  FUND_TOTAL: "Whole fund amount, scaled to entered share",
+  ENTERED_INVESTORS: "Entered investors' share only",
   "": "Not answered",
 };
 
@@ -98,6 +108,7 @@ function plainTermValue(key: TermKey, terms: TermsVersion): string {
     return PLAIN_BASIS[raw] ?? raw;
   }
   if (key === "step_down_trigger") return PLAIN_TRIGGER[raw] ?? raw;
+  if (key === "step_down_period_rule") return PLAIN_ANSWER[raw] ?? raw;
   if (key === "day_count") return PLAIN_DAY_COUNT[raw] ?? raw;
   return raw || "—";
 }
@@ -131,6 +142,8 @@ export function AuditorRecord({
   );
 
   const signed = isSigned && bill && !report ? signedLines(ws, bill) : null;
+  const notChecked = bill?.notChecked ?? [];
+  const tieOut = latestTieOut(ws, terms.version);
 
   return (
     <div className="auditor-record" aria-hidden="true">
@@ -143,6 +156,9 @@ export function AuditorRecord({
           <strong>Terms:</strong> v{terms.version} &nbsp;|&nbsp;
           <strong>Bill:</strong> {bill ? `v${bill.version} (${bill.fileName})` : "None loaded"} &nbsp;|&nbsp;
           <strong>Status:</strong> {statusText}
+        </p>
+        <p>
+          <strong>{GP_ONLY_CAVEAT_SENTENCE}</strong>
         </p>
         <p>
           <strong>Names were typed, not proven.</strong>
@@ -197,6 +213,10 @@ export function AuditorRecord({
               </tr>
             )}
             <tr>
+              <td>Is the fee billed after the period, or before it?</td>
+              <td>{PLAIN_ANSWER[terms.facts.billingTiming ?? ""] ?? "Not answered"}</td>
+            </tr>
+            <tr>
               <td>Does a purchase, sale or write-down during the period change the fee?</td>
               <td>
                 {usesInvestedCapital(terms.terms)
@@ -209,7 +229,7 @@ export function AuditorRecord({
               <td>
                 {PLAIN_ANSWER[terms.facts.waiverAnswer] ?? "Not answered"}
                 {terms.facts.waiverAnswer === "YES" && terms.facts.waiverAmount
-                  ? ` (${fmt(terms.facts.waiverAmount)}, shared by commitment: ${PLAIN_ANSWER[terms.facts.waiverSharedByCommitment] ?? "Not answered"}, source: ${terms.facts.waiverDocument || "missing"}, p. ${terms.facts.waiverPage || "missing"})`
+                  ? ` (${fmt(terms.facts.waiverAmount)}, scope: ${PLAIN_ANSWER[terms.facts.waiverScope ?? ""] ?? "Not answered"}, shared by commitment: ${PLAIN_ANSWER[terms.facts.waiverSharedByCommitment] ?? "Not answered"}, source: ${terms.facts.waiverDocument || "missing"}, p. ${terms.facts.waiverPage || "missing"})`
                   : ""}
               </td>
             </tr>
@@ -221,7 +241,11 @@ export function AuditorRecord({
               <td>Does portfolio-company income reduce the fee?</td>
               <td>
                 {PLAIN_ANSWER[terms.facts.offsetAnswer] ?? "Not answered"}
-                {terms.facts.noIncomeThisPeriod ? " (no income this period)" : ""}
+                {terms.facts.noIncomeThisPeriod
+                  ? " (no income this period)"
+                  : terms.facts.offsetAnswer === "YES"
+                    ? ` (amount scope: ${PLAIN_ANSWER[terms.facts.creditScope ?? ""] ?? "Not answered"})`
+                    : ""}
               </td>
             </tr>
           </tbody>
@@ -429,6 +453,68 @@ export function AuditorRecord({
           </table>
         ) : (
           <p>Not known — required answers or confirmations are missing.</p>
+        )}
+      </section>
+
+      <section className="print-section">
+        <h2>Present on the notice, not checked</h2>
+        {notChecked.length === 0 ? (
+          <p>No unmodelled lines were on the loaded notice.</p>
+        ) : (
+          <>
+            <p>
+              These lines were on the notice but are not modelled. They are not in the checked
+              total and no verdict covers them.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Notice row</th>
+                  <th>Type</th>
+                  <th>Description</th>
+                  <th className="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {notChecked.map((l) => (
+                  <tr key={l.row}>
+                    <td>{l.row}</td>
+                    <td>{l.type}</td>
+                    <td>{l.description}</td>
+                    <td className="num">{l.amount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {bill?.noticeMeta && (
+              <p>
+                Notice: {bill.noticeMeta.fundName || "fund not stated"}, investor{" "}
+                {bill.noticeMeta.lpId}, commitment {bill.noticeMeta.lpCommitment || "not stated"},
+                notice date {bill.noticeMeta.noticeDate || "not stated"}, due{" "}
+                {bill.noticeMeta.dueDate || "not stated"}. Supplemental fee working as printed:
+                gross {bill.noticeMeta.supplemental.gross || "not given"}, waiver{" "}
+                {bill.noticeMeta.supplemental.waiver || "not given"}, offset{" "}
+                {bill.noticeMeta.supplemental.offset || "not given"}, net{" "}
+                {bill.noticeMeta.supplemental.net || "not given"}.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="print-section">
+        <h2>Tie out fund total</h2>
+        {tieOut ? (
+          <>
+            <p>
+              Tie-out v{tieOut.version} for terms v{tieOut.termsVersion}, saved by{" "}
+              {tieOut.savedBy} at {tieOut.savedAt.slice(0, 19)} (name typed, not proven). The
+              workpaper below is the saved one, exactly as stored in the fund file.
+            </p>
+            <pre className="mono print-workpaper">{tieOut.workpaper}</pre>
+          </>
+        ) : (
+          <p>No tie-out has been saved in this fund file.</p>
         )}
       </section>
 

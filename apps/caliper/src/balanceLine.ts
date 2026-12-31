@@ -14,6 +14,7 @@ export interface BalanceLine {
   notCheckedCents: bigint;
   billedCents: bigint;
   reconciled: boolean;
+  allChecked: boolean;
   formatted: {
     correct: string;
     overbilled: string;
@@ -79,6 +80,7 @@ export function computeBalanceLine(report: NoticeVerificationReport): BalanceLin
     notCheckedCents,
     billedCents,
     reconciled: lhs === billedCents,
+    allChecked: notCheckedCents === 0n && missingCents === 0n,
     formatted: {
       correct: formatCents(correctCents),
       overbilled: formatCents(overbilledCents),

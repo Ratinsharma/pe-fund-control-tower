@@ -83,7 +83,7 @@ describe("enterprise non-UI modules", () => {
     expect(ok.expected?.status).toBe("OK");
     expect(ok.report?.items.length).toBeGreaterThan(0);
 
-    const nm = handleCheckRequest(makeCheckRequest(2, { ...terms, billing_timing: "IN_ADVANCE" } as never, bill));
+    const nm = handleCheckRequest(makeCheckRequest(2, { ...terms, step_down_period_rule: "NOT_SURE" } as never, bill));
     expect(nm.id).toBe(2);
     expect(nm.ok).toBe(true);
     expect(nm.expected?.status).toBe("NOT_MODELLED");

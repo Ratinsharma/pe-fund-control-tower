@@ -2,6 +2,43 @@
 
 export const MAX_ROWS = 200_000;
 
+/**
+ * Import size caps (security report HIGH-2). Each bound alone is not enough:
+ * rows x columns materialised is what freezes the tab, so the product is
+ * capped, as are the file itself and the shared-string table.
+ */
+export const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_TOTAL_CELLS = 2_000_000;
+export const MAX_SHARED_STRINGS = 500_000;
+
+/** Plain-language refusal when an import file is over the size cap, else null. */
+export function importFileSizeError(size: number): string | null {
+  return size > MAX_IMPORT_FILE_BYTES
+    ? `This file is too large to read safely (limit ${MAX_IMPORT_FILE_BYTES / (1024 * 1024)} MB). Split it or save a smaller copy and try again.`
+    : null;
+}
+
+/**
+ * Same caps for CSV/TSV text, checked before any splitting: cells are bounded
+ * by delimiters (`,`, `\t`, `;`) + newlines + 1 (quoted delimiters overcount,
+ * which only refuses files already far beyond a real bill), so a delimiter-bomb
+ * inside the file-size cap still refuses fast instead of materialising millions
+ * of cells.
+ */
+export function csvTextSizeError(text: string): string | null {
+  const tooLarge = importFileSizeError(text.length);
+  if (tooLarge) return tooLarge;
+  let cells = 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "," || ch === "\t" || ch === ";" || ch === "\n") {
+      cells += 1;
+      if (cells > MAX_TOTAL_CELLS) return "This file has too many cells to read safely. Split it and try again.";
+    }
+  }
+  return null;
+}
+
 export interface SheetText {
   sheetName: string;
   rows: string[][];

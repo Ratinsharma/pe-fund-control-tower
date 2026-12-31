@@ -31,7 +31,12 @@ describe("step 6 demo", () => {
     const store = fakeStore();
     const ws = { schemaVersion: 2, termsVersions: [{}], billVersions: [], log: [] };
     expect(saveSessionAutosave(store, ws)).toBe(true);
-    expect(loadSessionAutosave(store)).toEqual(ws);
+    expect(loadSessionAutosave(store)).toEqual({
+      current: ws,
+      logged: ws,
+      saved: ws,
+      legacy: false,
+    });
     clearSessionAutosave(store);
     expect(loadSessionAutosave(store)).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
 import { computePeriodFees } from "../src/feeEngine.ts";
 
 describe("crosscheck regressions & CLI contract", () => {
@@ -84,7 +85,8 @@ describe("crosscheck regressions & CLI contract", () => {
       notice: [],
     });
 
-    const proc = Bun.spawn(["bun", "packages/engine/crosscheck-cli.ts"], {
+    const cliPath = path.resolve(import.meta.dir, "..", "crosscheck-cli.ts");
+    const proc = Bun.spawn(["bun", cliPath], {
       stdin: new Response(`${line}\n`),
       stdout: "pipe",
       stderr: "pipe",

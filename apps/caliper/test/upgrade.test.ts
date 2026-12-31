@@ -35,6 +35,7 @@ describe("opening a file from the first version", () => {
     const r = review(ws);
     expect(r.report).toBeNull();
     expect(r.problems.map((p) => p.id)).toEqual([
+      "billing_timing",
       "invested_timing",
       "cost_share_scope",
       "investment-0",
@@ -48,6 +49,7 @@ describe("opening a file from the first version", () => {
     const { ws } = await openFundFile(OLD, "Carol");
     const v = ws.termsVersions[0]!;
     Object.assign(v.facts.investments[0]!, { purchaseDate: "2024-03-01", document: "Schedule", page: "3" });
+    v.facts.billingTiming = "IN_ARREARS";
     v.facts.offsetAnswer = "NO";
     v.facts.investedTiming = "DAILY";
     v.facts.waiverAnswer = "NO";

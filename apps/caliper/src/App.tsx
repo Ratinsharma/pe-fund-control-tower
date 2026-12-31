@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  formatCents,
   parseDecimal,
   ratToCents,
   type FeeTermSheetInput,
@@ -18,20 +19,26 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel.tsx";
 import { summarizeFundWorkspace, type FundSummaryRow } from "./multiFund.ts";
 import { SignedLines } from "./SignedLines.tsx";
 import { TieOutPanel } from "./TieOutPanel.tsx";
+import { PercentInput, ScrutraLogo } from "./ui.tsx";
+import { DISCOUNT_BOUNDS, OFFSET_BOUNDS, RATE_BOUNDS } from "./percent.ts";
+import { makeTieOutRecord, tieOutPrefill, tieOutSummary, type TieOutInput } from "./tieOut.ts";
+import { GP_ONLY_CAVEAT, GP_ONLY_CAVEAT_SENTENCE } from "./caveat.ts";
 import { compareBills, eligiblePriorBills } from "./compareBills.ts";
 import { DEFAULT_VIEW_STATE, exportFeesCsv, selectFees, type FeeSortField, type FeeViewState } from "./rowModel.ts";
-import { LAYOUT_LABELS, loadLocalSettings, saveLocalSettings, THEME_LABELS, type LayoutMode, type LocalSettings, type ThemeId } from "./settings.ts";
+import { loadLocalSettings, saveLocalSettings, THEME_LABELS, type LocalSettings, type ThemeId } from "./settings.ts";
 import { buildAllStatementsZip } from "./statements.ts";
 import { CompanyIncomePanel, InvestmentsPanel, PeriodQuestionsPanel } from "./FactsPanels.tsx";
 import { buildNextPeriod } from "./nextPeriod.ts";
 import { EMPTY_FACTS, periodLabel, preparePeriod, type OffsetAnswer, type PeriodFacts } from "./facts.ts";
 import { createTabLock, findHistoryDivergence } from "./workspaceGuards.ts";
 import {
+  billVersionFromLoad,
   currentDecision,
   decisionKey,
   downloadWorkspaceFile,
+  latestTieOut,
   record,
-  verifyChain,
+  verifyRecordedState,
   type BillVersion,
   type ChainCheckResult,
   type DecisionAction,
@@ -57,6 +64,7 @@ import { useWorkspace } from "./useWorkspace.ts";
 import { openFundFile } from "./upgrade.ts";
 import { readBillFile } from "./ilpaImport.ts";
 import { readTableFile, TABLE_FILES } from "./xlsxImport.ts";
+import { importFileSizeError } from "./sheet.ts";
 import {
   CALIPER_BUILD_SHA,
   CALIPER_VERSION,
@@ -66,7 +74,7 @@ import {
   sessionStore,
 } from "./demo.ts";
 
-type View = "home" | "overview" | "setup" | "bill" | "results" | "tieout" | "history";
+type View = "queue" | "home" | "overview" | "setup" | "bill" | "results" | "tieout" | "history";
 
 const NO_SOURCE: TermSourceRef = { document: "", page: "", confirmed: false };
 
@@ -97,6 +105,13 @@ const TERM_OPTIONS: Partial<Record<TermKey, Record<string, string>>> = {
   fee_basis_pre_step_down: BASIS_LABELS,
   fee_basis_post_step_down: BASIS_LABELS,
   step_down_trigger: TRIGGER_LABELS,
+  step_down_period_rule: {
+    "": "Choose",
+    SPLIT_BY_DAYS: "Split by days",
+    OPENING_WHOLE_PERIOD: "Opening rate and basis for the whole period",
+    OTHER: "Something else (not modelled)",
+    NOT_SURE: "Not sure",
+  },
   day_count: DAY_COUNT_LABELS,
 };
 
@@ -141,17 +156,7 @@ function fmtMoney(currency: string, raw: string | null | undefined): string {
   return `${c < 0n ? "-" : ""}${symbol}${whole}.${(abs % 100n).toString().padStart(2, "0")}`;
 }
 
-/** Shows 0.015 as 1.5%, so a rate typed as 2 is seen to mean 200%. */
-function asPercent(raw: string): string {
-  const m = /^(\d+)(?:\.(\d+))?$/.exec(raw.trim());
-  if (!m) return "Enter 2% as 0.02";
-  const frac = (m[2] ?? "").padEnd(2, "0");
-  const whole = `${m[1]}${frac.slice(0, 2)}`.replace(/^0+(?=\d)/, "");
-  const rest = frac.slice(2).replace(/0+$/, "");
-  return `${whole}${rest ? `.${rest}` : ""}%`;
-}
-
-function makeEmptyWorkspace(): FundWorkspaceFile {
+export function makeEmptyWorkspace(): FundWorkspaceFile {
   return {
     schemaVersion: 2,
     identityStatus: "NOT_VERIFIED",
@@ -167,14 +172,14 @@ function makeEmptyWorkspace(): FundWorkspaceFile {
           fund_id: "NEW-FUND",
           fund_name: "Untitled Fund",
           currency: "USD",
-          period_label: "Q3 2026",
-          period_start: "2026-07-01",
-          period_end: "2026-09-30",
+          period_label: "Period dates not valid",
+          period_start: "",
+          period_end: "",
           fee_basis_pre_step_down: "COMMITTED_CAPITAL",
           fee_basis_post_step_down: "INVESTED_CAPITAL",
-          annual_fee_rate_pre: "0.02",
-          annual_fee_rate_post: "0.015",
-          step_down_trigger: "INVESTMENT_PERIOD_END",
+          annual_fee_rate_pre: "",
+          annual_fee_rate_post: "",
+          step_down_trigger: "NONE",
           step_down_date: null,
           day_count: "ACT/365",
           basis_level: "SECURITY_LEVEL",
@@ -236,6 +241,8 @@ function adminMessageFor(report: NoticeVerificationReport): string {
     ),
     "",
     "Please confirm the calculation or explain the difference.",
+    "",
+    GP_ONLY_CAVEAT_SENTENCE,
   ].join("\n");
 }
 
@@ -272,7 +279,7 @@ function Problems({ messages }: { messages: string[] }) {
   if (messages.length === 0) return null;
   return (
     <div className="banner warn" role="status">
-      <strong>No result yet. Caliper does not guess.</strong>
+      <strong>No result yet. Scrutra does not guess.</strong>
       <ul className="problem-list">
         {messages.map((m) => (
           <li key={m}>{m}</li>
@@ -283,12 +290,27 @@ function Problems({ messages }: { messages: string[] }) {
 }
 
 export function App() {
-  const { ws, unsaved, edit, run, replace, markSaved } = useWorkspace(
-    () => loadSessionAutosave<FundWorkspaceFile>(sessionStore()) ?? makeEmptyWorkspace(),
-  );
-  const [view, setView] = useState<View>("home");
+  const [restored] = useState(() => loadSessionAutosave<FundWorkspaceFile>(sessionStore()));
+  const { ws, loggedWs, savedWs, unsaved, hasUnloggedEdits, edit, run, replace, markSaved } =
+    useWorkspace(() => {
+      if (restored) {
+        return { current: restored.current, logged: restored.logged, saved: restored.saved };
+      }
+      const blank = makeEmptyWorkspace();
+      return { current: blank, logged: blank, saved: blank };
+    });
+  const [view, setView] = useState<View>("queue");
   const [dragging, setDragging] = useState(false);
-  const [actor, setActor] = useState("");
+  const [actor, setActor] = useState(() => loadLocalSettings().actorName);
+  const [undoWs, setUndoWs] = useState<{
+    ws: FundWorkspaceFile;
+    logged: FundWorkspaceFile;
+    saved: FundWorkspaceFile;
+    label: string;
+  } | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [queuePick, setQueuePick] = useState<string | null>(null);
+  const [resultChip, setResultChip] = useState<"all" | "tier" | "ask" | "rounding">("all");
   const [secondActor, setSecondActor] = useState("");
   const [chain, setChain] = useState<ChainCheckResult>({ ok: true, message: "" });
   const [notice, setNotice] = useState<string | null>(null);
@@ -325,15 +347,15 @@ export function App() {
     () => preparePeriod(terms.terms, terms.facts).terms,
     [terms],
   );
-  const priorPreparedTerms = useMemo(() => {
-    const prevTv = [...ws.termsVersions]
-      .filter((v) => v.version < terms.version)
-      .sort((a, b) => b.version - a.version)[0];
-    if (!prevTv) return null;
-    return preparePeriod(prevTv.terms, prevTv.facts).terms;
-  }, [ws.termsVersions, terms.version]);
   const { report, unconfirmed } = review;
   const chainOk = chain.ok && !ws.integrityFailure;
+  const historyLabel = !chainOk
+    ? "FAILED"
+    : hasUnloggedEdits
+      ? "edits not yet in history"
+      : ws.log.length > 0
+        ? "no edits detected"
+        : "no history yet";
   const signedLabel = chainOk ? "Signed off" : "Sign-off not valid, file was changed";
   const blocker = signOffBlocker(ws, report, chainOk);
   const openLines = report ? report.items.filter((i) => needsDecision(i) && !currentDecision(ws, i)).length : 0;
@@ -346,15 +368,48 @@ export function App() {
       : []),
   ];
 
+  // The history check verifies the state the log recorded. Typed edits on
+  // top of it are pending, not tampering — but they are never called
+  // "no edits detected" either.
   useEffect(() => {
-    void verifyChain(ws.log).then(setChain);
-  }, [ws.log]);
+    let live = true;
+    void verifyRecordedState(loggedWs).then((c) => {
+      if (live) setChain(c);
+    });
+    return () => {
+      live = false;
+    };
+  }, [loggedWs]);
+
+  // Autosaves from before the logged baseline was kept: a restored state
+  // that differs from its history cannot be told apart from tampering, so
+  // it fails the check (and stays failed) instead of being absorbed.
+  const legacyChecked = useRef(false);
+  useEffect(() => {
+    if (!restored?.legacy || legacyChecked.current) return;
+    legacyChecked.current = true;
+    void verifyRecordedState(restored.current).then((check) => {
+      if (check.ok) return;
+      edit((prev) =>
+        prev.integrityFailure
+          ? prev
+          : {
+              ...prev,
+              integrityFailure:
+                `Restored autosave failed its history check: ${check.message} ` +
+                "Edits made before the reload were not kept apart from the recorded history, so they cannot be proven.",
+            },
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Session-only autosave: survives reload in this tab, cleared on tab close.
+  // Current, logged and saved states are kept apart (see demo.ts).
   useEffect(() => {
-    const t = setTimeout(() => saveSessionAutosave(sessionStore(), ws), 300);
+    const t = setTimeout(() => saveSessionAutosave(sessionStore(), ws, loggedWs, savedWs), 300);
     return () => clearTimeout(t);
-  }, [ws]);
+  }, [ws, loggedWs, savedWs]);
 
   useEffect(() => {
     if (!unsaved) return;
@@ -365,8 +420,22 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = localSettings.theme;
-    saveLocalSettings(localSettings);
-  }, [localSettings]);
+    saveLocalSettings({ ...localSettings, actorName: actor });
+  }, [localSettings, actor]);
+
+  // Command palette keys.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (!selectedId && !selectedExpectedId) return;
@@ -407,6 +476,19 @@ export function App() {
   }, [preparedTerms, bill]);
 
   const who = actor.trim() || "Name not given";
+
+  /** Keep Tab inside an open drawer; Esc (handled globally) closes it. */
+  function trapTab(e: React.KeyboardEvent<HTMLElement>) {
+    if (e.key !== "Tab") return;
+    const focusable = e.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
 
   function say(message: string | null, problem: string | null = null) {
     setNotice(message);
@@ -454,6 +536,10 @@ export function App() {
 
   function updateSource(key: TermKey, patch: Partial<TermSourceRef>) {
     if (closed()) return;
+    if (patch.confirmed && !actor.trim()) {
+      say(null, "Enter your name before confirming a term. Anonymous confirmation is not recorded.");
+      return;
+    }
     edit(
       patchActive((tv) => {
         const next: TermSourceRef = { ...(tv.sources[key] ?? NO_SOURCE), confirmed: false, ...patch };
@@ -463,6 +549,25 @@ export function App() {
         return { ...tv, sources: { ...tv.sources, [key]: next } };
       }),
     );
+  }
+
+  function confirmAllTerms() {
+    if (closed()) return;
+    if (!actor.trim()) return say(null, "Enter your name before confirming terms. Anonymous confirmation is not recorded.");
+    const keys = requiredTermKeys(terms.terms);
+    const missing = keys.filter((k) => {
+      const src = terms.sources[k] ?? NO_SOURCE;
+      return !src.document.trim() || !src.page.trim();
+    });
+    if (missing.length > 0) {
+      return say(null, `Cannot confirm all: ${missing.map((k) => TERM_LABELS[k].toLowerCase()).join(", ")} still need a document and page.`);
+    }
+    const at = new Date().toISOString();
+    edit(patchActive((tv) => ({
+      ...tv,
+      sources: Object.fromEntries(keys.map((k) => [k, { ...(tv.sources[k] ?? NO_SOURCE), confirmed: true, confirmedBy: actor.trim(), confirmedAt: at }])),
+    })));
+    say(`Confirmed ${keys.length} term(s) as ${actor.trim()} (name as typed, not proven).`);
   }
 
   function updateFacts(patch: Partial<PeriodFacts>) {
@@ -522,7 +627,9 @@ export function App() {
     if (closed()) return;
     if (!res.ok) return say(null, res.error.message);
     const version = Math.max(0, ...ws.billVersions.map((b) => b.version)) + 1;
-    const next: BillVersion = {
+    // The whole notice is saved: unmodelled lines (expenses etc.) and the
+    // header/supplemental block go into the fund file with the bill.
+    const next: BillVersion = billVersionFromLoad({
       version,
       savedAt: new Date().toISOString(),
       savedBy: who,
@@ -530,18 +637,25 @@ export function App() {
       totalReported: res.totalCents ?? "0.00",
       termsVersion: ws.activeTermsVersion,
       items: res.items,
-    };
+      noticeMeta: res.ilpa,
+    });
+    const notChecked = next.notChecked ?? [];
     await act(
       "LOAD_BILL",
       ws.activeBillVersion ? `v${ws.activeBillVersion}` : "none",
-      `v${version} (${fileName}, ${res.items.length} lines, total ${next.totalReported})`,
+      `v${version} (${fileName}, ${res.items.length} lines checked, total ${next.totalReported}` +
+        (notChecked.length
+          ? `; present, not checked, saved with the bill: ${notChecked
+              .map((l) => `${l.type} ${l.amount} (row ${l.row})`)
+              .join("; ")}`
+          : "") +
+        ")",
       (prev) => ({ ...prev, activeBillVersion: version, billVersions: [...prev.billVersions, next] }),
     );
-    const notChecked = res.ilpa?.notChecked ?? [];
     say(
       `Loaded bill v${version}: ${res.items.length} line(s) checked, total ${fmt(next.totalReported)}.` +
         (notChecked.length
-          ? ` Present, not checked: ${notChecked.map((l) => `${l.type} ${l.amount} (row ${l.row})`).join("; ")}.`
+          ? ` Present, not checked (saved with the bill, not in the checked total): ${notChecked.map((l) => `${l.type} ${l.amount} (row ${l.row})`).join("; ")}.`
           : ""),
     );
     setView("results");
@@ -586,11 +700,62 @@ export function App() {
   }
 
   async function loadSample() {
-    if (!mayDiscard()) return;
-    replace(await record(sampleWorkspace(who), who, "LOAD_SAMPLE", "empty", "Invented sample fund, terms v1, bill v1"));
-    say("Loaded an invented fund.");
+    const hasWork =
+      unsaved || ws.log.length > 0 || ws.billVersions.length > 0 ||
+      (terms.terms.partners?.length ?? 0) > 0 || terms.terms.fund_name !== "Untitled Fund";
+    if (hasWork && !window.confirm(
+      `Load the invented sample fund? This replaces "${terms.terms.fund_name}" (${terms.terms.period_label}) on screen. ` +
+      "Unsaved changes will be lost unless you save the fund file first. You can undo straight after.",
+    )) return;
+    const previous = { ws, logged: loggedWs, saved: savedWs, label: "Sample loaded." };
+    replace(await record(sampleWorkspace(who), who, "LOAD_SAMPLE", terms.terms.fund_name, "Invented sample fund, terms v1, bill v1"));
+    setUndoWs(previous);
+    say("Loaded an invented sample fund. SAMPLE data — not a real bill.");
     setSelectedId(null);
     setView("results");
+  }
+
+  /** A genuinely blank fund: no sample terms, rates, dates, investors or bill. */
+  async function newFund() {
+    const hasWork =
+      unsaved || hasUnloggedEdits || ws.log.length > 0 || ws.billVersions.length > 0 ||
+      (terms.terms.partners?.length ?? 0) > 0 || terms.terms.fund_name !== "Untitled Fund";
+    if (hasWork && !window.confirm(
+      `Start a blank fund? This replaces "${terms.terms.fund_name}" (${terms.terms.period_label}) on screen. ` +
+      "Unsaved changes will be lost unless you save the fund file first. You can undo straight after.",
+    )) return;
+    const previous = { ws, logged: loggedWs, saved: savedWs, label: "Blank fund started." };
+    const blank = makeEmptyWorkspace();
+    blank.termsVersions[0]!.savedBy = who;
+    replace(
+      await record(blank, who, "CREATE_BLANK_FUND", terms.terms.fund_name,
+        "Blank fund file: no terms, rates, dates, investors or bill entered"),
+    );
+    setUndoWs(previous);
+    setSelectedId(null);
+    setHistoryTerms(null);
+    setHistoryBill(null);
+    setView("setup");
+    say("Started a blank fund. Nothing is pre-filled: enter the terms from your documents.");
+  }
+
+  async function saveTieOut(input: TieOutInput) {
+    if (closed()) return;
+    if (!actor.trim()) return say(null, "Enter your name on the left before saving a tie-out. Anonymous evidence is not recorded.");
+    const prior = latestTieOut(ws, ws.activeTermsVersion);
+    // Summary first so the history entry carries it; the update rebuilds
+    // the same record (same version and figures) on the logged state.
+    const summary = tieOutSummary(makeTieOutRecord(ws, who, ws.activeTermsVersion, input));
+    await act(
+      "SAVE_TIE_OUT",
+      prior ? tieOutSummary(prior) : "no tie-out saved",
+      summary,
+      (prev) => {
+        const rec = makeTieOutRecord(prev, who, prev.activeTermsVersion, input);
+        return { ...prev, tieOuts: [...(prev.tieOuts ?? []), rec] };
+      },
+    );
+    say(`Saved ${summary} to the fund file. Save the fund file to keep it. ${GP_ONLY_CAVEAT}.`);
   }
 
   async function saveFile() {
@@ -603,6 +768,8 @@ export function App() {
   async function openFile(file: File) {
     if (!mayDiscard()) return;
     try {
+      const tooLarge = importFileSizeError(file.size);
+      if (tooLarge) throw new Error(tooLarge);
       const { ws: opened, check, upgraded } = await openFundFile(await file.text(), who);
       const divergence = ws.log.length > 0 && opened.log.length > 0 ? findHistoryDivergence(ws.log, opened.log) : null;
       replace(opened);
@@ -728,14 +895,14 @@ export function App() {
             </select>
           </Field>
           {terms.facts.offsetAnswer === "YES" && (
-            <Field label="Share credited to investors" hint={asPercent(String(terms.terms.offset_percentage ?? ""))}>
-              <input
-                placeholder="1 means 100%"
-                value={String(terms.terms.offset_percentage ?? "")}
-                disabled={isSigned}
-                onChange={(e) => updateTerm({ offset_percentage: e.target.value }, key)}
-              />
-            </Field>
+            <PercentInput
+              label="Share credited to investors"
+              value={String(terms.terms.offset_percentage ?? "")}
+              bounds={OFFSET_BOUNDS}
+              disabled={isSigned}
+              hint="80 means 80% of portfolio-company income is credited."
+              onCommit={(decimal) => updateTerm({ offset_percentage: decimal }, key)}
+            />
           )}
         </>
       );
@@ -746,8 +913,20 @@ export function App() {
     const isRate = key === "annual_fee_rate_pre" || key === "annual_fee_rate_post";
     const change = (v: string) =>
       updateTerm({ [key]: key === "step_down_date" && !v ? null : v } as Partial<FeeTermSheetInput>, key);
+    if (isRate) {
+      return (
+        <PercentInput
+          label={TERM_LABELS[key]}
+          value={value}
+          bounds={{ ...RATE_BOUNDS, label: TERM_LABELS[key] }}
+          disabled={isSigned}
+          hint="2 means 2% a year."
+          onCommit={change}
+        />
+      );
+    }
     return (
-      <Field label={TERM_LABELS[key]} hint={isRate ? asPercent(value) : undefined}>
+      <Field label={TERM_LABELS[key]}>
         {options ? (
           <select value={value} disabled={isSigned} onChange={(e) => change(e.target.value)}>
             {Object.entries(options).map(([k, label]) => (
@@ -773,13 +952,14 @@ export function App() {
   }
 
   const nav: [View, string, string | null][] = [
+    ["queue", "Close queue", openLines > 0 ? String(openLines) : null],
     ["home", "Start", null],
-    ["overview", "Overview", null],
     ["setup", "Fund setup", stops.length > 0 ? String(review.problems.length + unconfirmed.length) : null],
     ["bill", "Load bill", bill ? `v${bill.version}` : null],
-    ["results", "Results and decisions", openLines > 0 ? String(openLines) : null],
+    ["results", "Results & decisions", openLines > 0 ? String(openLines) : null],
     ["tieout", "Tie out fund total", null],
     ["history", "History", ws.log.length > 0 ? String(ws.log.length) : null],
+    ["overview", "Overview", null],
   ];
   const panelProps = {
     terms: terms.terms,
@@ -795,12 +975,22 @@ export function App() {
 
   return (
     <>
-    <div className={`shell layout-${localSettings.layout}`}>
+    <div className="shell">
       <aside className="rail">
         <div className="brand">
-          <span className="brand-mark">C</span>
-          <span>Caliper</span>
+          <ScrutraLogo />
         </div>
+        <div className="fund-card">
+          <div className="lab">Active fund</div>
+          <strong>{terms.terms.fund_name}</strong>
+          <div className="muted small">
+            {terms.terms.period_label} · {cur} · Bill {ws.activeBillVersion ? `v${ws.activeBillVersion}` : "not loaded"}
+            <br />Terms v{ws.activeTermsVersion}
+            {ws.approvalLimitUsd ? ` · Materiality ${fmt(ws.approvalLimitUsd)}` : " · Approval limit not set"}
+          </div>
+          {isSample && <span className="sample-pill">SAMPLE DATA</span>}
+        </div>
+        <div className="nav-heading">WORKSPACE</div>
         <nav className="nav" aria-label="Main">
           {nav.map(([id, label, badge]) => (
             <button key={id} className="nav-item" aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>
@@ -810,7 +1000,7 @@ export function App() {
           ))}
         </nav>
         <div className="rail-meta">
-          <Field label="Your name" hint="Typed names are recorded, not proven.">
+          <Field label="Your name" hint="Saved on this computer. Typed names are recorded, not proven. Required to confirm, decide or sign off.">
             <input
               value={actor}
               onChange={(e) => {
@@ -832,26 +1022,19 @@ export function App() {
               ))}
             </select>
           </Field>
-          <Field label="Layout">
-            <select
-              value={localSettings.layout}
-              onChange={(e) => setLocalSettings((s) => ({ ...s, layout: e.target.value as LayoutMode }))}
-            >
-              {Object.entries(LAYOUT_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
+          <Field label="Row density">
+            <select value={localSettings.rowHeight}
+              onChange={(e) => setLocalSettings((st) => ({ ...st, rowHeight: Number(e.target.value) as 32 | 40 | 48 }))}>
+              <option value={32}>Compact (32)</option>
+              <option value={40}>Standard (40)</option>
+              <option value={48}>Roomy (48)</option>
             </select>
           </Field>
-          <div>
-            <strong>Identity:</strong> not verified
-          </div>
-          <div>
-            <strong>Data:</strong> stays on this computer
-          </div>
-          <div>
-            <strong>History check:</strong> {chainOk ? "no edits detected" : "FAILED"}
+          <div className="rail-facts">
+            <div><strong>Identity:</strong> not verified</div>
+            <div><strong>Data:</strong> documents never leave this computer</div>
+            <div><strong>Autosave:</strong> session only, cleared on tab close</div>
+            <div><strong>History check:</strong> {historyLabel}</div>
           </div>
         </div>
       </aside>
@@ -872,6 +1055,8 @@ export function App() {
       >
         <div className="topbar">
           <div>
+            <div className="crumb"><span>{terms.terms.fund_name}</span><span>›</span><strong>{nav.find(([id]) => id === view)?.[1]}</strong>
+              {isSample && <span className="sample-pill">SAMPLE DATA</span>}</div>
             <h1>{terms.terms.fund_name}</h1>
             <p className="muted small">
               {terms.terms.period_label} · Terms v{ws.activeTermsVersion} · Bill{" "}
@@ -880,10 +1065,16 @@ export function App() {
             </p>
           </div>
           <div className="row">
+            <button className="btn" onClick={() => void newFund()}>
+              New fund (blank)
+            </button>
             <button className="btn" onClick={() => void loadSample()}>
               Load sample
             </button>
-            <button className="btn" onClick={() => window.print()}>
+            <button className="btn" onClick={() => setPaletteOpen(true)} aria-label="Open search">
+              Search <span className="mono">⌘K</span>
+            </button>
+            <button className="btn" onClick={() => { delete document.body.dataset.print; window.print(); }}>
               Print record
             </button>
             <button className="btn" onClick={() => void saveFile()}>
@@ -901,7 +1092,7 @@ export function App() {
           )}
           {secondWindowOpen && (
             <div className="banner warn" role="status">
-              Another Caliper window is open in this browser. Save carefully to avoid conflicting copies.
+              Another Scrutra window is open in this browser. Save carefully to avoid conflicting copies.
             </div>
           )}
           {workerBusy && (
@@ -925,6 +1116,108 @@ export function App() {
               SAMPLE — invented fund, not a real bill
             </div>
           )}
+
+          {view === "queue" && (() => {
+            const centsAbs = (raw: string | null | undefined): bigint => {
+              if (!raw) return 0n;
+              const parsed = parseDecimal(raw);
+              if (!parsed) return 0n;
+              const c = ratToCents(parsed);
+              return c < 0n ? -c : c;
+            };
+            const exceptions = report
+              ? report.items.filter((i) => needsDecision(i)).sort((a, b) => {
+                  const av = centsAbs(a.variance ?? a.reportedAmount);
+                  const bv = centsAbs(b.variance ?? b.reportedAmount);
+                  return bv > av ? 1 : bv < av ? -1 : 0;
+                })
+              : [];
+            const uncheckedExceptions = exceptions.filter(
+              (i) => i.variance === null || i.variance === undefined,
+            );
+            const atRiskCents = exceptions
+              .filter((i) => i.variance !== null && i.variance !== undefined)
+              .reduce((sum, i) => sum + centsAbs(i.variance), 0n);
+            const uncheckedReportedCents = uncheckedExceptions.reduce(
+              (sum, i) => sum + centsAbs(i.reportedAmount),
+              0n,
+            );
+            const totalLines = report?.items.length ?? 0;
+            const resolved = report ? report.items.filter((i) => !needsDecision(i) || currentDecision(ws, i)).length : 0;
+            const pct = totalLines ? Math.round((resolved / totalLines) * 100) : 0;
+            const ringColour = pct < 40 ? "var(--over)" : pct < 70 ? "var(--jud)" : pct < 90 ? "var(--slate)" : "var(--ok)";
+            const picked = exceptions.find((i) => i.itemId === queuePick) ?? exceptions[0] ?? null;
+            const stage = isSigned ? 5 : report ? (openLines > 0 ? 4 : 5) : bill ? 3 : unconfirmed.length === 0 && (terms.terms.partners?.length ?? 0) > 0 ? 2 : 1;
+            const stages = ["Intake", "Terms confirmed", "Checked", "Decisions", "Signed"];
+            return (
+              <>
+                <div>
+                  <h2 style={{ fontSize: 22 }}>{exceptions.length > 0 ? `${exceptions.length} exception(s) need you. Ask GP first.` : report ? "No open exceptions on this fund." : "Triage by money at risk, age and proof."}</h2>
+                  <p className="lede">One fund, one period, from your own file — nothing here is invented. Multi-fund rows appear on Overview when you open several fund files.</p>
+                </div>
+                <div className="steps" aria-label="Close pipeline">
+                  {stages.map((label, i) => (
+                    <span key={label} className={`step ${i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""}`}>
+                      {i + 1 < stage ? "✓ " : ""}{label}
+                    </span>
+                  ))}
+                </div>
+                <Problems messages={stops} />
+                <div className="kpi-grid">
+                  <div className="kpi"><div className="kpi-label">Money at risk</div><div className="kpi-val">{report ? fmt(formatCents(atRiskCents)) : "Not known"}</div><div className="small muted">{uncheckedExceptions.length > 0 ? `${uncheckedExceptions.length} unchecked (${fmt(formatCents(uncheckedReportedCents))} reported) · ` : ""}{ws.approvalLimitUsd ? `Approval limit ${fmt(ws.approvalLimitUsd)}` : "Approval limit not set"}</div></div>
+                  <div className="kpi"><div className="kpi-label">Fees checked (billed)</div><div className="kpi-val">{report ? fmt(report.totalReported) : "Not known"}</div><div className="small muted">{terms.terms.period_label} · {totalLines} line(s)</div></div>
+                  <div className="kpi"><div className="kpi-label">Exceptions open</div><div className="kpi-val">{openLines}</div><div className="small muted">{exceptions.filter((i) => i.causeCode).length} cause proven · {exceptions.filter((i) => !i.causeCode).length} cause not identified</div></div>
+                  <div className="kpi" style={{ textAlign: "center" }}>
+                    <div className="ring" style={{ background: `conic-gradient(${ringColour} ${pct}%, var(--rule) 0)` }}><div>{pct}%</div></div>
+                    <div className="kpi-label" style={{ marginTop: 8 }}>Close completion · {resolved}/{totalLines || 0}</div>
+                  </div>
+                </div>
+                {!report ? (
+                  <section className="card stack">
+                    <h2>No verdict yet — unknown means no number</h2>
+                    <p className="muted">Confirm the terms with sources, load the bill, and exceptions will queue here sorted by money at risk.</p>
+                    <div className="row">
+                      <button className="btn primary" onClick={() => setView("setup")}>Fund setup</button>
+                      <button className="btn" onClick={() => void loadSample()}>See sample verdict</button>
+                      <button className="btn" onClick={() => setView("bill")}>Load a bill</button>
+                    </div>
+                  </section>
+                ) : (
+                  <div className="grid" style={{ gridTemplateColumns: "minmax(0,1.9fr) minmax(280px,1fr)" }}>
+                    <section className="card">
+                      <h2>Exceptions queue</h2>
+                      <p className="small muted">Sorted by money at risk. Filtered subtotals are labelled; fund totals never silently change.</p>
+                      {exceptions.length === 0 ? <p className="muted" style={{ marginTop: 10 }}>Arithmetic matches entered terms — GP-only facts not verified.</p> : (
+                        <div className="table-wrap"><table>
+                          <thead><tr><th>Investor / cause</th><th className="num">Variance</th><th>Proof</th><th>Decision</th></tr></thead>
+                          <tbody>{exceptions.map((i) => (
+                            <tr key={i.itemId} onClick={() => setQueuePick(i.itemId)} style={{ cursor: "pointer" }}>
+                              <td><strong>{i.partnerId}</strong><div className="small muted">{i.plainCause ?? "Cause not identified."}</div></td>
+                              <td className="num"><strong>{fmt(i.variance)}</strong></td>
+                              <td>{i.causeCode ? <span className="tag ok">Tier 1 · cause proven</span> : <span className="tag jud">Cause not identified</span>}</td>
+                              <td className="small">{currentDecision(ws, i) ? DECISION_LABELS[currentDecision(ws, i)!.action] : "Needed"}</td>
+                            </tr>))}
+                          </tbody></table></div>
+                      )}
+                    </section>
+                    <aside className="card stack" aria-label="Evidence room">
+                      <div><div className="kpi-label">Evidence room</div>
+                      <h2>{picked ? picked.partnerId : terms.terms.fund_name}</h2>
+                      {picked ? <p className="small">Billed {fmt(picked.reportedAmount)} · Correct {fmt(picked.expectedAmount)} · Variance {fmt(picked.variance)}. {picked.plainCause ?? "Cause not identified — do not name a cause."}</p>
+                        : <p className="small muted">No exception selected.</p>}</div>
+                      <div className="banner">Arithmetic checked. Facts only the GP knows — not verified.</div>
+                      <button className="btn primary" disabled={!picked} onClick={() => { if (picked) { setSelectedId(picked.itemId); setView("results"); } }}>Ask GP first</button>
+                      <button className="btn danger" disabled={!picked?.causeCode} onClick={() => { if (picked) { setSelectedId(picked.itemId); setView("results"); } }}>
+                        {picked?.causeCode ? "Review dispute (gated)" : "Raise dispute — locked"}
+                      </button>
+                      <p className="small muted">Dispute unlocks only where a cause is proven, with a second approver where required. Nothing is sent by Scrutra.</p>
+                    </aside>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
           {view === "home" && (
             <section className="card stack hero">
               <p className="small muted">SAMPLE — invented fund. Nothing leaves this browser.</p>
@@ -935,12 +1228,19 @@ export function App() {
                 <div className="kpi"><div className="kpi-label">Difference</div><div className="kpi-val">{fmt(SAMPLE_VERDICT.difference)}</div></div>
               </div>
               <p className="muted">
-                A mid-quarter step-down the biller ignored. See the full verdict, then drop your own
-                ILPA notice or bill anywhere on this page — it is read locally, never uploaded.
+                Proven cause: step-down ignored. Changing only that rule recalculates to the billed amount exactly.
+                Drop your own ILPA notice or bill anywhere on this page — it is read locally, never uploaded.
               </p>
+              <div className="banner">Arithmetic matches entered terms — GP-only facts not verified. Undisclosed income, waivers and other investors' side letters cannot be verified from LP-visible inputs.</div>
+              <div className="grid">
+                <div className="step-box"><strong>01 · Confirm terms</strong><div className="small muted">Rate, basis, step-down, offset — each with document and page. No source, no verdict.</div></div>
+                <div className="step-box"><strong>02 · Load notice</strong><div className="small muted">CSV, Excel or ILPA template. Rows must add to the stated total.</div></div>
+                <div className="step-box"><strong>03 · Decide defensibly</strong><div className="small muted">Ask GP first. Dispute only where proof is Tier 1, with a second approver.</div></div>
+              </div>
+              <p className="small muted">Personal portfolio project, not for sale. Not advice, not an audit, no assurance. Not affiliated with any GP, administrator, auditor, ILPA or SEC.</p>
               <div className="row">
-                <button className="btn primary" onClick={() => void loadSample()}>See sample verdict</button>
-                <button className="btn" onClick={() => setView("setup")}>Start with my fund</button>
+                <button className="btn primary" onClick={() => void newFund()}>Start with a blank fund</button>
+                <button className="btn" onClick={() => void loadSample()}>See sample verdict</button>
                 <button className="btn" onClick={() => setView("bill")}>Load a bill</button>
               </div>
               <p className="small muted">Drag and drop a .csv, .xlsx or .xls bill onto this page to check it.</p>
@@ -949,6 +1249,32 @@ export function App() {
 
           {view === "overview" && (
             <>
+              <div>
+                <h2 style={{ fontSize: 22 }}>{isSigned ? "Signed. Read-only until reopened as a new version." : openLines > 0 ? `${openLines} decision(s) from sign-off.` : report ? "Ready to sign off, if the blockers below are clear." : "Status, blockers and the next action."}</h2>
+                <p className="lede">Single-fund status — nothing else competing for attention.</p>
+              </div>
+              <div className="steps" aria-label="Close pipeline">
+                {["Intake", "Terms", "Checked", openLines > 0 ? `Decisions · ${openLines} open` : "Decisions", "Sign-off"].map((label, i) => {
+                  const stage = isSigned ? 5 : report ? (openLines > 0 ? 4 : 5) : bill ? 3 : 2;
+                  return <span key={label} className={`step ${i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""}`}>{i + 1 < stage ? "✓ " : ""}{label}</span>;
+                })}
+              </div>
+              <section className="card stack" aria-label="Blockers to sign-off">
+                <h2>Blockers to sign-off</h2>
+                <ul className="problem-list">
+                  <li>{unconfirmed.length === 0 ? "✓" : "✗"} Terms confirmed with sources{unconfirmed.length ? ` — ${unconfirmed.length} unconfirmed` : ""}</li>
+                  <li>{bill ? "✓" : "✗"} Bill total reconciled{bill ? ` — v${bill.version}` : " — no bill loaded"}</li>
+                  <li>{chainOk ? "✓" : "✗"} Integrity chain — {historyLabel}</li>
+                  <li>{ws.approvalLimitUsd ? "✓" : "✗"} Approval limit{ws.approvalLimitUsd ? ` — second approver above ${fmt(ws.approvalLimitUsd)}` : " — not set"}</li>
+                  <li>{openLines === 0 && report ? "✓" : "✗"} Decisions{openLines ? ` — ${openLines} open` : report ? " — all recorded" : " — no report yet"}</li>
+                </ul>
+                {blocker && !isSigned && <div className="banner warn">Sign-off blocked: {blocker}</div>}
+                <div className="row">
+                  <button className="btn primary" onClick={() => setView(openLines > 0 ? "results" : report ? "results" : "setup")}>
+                    {openLines > 0 ? "Resolve open decision" : report ? "Review results" : "Go to fund setup"}
+                  </button>
+                </div>
+              </section>
               <div className="kpi-grid">
                 {(
                   [
@@ -999,6 +1325,8 @@ export function App() {
                         const rows: FundSummaryRow[] = [];
                         for (const f of files) {
                           try {
+                            const tooLarge = importFileSizeError(f.size);
+                            if (tooLarge) throw new Error(tooLarge);
                             const { ws: opened } = await openFundFile(await f.text(), who);
                             rows.push(summarizeFundWorkspace(opened));
                           } catch (err) {
@@ -1014,7 +1342,7 @@ export function App() {
                   </label>
                 </div>
                 {multiFunds.length === 0 ? (
-                  <p className="small muted">Select two or more saved Caliper fund files to review their status side by side.</p>
+                  <p className="small muted">Select two or more saved fund files to review their status side by side.</p>
                 ) : (
                   <div className="table-wrap">
                     <table>
@@ -1055,8 +1383,16 @@ export function App() {
             <>
               <Problems messages={stops} />
               <section className="card">
+                <div className="steps" style={{ marginBottom: 14 }} aria-label="Setup progress">
+                  <span className="step now">1 Terms</span><span className="step">2 Investors</span>
+                  <span className="step">3 Period facts</span>
+                  <span className={`step ${stops.length ? "" : "done"}`}>4 Review problems{stops.length ? ` (${stops.length})` : ""}</span>
+                </div>
                 <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
                   <h2>Fund terms</h2>
+                  <button className="btn" disabled={isSigned || !actor.trim()} onClick={confirmAllTerms}>
+                    Confirm all with sources{actor.trim() ? ` as ${actor.trim()}` : " (enter your name first)"}
+                  </button>
                   <button
                     className="btn"
                     disabled={isSigned}
@@ -1130,13 +1466,17 @@ export function App() {
                             type="checkbox"
                             aria-label={`Confirm ${TERM_LABELS[key].toLowerCase()}`}
                             checked={src.confirmed}
-                            disabled={isSigned || !src.document.trim() || !src.page.trim()}
+                            disabled={isSigned || !src.document.trim() || !src.page.trim() || !actor.trim()}
                             onChange={(e) => updateSource(key, { confirmed: e.target.checked })}
                           />
                           <span>
                             {src.confirmed
-                              ? `Confirmed by ${src.confirmedBy ?? "a name not given"}`
-                              : "I checked this against the document"}
+                              ? src.confirmedBy
+                                ? `Confirmed by ${src.confirmedBy} (as typed)`
+                                : "Confirmed, name not recorded — uncheck and reconfirm with your name"
+                              : actor.trim()
+                                ? `I checked this against the document (${actor.trim()})`
+                                : "Enter your name to confirm"}
                           </span>
                         </label>
                       </div>
@@ -1149,7 +1489,7 @@ export function App() {
                 <div>
                   <h2>Investors</h2>
                   <p className="muted small">
-                    Needs <span className="mono">partner_id, commitment_usd</span>. May include{" "}
+                    Discounts: write <span className="mono">10%</span> for 10% (bare 10 is refused, never 1000%), or the decimal 0.10. Needs <span className="mono">partner_id, commitment_usd</span>. May include{" "}
                     <span className="mono">
                       partner_name, is_gp, fee_exempt, fee_discount_pct, fee_rate_override, excused_deal_ids, prior_offset_carryforward
                     </span>
@@ -1196,7 +1536,12 @@ export function App() {
                             <td className="mono">{p.partner_id}</td>
                             <td>{p.partner_name ?? ""}</td>
                             <td className="num">{fmt(String(p.commitment_usd))}</td>
-                            <td className="num">{asPercent(String(p.fee_discount_pct ?? "0"))}</td>
+                            <td className="num" style={{ minWidth: 150 }}>
+                              <PercentInput label={`Discount ${p.partner_id}`} value={String(p.fee_discount_pct ?? "0")}
+                                bounds={DISCOUNT_BOUNDS} disabled={isSigned}
+                                onCommit={(decimal) => edit(patchActive((tv) => ({ ...tv, terms: { ...tv.terms,
+                                  partners: (tv.terms.partners ?? []).map((x) => x.partner_id === p.partner_id ? { ...x, fee_discount_pct: decimal } : x) } })))} />
+                            </td>
                             <td>{p.is_gp || p.fee_exempt ? "No" : "Yes"}</td>
                           </tr>
                         ))}
@@ -1214,7 +1559,11 @@ export function App() {
 
           {view === "bill" && (
             <section className="card stack">
-              <h2>Administrator's bill</h2>
+              <h2>Load the notice. Reconcile before checking.</h2>
+              <div className="drop" aria-label="Drop notice here">
+                <strong>Drop notice here</strong>
+                <div className="small muted">.csv · .xlsx · .xls · ILPA template · drag anywhere on this page. Present-not-checked lines are listed and excluded, never silently treated as checked.</div>
+              </div>
               <p className="muted small">
                 An ILPA Capital Call &amp; Distribution notice (.xlsx) is read as it stands. Otherwise needs{" "}
                 <span className="mono">partner_id, reported_amount</span>. May include{" "}
@@ -1301,9 +1650,17 @@ export function App() {
                 />
               </Field>
               {bill && (
-                <p className="small muted">
-                  Loaded: v{bill.version} ({bill.fileName}), {bill.items.length} line(s), total {fmt(bill.totalReported)}
-                </p>
+                <>
+                  <p className="small muted">
+                    Loaded: v{bill.version} ({bill.fileName}), {bill.items.length} line(s) checked, total {fmt(bill.totalReported)}
+                  </p>
+                  {(bill.notChecked?.length ?? 0) > 0 && (
+                    <div className="banner warn" role="status">
+                      Present on the notice, not checked (saved with the bill, not in the checked total):{" "}
+                      {bill.notChecked!.map((l) => `${l.type} ${l.amount} — ${l.description} (row ${l.row})`).join("; ")}.
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
@@ -1330,6 +1687,13 @@ export function App() {
               )}
               <Problems messages={stops} />
               {!bill && <div className="banner">No bill is loaded yet.</div>}
+              {bill && (bill.notChecked?.length ?? 0) > 0 && (
+                <div className="banner warn" role="status">
+                  Present on the notice, not checked (saved with the bill, not in the checked total):{" "}
+                  {bill.notChecked!.map((l) => `${l.type} ${l.amount} — ${l.description} (row ${l.row})`).join("; ")}.
+                  {" "}{GP_ONLY_CAVEAT}.
+                </div>
+              )}
               {!report && review.expected && (
                 <section className="card">
                   <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
@@ -1389,7 +1753,7 @@ export function App() {
                           className="btn"
                           onClick={() => {
                             const selected = selectFees(report.items, feeView).rows;
-                            const csv = exportFeesCsv(selected);
+                            const csv = exportFeesCsv(selected, bill?.notChecked ?? []);
                             const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
                             const url = URL.createObjectURL(blob);
                             const a = document.createElement("a");
@@ -1404,7 +1768,7 @@ export function App() {
                         <button
                           className="btn"
                           onClick={() => {
-                            const res = buildAllStatementsZip(terms.terms.partners ?? [], report, isSigned);
+                            const res = buildAllStatementsZip(terms.terms.partners ?? [], report, isSigned, bill?.notChecked ?? []);
                             if (!res.ok) {
                               setError(res.error);
                               return;
@@ -1462,6 +1826,20 @@ export function App() {
                         )}
                       </div>
                     </div>
+                    <div className="chips" style={{ marginBottom: 10 }} role="group" aria-label="Result filters">
+                      {([["all", "All"], ["tier", "Dispute-ready"], ["ask", "Ask GP"], ["rounding", "Rounding"]] as const).map(([id, label]) => (
+                        <button key={id} className={`chip ${resultChip === id ? "on" : ""}`} aria-pressed={resultChip === id}
+                          onClick={() => setResultChip(id)}>{label}</button>
+                      ))}
+                      {resultChip !== "all" && (() => {
+                        const rows = selectFees(report.items, feeView).rows.filter((i) =>
+                          resultChip === "tier" ? Boolean(i.causeCode) && needsDecision(i)
+                          : resultChip === "ask" ? needsDecision(i) && !i.causeCode
+                          : i.varianceBucket === "ROUNDING_CONVENTION_DELTA");
+                        const subtotal = rows.reduce((sum, i) => sum + Number(i.variance ?? 0), 0);
+                        return <span className="small muted">Filtered subtotal ({rows.length} line(s)): {fmt(subtotal.toFixed(2))} variance — fund totals above are unchanged.</span>;
+                      })()}
+                    </div>
                     <div className="row" style={{ marginBottom: 10 }}>
                       <input
                         aria-label="Filter fees"
@@ -1495,9 +1873,17 @@ export function App() {
                           <span>Correct: <strong>{fmt(bl.formatted.correct)}</strong></span>
                           <span>+ Overbilled: <strong>{fmt(bl.formatted.overbilled)}</strong></span>
                           <span>− Underbilled: <strong>{fmt(bl.formatted.underbilled)}</strong></span>
+                          <span>− Missing: <strong>{fmt(bl.formatted.missing)}</strong></span>
                           <span>+ Rounding: <strong>{fmt(bl.formatted.rounding)}</strong></span>
+                          <span>+ Not checked: <strong>{fmt(bl.formatted.notChecked)}</strong></span>
                           <span>= Billed: <strong>{fmt(bl.formatted.billed)}</strong></span>
-                          <span className="tag plain">{bl.reconciled ? "Balanced" : "Check balance"}</span>
+                          <span className="tag plain">
+                            {!bl.reconciled
+                              ? "Check balance"
+                              : !bl.allChecked
+                                ? "Reconciled — some money not checked"
+                                : "Balanced"}
+                          </span>
                         </div>
                       );
                     })()}
@@ -1536,7 +1922,11 @@ export function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {selectFees(report.items, feeView).rows.map((item) => {
+                          {selectFees(report.items, feeView).rows.filter((i) =>
+                            resultChip === "all" ? true
+                            : resultChip === "tier" ? Boolean(i.causeCode) && needsDecision(i)
+                            : resultChip === "ask" ? needsDecision(i) && !i.causeCode
+                            : i.varianceBucket === "ROUNDING_CONVENTION_DELTA").map((item) => {
                             const dec = currentDecision(ws, item);
                             const status = LINE_STATUS[item.coverageStatus];
                             return (
@@ -1662,7 +2052,28 @@ export function App() {
             </>
           )}
 
-          {view === "tieout" && <TieOutPanel fundName={terms.terms.fund_name ?? ""} fmt={fmt} />}
+          {view === "tieout" && (
+            <TieOutPanel
+              key={`${terms.terms.fund_id}-${ws.activeTermsVersion}-${latestTieOut(ws, ws.activeTermsVersion)?.version ?? 0}`}
+              saved={latestTieOut(ws, ws.activeTermsVersion)}
+              onSave={saveTieOut}
+              prefill={tieOutPrefill({
+                fundName: terms.terms.fund_name ?? "",
+                currency: cur,
+                periodStart: terms.terms.period_start,
+                periodEnd: terms.terms.period_end,
+                basis: String(terms.terms.fee_basis_pre_step_down ?? ""),
+                annualRate: String(terms.terms.annual_fee_rate_pre ?? ""),
+                stepDownDate: terms.terms.step_down_date ?? null,
+                rateAfter: String(terms.terms.annual_fee_rate_post ?? ""),
+                totalCommitments: (terms.terms.partners ?? [])
+                  .reduce((sum, x) => sum + Number(x.commitment_usd || 0), 0).toFixed(2),
+                billingTiming: terms.facts.billingTiming ?? "",
+                stepDownPeriodRule: terms.terms.step_down_period_rule ?? "",
+              })}
+              fmt={fmt}
+            />
+          )}
 
           {view === "history" && (
             <>
@@ -1729,10 +2140,50 @@ export function App() {
                 )}
                 {inspectedBill && (
                   <div className="step-box">
-                    <strong>Bill v{inspectedBill.version}</strong>: {inspectedBill.fileName}, {inspectedBill.items.length} line(s),
+                    <strong>Bill v{inspectedBill.version}</strong>: {inspectedBill.fileName}, {inspectedBill.items.length} line(s) checked,
                     total {fmt(inspectedBill.totalReported)}
+                    {(inspectedBill.notChecked?.length ?? 0) > 0 && (
+                      <div>
+                        Present on the notice, not checked (saved with the bill):{" "}
+                        {inspectedBill.notChecked!.map((l) => `${l.type} ${l.amount} — ${l.description} (row ${l.row})`).join("; ")}
+                      </div>
+                    )}
+                    {inspectedBill.noticeMeta && (
+                      <div className="small muted">
+                        Notice investor {inspectedBill.noticeMeta.lpId}, commitment {inspectedBill.noticeMeta.lpCommitment || "not stated"},
+                        notice date {inspectedBill.noticeMeta.noticeDate || "not stated"}, due {inspectedBill.noticeMeta.dueDate || "not stated"};
+                        supplemental gross {inspectedBill.noticeMeta.supplemental.gross || "not given"}, waiver{" "}
+                        {inspectedBill.noticeMeta.supplemental.waiver || "not given"}, offset{" "}
+                        {inspectedBill.noticeMeta.supplemental.offset || "not given"}, net{" "}
+                        {inspectedBill.noticeMeta.supplemental.net || "not given"}.
+                      </div>
+                    )}
                   </div>
                 )}
+                {(ws.tieOuts?.length ?? 0) > 0 && (
+                  <div className="step-box">
+                    <strong>Saved tie-outs</strong>
+                    <ul className="problem-list">
+                      {ws.tieOuts!.map((t) => (
+                        <li key={t.version}>
+                          {tieOutSummary(t)} — saved by {t.savedBy} at {t.savedAt.slice(0, 19)} (name typed, not proven)
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+              <section className="card stack">
+                <h2>Audit ledger</h2>
+                <div className="banner">Integrity check: {historyLabel}. Terms v{ws.activeTermsVersion} · Bill {ws.activeBillVersion ? `v${ws.activeBillVersion}` : "none"} · {ws.log.length} log entries{ws.log.length ? ` · chain head ${String((ws.log[ws.log.length - 1] as { hash?: string }).hash ?? "").slice(0, 8)}…` : ""}</div>
+                {ws.signOffs.length > 0 && (
+                  <ul className="problem-list">
+                    {ws.signOffs.map((so) => (
+                      <li key={so.version}>Signed off by {so.signedBy} (as typed) · {so.signedAt.slice(0, 10)} · terms v{so.termsVersion}, bill v{so.billVersion} — read-only; reopen creates a new version.</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="small muted">Exports are formula-injection-safe and carry the caveat: {GP_ONLY_CAVEAT}. Investor statements are cross-investor leak-checked. Recorded approval is not verified identity.</p>
               </section>
               <section className="card">
                 <h2>History</h2>
@@ -1771,7 +2222,8 @@ export function App() {
           )}
         </div>
         <footer className="app-footer small muted">
-          Caliper v{CALIPER_VERSION} · build {CALIPER_BUILD_SHA.slice(0, 12)} · zero third-party requests ·
+          Scrutra. — Every fee, under scrutiny. Personal portfolio project · Not advice · Not an audit ·
+          v{CALIPER_VERSION} · build {CALIPER_BUILD_SHA.slice(0, 12)} · zero network calls ·
           documents stay on this computer · session autosave clears when this tab closes
         </footer>
       </main>
@@ -1781,7 +2233,7 @@ export function App() {
         if (!p) return null;
         return (
           <div className="drawer-backdrop" onClick={() => setSelectedExpectedId(null)}>
-            <div className="drawer" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onKeyDown={trapTab}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <h2>{p.partnerId}: expected fee working</h2>
                 <button className="btn" autoFocus onClick={() => setSelectedExpectedId(null)}>
@@ -1807,7 +2259,7 @@ export function App() {
       })()}
       {selected && (
         <div className="drawer-backdrop" onClick={() => setSelectedId(null)}>
-          <div className="drawer" role="dialog" aria-modal="true" aria-label={`${selected.partnerId} working`} onClick={(e) => e.stopPropagation()}>
+          <div className="drawer" role="dialog" aria-modal="true" aria-label={`${selected.partnerId} working`} onClick={(e) => e.stopPropagation()} onKeyDown={trapTab}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h2>
                 {selected.partnerId}: {CATEGORY_LABELS[selected.category] ?? selected.category}
@@ -1843,12 +2295,24 @@ export function App() {
                 <Field label="Reason">
                   <input value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} />
                 </Field>
+                <p className="small muted">
+                  {selected.causeCode
+                    ? "Tier 1: a proven cause recalculates to the billed amount exactly."
+                    : "Cause not identified. Ask the GP/admin first — do not name a cause you cannot prove."}
+                  {needsSecondPerson(ws, selected) ? " A second approver (maker ≠ approver) is required before dispute/sign-off." : ""}
+                  {" "}Nothing is sent by Scrutra; copy-ready text only.
+                </p>
                 <div className="row">
-                  <button className="btn" onClick={() => void decide(selected, "DISPUTE")}>
-                    Dispute
+                  <button className="btn primary" onClick={() => void decide(selected, "ASK_ADMIN")}>
+                    Ask GP / administrator first
                   </button>
-                  <button className="btn" onClick={() => void decide(selected, "ASK_ADMIN")}>
-                    Ask administrator
+                  <button
+                    className="btn danger"
+                    disabled={!selected.causeCode || (needsSecondPerson(ws, selected) && !secondActor.trim() && !currentDecision(ws, selected)?.secondApprover)}
+                    title={!selected.causeCode ? "Locked: cause not identified" : needsSecondPerson(ws, selected) ? "Enter the second approver's name below first" : ""}
+                    onClick={() => void decide(selected, "DISPUTE")}
+                  >
+                    {selected.causeCode ? "Raise dispute" : "Raise dispute — locked"}
                   </button>
                   <button className="btn danger" onClick={() => void decide(selected, "ACCEPT")}>
                     Accept as billed
@@ -1903,7 +2367,6 @@ export function App() {
             {preparedTerms && (
               <DiagnosticsPanel
                 terms={preparedTerms}
-                priorTerms={priorPreparedTerms}
                 item={selected}
                 fmt={fmt}
               />
@@ -1912,6 +2375,37 @@ export function App() {
         </div>
       )}
     </div>
+      {undoWs && (
+        <div className="toast" role="status">
+          <span>{undoWs.label} Previous fund is still recoverable.</span>
+          <button className="btn" onClick={() => { replace(undoWs.ws, undoWs.logged, undoWs.saved); setUndoWs(null); say("Restored the previous fund."); }}>Undo</button>
+          <button className="btn" onClick={() => setUndoWs(null)}>Dismiss</button>
+        </div>
+      )}
+      {paletteOpen && (
+        <div className="drawer-backdrop" onClick={() => setPaletteOpen(false)}>
+          <div className="drawer" role="dialog" aria-modal="true" aria-label="Search and go to" onClick={(e) => e.stopPropagation()} style={{ width: "min(440px,100%)" }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h2>Go to</h2>
+              <button className="btn" autoFocus onClick={() => setPaletteOpen(false)}>Close (Esc)</button>
+            </div>
+            <nav className="nav" aria-label="Quick navigation">
+              {nav.map(([id, label, badge]) => (
+                <button key={id} className="nav-item" aria-current={view === id ? "page" : undefined}
+                  onClick={() => { setView(id); setPaletteOpen(false); }}>
+                  <span>{label}</span>{badge && <span className="nav-badge">{badge}</span>}
+                </button>
+              ))}
+            </nav>
+            <div className="row">
+              <button className="btn" onClick={() => { setPaletteOpen(false); void saveFile(); }}>Save fund file</button>
+              <button className="btn" onClick={() => { setPaletteOpen(false); void newFund(); }}>New fund (blank)</button>
+              <button className="btn" onClick={() => { setPaletteOpen(false); void loadSample(); }}>Load sample</button>
+            </div>
+            <p className="small muted">Real actions only. Documents never leave this computer.</p>
+          </div>
+        </div>
+      )}
       <AuditorRecord
         ws={ws}
         terms={terms}

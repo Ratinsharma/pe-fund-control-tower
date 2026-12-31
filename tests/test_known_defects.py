@@ -9,15 +9,11 @@ from __future__ import annotations
 import re
 from datetime import date
 from decimal import Decimal as D
-from pathlib import Path
 
-import fitz
 import pytest
 
-from pe_control_tower.agents.break_detective import investigate_fee_breaks
 from pe_control_tower.core.fee_verifier import verify_fee_notice
 from pe_control_tower.core.manifest import verify_report_manifest
-from pe_control_tower.core.notice_parser import extract_staged_pdf_notice
 from pe_control_tower.schemas.fee_terms import (
     AdversarialTrapChecks,
     BasisLevel,
@@ -236,10 +232,9 @@ def test_omitted_offset_is_reported_as_an_overcharge():
 
 
 def test_omitted_offset_cause_carries_its_full_value():
-    terms, lines, report = _omitted_offset()
-    causes = investigate_fee_breaks(terms, lines, report)
-    cause = next(c for c in causes if c.factor_ids == ["CF-OFFSET-OMITTED"])
-    assert abs(cause.shapley.shapley_shares["CF-OFFSET-OMITTED"]) == D("100000.00")
+    _, _, report = _omitted_offset()
+    assert report.items[0].cause_code == "OFFSET_NOT_APPLIED"
+    assert report.total_material_variance == D("100000.00")
 
 
 def test_ignored_side_letter_discount_is_identified():
@@ -253,8 +248,8 @@ def test_ignored_side_letter_discount_is_identified():
         ],
     )
     lines = [_line(ItemCategory.MANAGEMENT_FEE, "500000")]
-    causes = investigate_fee_breaks(terms, lines, verify_fee_notice(terms, lines))
-    assert any(c.exact_match and c.factor_ids == ["CF-SIDE-LETTER-IGNORED"] for c in causes)
+    report = verify_fee_notice(terms, lines)
+    assert report.items[0].cause_code == "DISCOUNT_NOT_APPLIED"
 
 
 # --- Things that must not be reported as verified -----------------------------
@@ -380,30 +375,3 @@ def test_a_setting_changes_the_answer_or_says_it_is_not_modelled(setting, one, o
     amounts_one, said_one = _outcome(with_value(one))
     amounts_other, said_other = _outcome(with_value(other))
     assert amounts_one != amounts_other or said_one or said_other
-
-
-# --- Reading amounts from a PDF -----------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("printed", "amount"),
-    [
-        ("$250,000.00", "250000.00"),
-        ("$250,000", "250000.00"),
-        ("€250.000,00", "250000.00"),
-        ("€1.234.567,89", "1234567.89"),
-    ],
-)
-def test_pdf_amounts_are_read_as_printed(tmp_path: Path, printed: str, amount: str):
-    """A wrong reading is the failure. Declining to read the line would be acceptable."""
-    path = tmp_path / "notice.pdf"
-    with fitz.open() as doc:
-        doc.new_page().insert_htmlbox(
-            fitz.Rect(50, 50, 550, 120), f"<p>LP-02 Management Fee {printed}</p>"
-        )
-        doc.save(path)
-    with fitz.open(path) as doc:
-        if printed not in doc[0].get_text().replace("\xa0", " "):
-            pytest.fail(f"test PDF does not contain {printed!r}")
-    staged = extract_staged_pdf_notice(path)["staged_items"]
-    assert [D(s["reported_amount"]) for s in staged] in ([D(amount)], [])

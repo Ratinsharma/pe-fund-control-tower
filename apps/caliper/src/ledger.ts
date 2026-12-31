@@ -9,6 +9,7 @@
 
 import type { FeeTermSheetInput, NoticeLineItemInput } from "@caliper/engine";
 import type { PeriodFacts } from "./facts.ts";
+import type { TieOutInput, TieOutResult } from "./tieOut.ts";
 
 export interface LogEntry {
   seq: number;
@@ -40,6 +41,28 @@ export interface TermsVersion {
   facts: PeriodFacts;
 }
 
+/** A line that was on the notice but is not modelled (e.g. partnership
+ * expenses). It is saved with the bill, listed as present-not-checked, and
+ * never counted in the checked total — part of a notice must not vanish. */
+export interface NotCheckedNoticeLine {
+  row: number;
+  type: string;
+  description: string;
+  amount: string;
+}
+
+/** Notice header/supplemental facts as printed, saved with the bill. */
+export interface NoticeMeta {
+  notChecked: NotCheckedNoticeLine[];
+  fundName: string;
+  currency: string;
+  lpId: string;
+  lpCommitment: string;
+  noticeDate: string;
+  dueDate: string;
+  supplemental: { gross: string; waiver: string; offset: string; net: string };
+}
+
 export interface BillVersion {
   version: number;
   savedAt: string;
@@ -49,6 +72,54 @@ export interface BillVersion {
   /** Which terms version (period) this bill was loaded against. Absent on older files. */
   termsVersion?: number;
   items: NoticeLineItemInput[];
+  /** Unmodelled notice lines (expenses etc.), saved — never silently dropped. */
+  notChecked?: NotCheckedNoticeLine[];
+  /** Whole notice header/supplemental block, when the notice carried one. */
+  noticeMeta?: NoticeMeta;
+}
+
+/** Builds the bill version to save, keeping every part of the notice. */
+export function billVersionFromLoad(args: {
+  version: number;
+  savedAt: string;
+  savedBy: string;
+  fileName: string;
+  totalReported: string;
+  termsVersion: number;
+  items: NoticeLineItemInput[];
+  noticeMeta?: NoticeMeta;
+}): BillVersion {
+  return {
+    version: args.version,
+    savedAt: args.savedAt,
+    savedBy: args.savedBy,
+    fileName: args.fileName,
+    totalReported: args.totalReported,
+    termsVersion: args.termsVersion,
+    items: args.items,
+    notChecked: args.noticeMeta ? structuredClone(args.noticeMeta.notChecked) : [],
+    ...(args.noticeMeta ? { noticeMeta: structuredClone(args.noticeMeta) } : {}),
+  };
+}
+
+/** One saved fund-total tie-out: inputs, result and the printed workpaper. */
+export interface TieOutRecord {
+  version: number;
+  savedAt: string;
+  savedBy: string;
+  termsVersion: number;
+  input: TieOutInput;
+  result: TieOutResult;
+  workpaper: string;
+}
+
+/** Latest saved tie-out for a terms version, or null when none was saved. */
+export function latestTieOut(
+  ws: FundWorkspaceFile,
+  termsVersion: number,
+): TieOutRecord | null {
+  const matches = (ws.tieOuts ?? []).filter((t) => t.termsVersion === termsVersion);
+  return matches.length > 0 ? matches[matches.length - 1]! : null;
 }
 
 export type DecisionAction = "ACCEPT" | "DISPUTE" | "ASK_ADMIN";
@@ -86,6 +157,8 @@ export interface FundWorkspaceFile {
   billVersions: BillVersion[];
   decisions: Record<string, LineDecision>;
   signOffs: QuarterSignOff[];
+  /** Saved tie-outs, oldest first. Absent on files from before they were saved. */
+  tieOuts?: TieOutRecord[];
   reopenedFromVersion?: number;
   /** Set when this file once failed its check. It stays, and it blocks sign-off. */
   integrityFailure?: string;
@@ -302,6 +375,26 @@ export async function verifyWorkspace(ws: FundWorkspaceFile): Promise<ChainCheck
   return chain;
 }
 
+/**
+ * History check for the state the log actually recorded (the logged
+ * baseline), as opposed to typed-but-not-yet-logged edits on top of it.
+ * A brand-new blank file has no history yet and passes as such; a file
+ * with bills/decisions/sign-offs but no log has had its history removed.
+ */
+export async function verifyRecordedState(ws: FundWorkspaceFile): Promise<ChainCheckResult> {
+  if (ws.log.length === 0) {
+    const hasRecord =
+      ws.billVersions.length > 0 ||
+      ws.signOffs.length > 0 ||
+      Object.keys(ws.decisions).length > 0 ||
+      (ws.tieOuts?.length ?? 0) > 0;
+    return hasRecord
+      ? { ok: false, message: "The file has bills, decisions or sign-offs but no history, so its contents cannot be checked." }
+      : { ok: true, message: "No history yet: nothing has been recorded in this file." };
+  }
+  return verifyWorkspace(ws);
+}
+
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
@@ -330,7 +423,34 @@ export function parseWorkspaceFile(text: string): FundWorkspaceFile {
     ) &&
     (raw.termsVersions as Record<string, unknown>[]).some((t) => t.version === raw.activeTermsVersion) &&
     versions(raw.billVersions, "items") &&
-    (raw.billVersions as Record<string, unknown>[]).every((b) => Array.isArray(b.items)) &&
+    (raw.billVersions as Record<string, unknown>[]).every(
+      (b) =>
+        Array.isArray(b.items) &&
+        (b.notChecked === undefined ||
+          (Array.isArray(b.notChecked) &&
+            b.notChecked.every(
+              (l) =>
+                isRecord(l) &&
+                typeof l.row === "number" &&
+                typeof l.type === "string" &&
+                typeof l.description === "string" &&
+                typeof l.amount === "string",
+            ))) &&
+        (b.noticeMeta === undefined || isRecord(b.noticeMeta)),
+    ) &&
+    (raw.tieOuts === undefined ||
+      (Array.isArray(raw.tieOuts) &&
+        raw.tieOuts.every(
+          (t) =>
+            isRecord(t) &&
+            typeof t.version === "number" &&
+            typeof t.savedAt === "string" &&
+            typeof t.savedBy === "string" &&
+            typeof t.termsVersion === "number" &&
+            isRecord(t.input) &&
+            isRecord(t.result) &&
+            typeof t.workpaper === "string",
+        ))) &&
     isRecord(raw.decisions) &&
     Array.isArray(raw.signOffs) &&
     raw.signOffs.every(isRecord) &&

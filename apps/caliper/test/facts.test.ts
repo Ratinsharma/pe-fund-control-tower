@@ -50,6 +50,8 @@ const INCOME: CompanyFeeRow = {
 
 const facts = (patch: Partial<PeriodFacts>): PeriodFacts => ({
   ...EMPTY_FACTS,
+  billingTiming: "IN_ARREARS",
+  creditScope: "ENTERED_INVESTORS",
   offsetAnswer: "NO",
   investedTiming: "DAILY",
   waiverAnswer: "NO",

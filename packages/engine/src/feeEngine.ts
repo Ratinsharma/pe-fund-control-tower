@@ -167,8 +167,13 @@ function normalizePartner(p: PartnerFeeOverrideInput): NormalizedPartner {
     p.fee_rate_override !== undefined && p.fee_rate_override !== null
       ? toRat(p.fee_rate_override, ZERO, `partner[${pid}].fee_rate_override`)
       : null;
-  if (feeRateOverride !== null && (cmpRat(feeRateOverride, ZERO) < 0 || cmpRat(feeRateOverride, ONE) > 0)) {
-    throw new Error(`partner[${pid}].fee_rate_override must be in [0, 1]`);
+  if (
+    feeRateOverride !== null &&
+    (cmpRat(feeRateOverride, ZERO) < 0 || cmpRat(feeRateOverride, rat(1n, 10n)) > 0)
+  ) {
+    throw new Error(
+      `partner[${pid}].fee_rate_override must be in [0, 0.1] (at most 10%/yr; rates are decimals, 1.5% is 0.015)`,
+    );
   }
   const priorOffsetCarryforward = toRat(
     p.prior_offset_carryforward,
@@ -255,11 +260,15 @@ function activeFeeBases(
   periodStart: YMD,
   periodEnd: YMD,
   stepDownDate: YMD | null,
+  stepDownPeriodRule: string | null | undefined,
 ): Set<string> {
   const dated = trigger !== "NONE" && stepDownDate !== null;
   const post = dated && cmpYmd(periodStart, stepDownDate) > 0;
   const split =
-    dated && cmpYmd(periodStart, stepDownDate) <= 0 && cmpYmd(stepDownDate, periodEnd) < 0;
+    dated &&
+    cmpYmd(periodStart, stepDownDate) <= 0 &&
+    cmpYmd(stepDownDate, periodEnd) < 0 &&
+    stepDownPeriodRule !== "OPENING_WHOLE_PERIOD";
   const bases = new Set<string>();
   if (!post) bases.add(preBasis);
   if (post || split) bases.add(postBasis);
@@ -363,12 +372,96 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
     });
   }
 
-  // Settings matching Python `_unmodelled_setting_warnings`
-  if (billingTiming === "IN_ADVANCE") {
+  // Billing timing states which period the bill covers; mid-period step-downs
+  // under IN_ADVANCE must explicitly specify how the period is charged.
+  if (billingTiming !== "IN_ARREARS" && billingTiming !== "IN_ADVANCE") {
     issues.push({
       field: "billing_timing",
-      value: billingTiming,
-      reason: "Billing in advance is not modelled.",
+      value: String(billingTiming),
+      reason: `Billing timing '${billingTiming}' is not modelled. It must be IN_ARREARS or IN_ADVANCE, never assumed.`,
+    });
+  }
+
+  const hasMidPeriodStepDown =
+    trigger !== "NONE" &&
+    stepDownDate !== null &&
+    cmpYmd(periodStart, stepDownDate) <= 0 &&
+    cmpYmd(stepDownDate, periodEnd) < 0;
+  const stepDownPeriodRule = terms.step_down_period_rule ?? null;
+  if (stepDownPeriodRule === "OTHER") {
+    issues.push({
+      field: "step_down_period_rule",
+      value: stepDownPeriodRule,
+      reason: "Another step-down period rule is not modelled. No verdict is shown.",
+    });
+  } else if (stepDownPeriodRule === "NOT_SURE") {
+    issues.push({
+      field: "step_down_period_rule",
+      value: stepDownPeriodRule,
+      reason: "Not known how the agreement charges a period that contains a step-down. No verdict is shown.",
+    });
+  } else if (
+    stepDownPeriodRule !== null &&
+    stepDownPeriodRule !== "SPLIT_BY_DAYS" &&
+    stepDownPeriodRule !== "OPENING_WHOLE_PERIOD"
+  ) {
+    issues.push({
+      field: "step_down_period_rule",
+      value: String(stepDownPeriodRule),
+      reason: `Step-down period rule '${stepDownPeriodRule}' is not modelled.`,
+    });
+  } else if (billingTiming === "IN_ADVANCE" && hasMidPeriodStepDown && stepDownPeriodRule === null) {
+    issues.push({
+      field: "step_down_period_rule",
+      value: "",
+      reason: "Not answered: how does the agreement charge a period billed in advance that contains a step-down?",
+    });
+  }
+
+  // Rate caps / percent traps: rates are stored decimals (2% is 0.02).
+  // Anything above 10%/yr is refused, never calculated.
+  const maxAnnualRate = rat(1n, 10n);
+  for (const [field, raw, fallback] of [
+    ["annual_fee_rate_pre", terms.annual_fee_rate_pre, rat(2n, 100n)],
+    ["annual_fee_rate_post", terms.annual_fee_rate_post, rat(15n, 1000n)],
+  ] as const) {
+    const rate = toRat(raw, fallback, field);
+    if (cmpRat(rate, ZERO) < 0 || cmpRat(rate, maxAnnualRate) > 0) {
+      issues.push({
+        field,
+        value: String(raw ?? ""),
+        reason: `${field} is above 10% a year or below zero. Rates are stored as decimals: 2% is 0.02, never 2.`,
+      });
+    }
+  }
+  const offsetPercentage = toRat(terms.offset_percentage, ONE, "offset_percentage");
+  if (cmpRat(offsetPercentage, ZERO) < 0 || cmpRat(offsetPercentage, ONE) > 0) {
+    issues.push({
+      field: "offset_percentage",
+      value: String(terms.offset_percentage ?? ""),
+      reason: "offset_percentage must be between 0 and 1. It is stored as a decimal: 80% is 0.8, never 80.",
+    });
+  }
+  const feeWaiverAmount = toRat(terms.fee_waiver_amount, ZERO, "fee_waiver_amount");
+  if (cmpRat(feeWaiverAmount, ZERO) < 0) {
+    issues.push({
+      field: "fee_waiver_amount",
+      value: String(terms.fee_waiver_amount ?? ""),
+      reason: "fee_waiver_amount must not be negative.",
+    });
+  }
+  if (deals.some((d) => cmpRat(d.fundOwnershipShare, ZERO) < 0 || cmpRat(d.fundOwnershipShare, ONE) > 0)) {
+    issues.push({
+      field: "portfolio_fee_items.fund_ownership_share",
+      value: "",
+      reason: "fund_ownership_share must be between 0 and 1. It is stored as a decimal: 80% is 0.8, never 80.",
+    });
+  }
+  if (deals.some((d) => cmpRat(d.grossAmount, ZERO) < 0)) {
+    issues.push({
+      field: "portfolio_fee_items.gross_amount",
+      value: "",
+      reason: "A portfolio-company income amount must not be negative.",
     });
   }
 
@@ -386,7 +479,15 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
     });
   }
 
-  const activeBases = activeFeeBases(preBasis, postBasis, trigger, periodStart, periodEnd, stepDownDate);
+  const activeBases = activeFeeBases(
+    preBasis,
+    postBasis,
+    trigger,
+    periodStart,
+    periodEnd,
+    stepDownDate,
+    stepDownPeriodRule,
+  );
   if (activeBases.has("NET_INVESTED_CAPITAL")) {
     issues.push({
       field: "fee_basis_post_step_down",
@@ -635,7 +736,8 @@ function computeInternal(terms: FeeTermSheetInput, strictNotModelled: boolean): 
     stepDownTrigger !== "NONE" &&
     stepDownDate !== null &&
     cmpYmd(periodStart, stepDownDate) <= 0 &&
-    cmpYmd(stepDownDate, periodEnd) < 0;
+    cmpYmd(stepDownDate, periodEnd) < 0 &&
+    terms.step_down_period_rule !== "OPENING_WHOLE_PERIOD";
 
   const feePayingPartners = partners.filter(
     (p) => !p.feeExempt && !(traps.exclude_gp_commitment_from_fee_base && p.isGp),

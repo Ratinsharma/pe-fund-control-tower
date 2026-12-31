@@ -8,7 +8,8 @@ const TCW: TieOutInput = {
   ...EMPTY_TIE_OUT, fundName: "TCW Direct Lending", periodStart: "2020-01-01", periodEnd: "2020-03-31",
   basis: "INVESTED_CAPITAL", annualRate: "0.0075", basisAmount: "1073039675",
   basisDocument: "10-K schedule of investments", basisPage: "1", totalCommitments: "2013469800",
-  filedFee: "2012000", feeDocument: "10-Q Q1 2020", feePage: "1", roundingUnit: "1000",
+  filedFee: "2012", feeDocument: "10-Q Q1 2020", feePage: "1", roundingUnit: "1000",
+  offsetDisclosed: "0", waiverDisclosed: "0", billingTiming: "IN_ARREARS",
 };
 describe("tie out fund total", () => {
   test("TCW Q1 2020 matches within filing rounding", () => {
@@ -30,28 +31,13 @@ describe("tie out fund total", () => {
     expect(r.verdict).toBeNull();
     expect(r.problems.some((p) => p.message.includes("fund-vs-share"))).toBe(true);
   });
-  test("NAV unknown definition/scope/vintage: no verdict, no number", () => {
+  test("NAV basis is NOT_EVALUATED: no verdict, no number, even fully specified", () => {
     const r = tieOut({ ...TCW, basis: "NAV" });
     expect(r.verdict).toBeNull();
     expect(r.expected).toBeNull();
-    expect(r.problems.some((p) => p.message.includes("NAV definition unknown"))).toBe(true);
-  });
-  test("NAV average two quarter-ends Kennedy Q1 2025 near-tie, split verdict", () => {
-    // Hand: avg(447,065,753, 514,827,007)=480,946,380 x 0.3125% = 1,502,957.44
-    // Filed 1,504,233 (+0.085%): near-tie within 0.2%, never exact.
-    const r = tieOut({ ...TCW, basis: "NAV", navVariant: "AVERAGE_TWO_QUARTER_ENDS",
-      basisAmount: "514827007", navPriorAmount: "447065753", annualRate: "0.0125",
-      filedFee: "1504233", roundingUnit: "1", nearTiePct: "0.2", totalCommitments: "",
-      navFeeTiming: "PRE_FEE", navCash: "INCLUDED", navLeverage: "EXCLUDED",
-      navUndrawn: "EXCLUDED", navUnrealisedGains: "INCLUDED", navSubLine: "EXCLUDED",
-      navScope: "FUND", navVintage: "AUDITED", valuationLagDays: "45", trueUpExpected: "YES" });
-    expect(r.problems).toEqual([]);
-    expect(r.expected).toBe("1502957.44");
-    expect(r.verdict).toBe("NEAR_TIE");
-    expect(r.wording).toContain("Near-tie — not exact");
-    expect(r.navSplitVerdict).toContain("Valuation not verified");
-    expect(r.navLabels.join(" ")).toContain("True-up expected");
-    expect(tieOutWorkpaper({ ...TCW, basis: "NAV" }, r)).toContain("Valuation not verified");
+    expect(r.impliedBasis).toBeNull();
+    expect(r.problems.some((p) => p.message.includes("NOT_EVALUATED"))).toBe(true);
+    expect(tieOutWorkpaper({ ...TCW, basis: "NAV" }, r)).toContain("No verdict");
   });
   test("average-basis near-tie never says matches", () => {
     // Expected 1,000,000 x 1%/4 = 2,500; filed 2,540 = +1.6%, within 2% near-tie, beyond $500? use $ rounding
@@ -61,16 +47,19 @@ describe("tie out fund total", () => {
     expect(r.wording).not.toContain("matches");
   });
   test("mismatch beyond rounding and near-tie", () => {
-    const r = tieOut({ ...TCW, filedFee: "2200000" });
+    const r = tieOut({ ...TCW, filedFee: "2200" });
     expect(r.verdict).toBe("MISMATCH");
     expect(r.wording).toContain("Arithmetic does not match");
   });
-  test("blank offset/waiver listed not disclosed, draft question verbatim", () => {
-    const r = tieOut(TCW);
+  test("blank offset/waiver: not disclosed, no verdict, draft question verbatim", () => {
+    const blank = { ...TCW, offsetDisclosed: "", waiverDisclosed: "" };
+    const r = tieOut(blank);
     expect(r.notDisclosed).toEqual(["offset", "waiver"]);
+    expect(r.verdict).toBeNull();
+    expect(r.expected).toBeNull();
     expect(r.draftQuestion).toBe(gpFactsQuestion("TCW Direct Lending", "Q1 2020"));
-    const wp = tieOutWorkpaper(TCW, r);
-    expect(wp).toContain("Blank was treated as not disclosed, never as zero");
+    const wp = tieOutWorkpaper(blank, r);
+    expect(wp).toContain("Blank is not disclosed, never zero, so no verdict is shown");
     expect(wp).toContain("Recorded approval, identity not verified");
   });
 });

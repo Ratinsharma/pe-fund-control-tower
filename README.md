@@ -1,109 +1,128 @@
+[![M8ven Score](https://m8ven.ai/badge/mcp/ratinsharma-pe-fund-control-tower-w6wxwc?v=65ff3ebe53c5071dd0672aec9e3a936c)](https://m8ven.ai/mcp/ratinsharma-pe-fund-control-tower-w6wxwc?s=readme)
+
 # Caliper
 
 [![CI](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/Ratinsharma/pe-fund-control-tower/actions/workflows/ci.yml)
 
-Caliper checks whether a private fund's management fee was calculated the way the fund's own terms say. You enter the terms, drop in the administrator's schedule, and it recalculates each investor's fee and shows where the two differ. It runs on your own computer.
+Caliper recalculates private-fund management fees from the fund's own terms and compares the result against the administrator's bill or SEC filing. When the two differ, it names a cause only when changing that single rule reproduces the billed amount — and separates arithmetic checks from facts only the GP can know.
 
-> **Version number is still 0.6.0.** The 28 recorded fee errors are fixed. Do not rely on it for a real fund until you have checked the terms yourself.
+It is an **open-source, independent project** under the MIT license: **not for sale**, and **not legal, tax, accounting, investment, or audit advice**. The browser app runs locally with zero network requests (`connect-src 'none'`); your documents do not leave your computer. See [`docs/identity-and-claims.md`](docs/identity-and-claims.md) for the full scope and claims policy.
 
-## Known errors
+> **Verify terms yourself before relying on any output.** A matching recalculation never proves GP-only facts (undisclosed portfolio-company income, write-downs, side letters, or intra-quarter capital activity) were complete.
 
-None of the 28 recorded cases are still wrong. Each answer is worked out by hand in [`tests/test_known_defects.py`](tests/test_known_defects.py). These 28 cases are the ones recorded. They are not proof that no other errors exist.
+---
 
-### Not modelled
+## Two-Part Overview
 
-These settings give "not verified":
+### 1. Local-First Browser App (`apps/caliper` + `packages/engine`)
 
-- NAV as the fee basis
-- Net invested capital separately from invested capital
-- Billing in advance
-- Whether a whole company is impaired
-- Sister funds' books for offsets
+One fund, one period at a time, running entirely in the browser with no backend, login, or telemetry:
 
-The fixes cover period length (quarterly parts, ACT/ACT by year, 30/360 quarters of 90 days), one working line per part of a split quarter, offset interest on an excluded fee, counting a fee and its offset once, side-letter percentage discounts, capital calls that are not checked against the notice's own total, a checksum over the whole report, a few cents of rounding on a large fee, settings that say when they are not modelled, and US and European amounts in a PDF.
+- **Exact rational arithmetic:** Pure `BigInt`/rational calculations in `packages/engine` with zero floating-point drift.
+- **Billing in arrears and in advance:** Supports both arrears and advance billing, with an explicit step-down period rule (split by days, opening basis for the whole period, or refused when unanswered).
+- **Tie-out parity:** The tie-out screen and main fee engine share the same day-split calculation so they cannot disagree on the same fund and period.
+- **Exact-cents "Money at risk":** Unchecked lines are tracked and displayed separately from calculated variances, using exact integer cents rather than IEEE floats.
+- **Standalone Audit ZIP:** Exports a portable local archive without blocking valid IDs that happen to be substrings of another ID (e.g., `LP-1` and `LP-10`).
+- **Rule test cause finder:** Tests single rules and two-mistake pairs using the same candidate patches as the verifier. Several exact fits are reported as ambiguous — all named, none crowned.
+- **Zero-network CSV / `.xlsx` / `.xls` import:** Supports ILPA Capital Call & Distribution Template (v2.0) notices within the scope documented in [`docs/identity-and-claims.md`](docs/identity-and-claims.md). Unmodelled transaction types refuse the whole notice instead of silently checking part of it.
 
-## Checked against a real fund
+### 2. Python MCP Server (`pe-mcp`)
 
-TCW Direct Lending LLC (SEC CIK 1603480) charged 0.375% a quarter (1.5% a year) of aggregate commitments, as if every commitment had been made on the initial closing, 19 September 2014. The quarterly convention on that fund total:
+A workspace-sandboxed stdio MCP server (`src/pe_control_tower/mcp_server.py`) exposing **7 tools**, each with explicit MCP `ToolAnnotations` hints:
 
-| Year | Caliper | Audited |
-|---|---:|---:|
-| 2014 | $3,493,259.67 | $3,493,000 |
-| 2015 | $35,244,148.44 | $35,244,000 |
-| 2016 | $30,202,047.00 | $30,202,000 |
+| Tool | Purpose | `readOnly` | `destructive` | `idempotent` | `openWorld` |
+|---|---|---:|---:|---:|---:|
+| `inspect_notice_intake` | Profile a PDF/Excel/CSV notice inside the MCP workspace and run ILPA v2 header checks | `true` | `false` | `true` | `false` |
+| `register_fund_terms` | Validate and persist a `FeeTermSheet` in the local `.pecheck` store | `false` | `false` | `true` | `false` |
+| `verify_fund_notice` | Run pure-`Decimal` verification with content-hash deduplication and optional `.xlsx`/`.pdf` workpaper export | `false` | `false` | `true` | `false` |
+| `explain_notice_breaks` | Run the break solver, Shapley variance split, and zero-digit template summary | `true` | `false` | `true` | `false` |
+| `forecast_fund_and_liquidity` | Pure-`Decimal` lifetime fee schedule and Takahashi–Alexander cash-flow bands | `true` | `false` | `true` | `false` |
+| `portfolio_control_summary` | Run an optional sandboxed inbox batch and return a portfolio rollup | `false` | `false` | `false` | `false` |
+| `tieout_against_controller_sheet` | Verify a notice, export a live-formula `.xlsx`, and tie it to a controller sign-off sheet | `false` | `false` | `false` | `false` |
 
-Each Caliper figure is within $500 of the audited amount. The 10-K states the audited amount in thousands.
+All file paths passed to `pe-mcp` are resolved strictly inside the configured workspace directory; absolute paths and path traversal attempts are rejected.
 
-Fund total only, not each investor. Years 2014 to 2016, before the fee basis changes. No offsets. Caliper does not work out the late-investor catch-up by itself. That amount was the difference between two runs and was entered as a true-up. The fund has no connection with Caliper.
-
-## What does work
-
-- Fees on commitments or invested cost using ACT/365 and ACT/360, including a rate change partway through a quarter.
-- Whole-quarter fees under the quarterly convention.
-- Reading `.xlsx`, `.xlsm` and `.csv` schedules with US or European number formats, with a check that rows add up to the stated total.
-- Cents allocated across investors so that the parts always add up to the whole.
-- Saying "not evaluated" when information is missing, instead of guessing.
-- Exporting an Excel workpaper. Most calculated cells are formulas. The gross fee in a quarter with a rate change is a typed-in value.
-
-## The browser version
-
-`apps/caliper` is a newer version that runs entirely in the browser. It has its own calculation engine in `packages/engine`, which is compared with the Python one on random cases. It covers one fund and one period at a time.
-
-- You enter the terms, investors, investments, write-downs and portfolio-company income, each with its document and page. If anything needed is missing, it says so and shows no figure.
-- It names a cause only when changing that one rule reproduces the billed amount. Otherwise it says "Cause not identified".
-- Your work is saved to a file you keep. The file detects accidental and partial edits. It does not detect a file that someone rebuilt from the start.
-- It reads `.csv`, `.xlsx` and old `.xls` (Excel 97 to 2003) files.
-- It opens fund files from the first version. Every term must then be confirmed again, and earlier decisions and sign-offs do not count.
-- You set the difference above which a second person must approve. There is no default, and sign-off waits until it is set.
-- Names on decisions and sign-offs are typed. They are not proof of who acted.
-- It does not support more than one sale of the same investment, or anything listed under "Not modelled" above.
-- Whether a cost includes the share of investors who pay no fee, and which income reduces the fee, depends on your agreement. It asks. It does not decide.
+Install the MCP server locally:
 
 ```bash
+pip install -e ".[mcp]"
+pe-mcp
+```
+
+---
+
+## Verified Evidence & Limits
+
+Claims are bounded to what is actually in the repository's tests and fixtures:
+
+- **TCW Direct Lending LLC (SEC CIK 1603480):** 23 recorded periods — 3 annual (2014–2016) plus 20 quarters (2017–2021) — reproduce the filed fund-total fee within each case's stated tolerance (mostly half the $000 filing unit, $500; a few cases carry a slightly wider tolerance, and one filed figure is derived by subtraction). **Limit:** one fund, fund totals only, no per-investor fee, basis inputs come from the filings, and late-investor catch-up is entered as a true-up. This is arithmetic evidence on those filings, not an accuracy score for other funds or terms.
+- **Golub Capital BDC & Kennedy Lewis Capital:** Recorded as **near-ties inside stated bands**, never exact ties, because their filed basis components are not fully separable in public filings.
+- **Meridian (invented 12-investor fixture):** Hand-worked sample data labelled `SAMPLE` wherever shown. Any sample difference (such as `$138,630.14`) is an invented teaching example, not a representative catch.
+
+### Not modelled (`NOT_MODELLED` / `NOT_EVALUATED`)
+
+Caliper reports `NOT_MODELLED` / `NOT_EVALUATED` instead of guessing on:
+
+- NAV as the fee basis (GP-valued and definition-dependent)
+- Net invested capital separately from invested capital
+- Whether a whole portfolio company is impaired
+- Sister-fund / multi-fund offset allocations
+- Carried interest / waterfall
+- Multi-currency / FX conversion
+- Partnership expenses and bespoke side-letter clauses (e.g. MFN) beyond discount, exemption, and excuse
+
+---
+
+## Quick Start
+
+### Browser app & engine
+
+```bash
+# From the repository root
+bun install
+bun test packages/engine
+
+# Run the browser app, tests, typecheck, and build
 cd apps/caliper
 bun install
+bun run test
+bun run typecheck
+bun run build
 bun run dev
 ```
 
-## What it does not have
-
-- **No login and no team mode.** Data is kept in a SQLite file on your computer. `deploy/docker-compose.team.yml` describes a PostgreSQL setup that was never built.
-- **No proof of two-person approval.** The two names on a sign-off are typed in and only have to differ.
-- **No signed checksum.** Each run stores a checksum of the whole report except the checksum fields. An older stored report has an older checksum that does not cover individual lines. The checksum is not signed.
-- **No automatic carryforward.** Unused offsets are saved, but you must enter them yourself in the next quarter.
-- **No AI.** The assistant picks from a few fixed templates.
-- **Distribution and call totals are not checked.** Only the split between investors is checked.
-
-## Your data
-
-The source contains no network client, and [`tests/test_no_outside_connections.py`](tests/test_no_outside_connections.py) runs a full check with every outside connection refused. The separate browser page in `docs/browser_demo` does download its Python runtime from a public server when you open it.
-
-## Examples
-
-Apart from the TCW Direct Lending fund totals above, every fund, investor, administrator and amount in this repository is invented.
-
-Three examples copy the type of error described in public SEC cases. Their amounts are not the firms' own figures. For the real facts, read the SEC's pages:
-
-| Example | Type of error | What the SEC reported |
-|---|---|---|
-| `TZP_2025` | Interest on deferred transaction fees left out of the offset | [$508,877 in disgorgement and interest, $175,000 penalty](https://www.sec.gov/enforcement-litigation/administrative-proceedings/ia-6908-s) |
-| `INSIGHT_2023` | Permanent impairment assessed for the company instead of each security | [$864,958 in disgorgement and interest, $1.5 million penalty](https://www.sec.gov/newsroom/press-releases/2023-112) |
-| `EIC_2022` | Fee basis not reduced after investments were written down | [$678,681 returned plus interest, $175,000 penalty](https://www.sec.gov/newsroom/press-releases/2022-154) |
-
-Two scores in the tool look better than they are. The synthetic-fund benchmark plants errors using the same patterns the solver searches for, so a perfect score says little about real files. The scorecard mostly tests an older demo calculation, not the one the app uses.
-
-## Run it
+### Python guard suite & MCP server
 
 ```bash
+# Run Python truth-set, tie-out, and cross-check tests
 pip install -e ".[dev]"
+pytest -q
 
-pe-close serve            # open http://127.0.0.1:8000
-pytest -v                 # run the Python tests
-bun test packages/engine  # run the browser engine tests, from this folder
-pe-fee-check demo-sec     # run the three SEC-style examples
-pe-fee-check --help       # other commands
+# Optional: run the stdio MCP server
+pip install -e ".[mcp]"
+pe-mcp
 ```
 
-## Licence
+### Engine cross-checks
 
-MIT, provided as is and without warranty. Caliper is not an audit, a certification or a legal opinion.
+```bash
+python packages/engine/crosscheck/run_crosscheck.py --cases 5000
+python packages/engine/crosscheck/run_notice_crosscheck.py --cases 2000
+```
+
+---
+
+## Security & Trust
+
+- **Strict CSP (`connect-src 'none'`):** [`apps/caliper/index.html`](apps/caliper/index.html) enforces `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none';` — no outbound network requests, analytics, or third-party fonts.
+- **Sandboxed MCP filesystem access:** `resolve_sandboxed_path` blocks absolute paths and directory escapes outside the MCP workspace root.
+- **Input & export hardening:** Spreadsheet/CSV imports enforce size and DoS caps, and CSV exports escape formula-injection prefixes.
+- **Dependency audits:** Dependencies are checked with `bun audit` and `pip-audit` (no known CVEs reported at the time of writing; re-run locally or in CI after updating dependencies).
+- **No logins or cryptographic approvals yet:** Reviewer names and recorded approvals are typed strings on the local machine. They are not authentication, and two typed names are not two-person approval.
+- **Sample-data integrity:** Apart from the public SEC-filed TCW, Golub, and Kennedy Lewis figures in the truth set, every fund, investor, administrator, and amount in this repository is invented.
+
+---
+
+## License
+
+MIT — provided as is, without warranty. Caliper is not an audit, a certification, or a legal opinion.

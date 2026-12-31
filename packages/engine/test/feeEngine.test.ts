@@ -366,10 +366,15 @@ describe("Unmodelled settings stop with status NOT_MODELLED", () => {
     partners: [{ partner_id: "LP-01", commitment_usd: "100000000" }],
   };
 
-  test("billing_timing IN_ADVANCE", () => {
-    const res = computePeriodFees({ ...base, billing_timing: "IN_ADVANCE" });
+  test("billing_timing IN_ADVANCE with mid-period step-down requires step_down_period_rule", () => {
+    const res = computePeriodFees({
+      ...base,
+      billing_timing: "IN_ADVANCE",
+      step_down_trigger: "INVESTMENT_PERIOD_END",
+      step_down_date: "2026-08-15",
+    });
     expect(res.status).toBe("NOT_MODELLED");
-    expect(res.notModelled.some((n) => n.field === "billing_timing")).toBe(true);
+    expect(res.notModelled.some((n) => n.field === "step_down_period_rule")).toBe(true);
     expect(res.partners).toHaveLength(0);
   });
 

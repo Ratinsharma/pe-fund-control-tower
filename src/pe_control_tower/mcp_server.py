@@ -12,6 +12,8 @@ try:
 except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
 
+from mcp.types import ToolAnnotations
+
 from pe_control_tower.agents.break_detective import investigate_fee_breaks
 from pe_control_tower.agents.copilot import select_template_and_facts
 from pe_control_tower.automation.inbox_runner import run_inbox_batch
@@ -60,7 +62,14 @@ def _resolve_terms(fund_id_or_sec_case: str, store: PeCheckStore) -> tuple[FeeTe
     raise ValueError(f"Unknown fund_id or SEC fixture: {fund_id_or_sec_case}")
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
 def inspect_notice_intake(relative_path: str) -> dict[str, Any]:
     """Job 1 (Intake): Profile a PDF/Excel/CSV notice strictly inside the MCP workspace folder."""
     target = resolve_sandboxed_path(relative_path)
@@ -73,7 +82,14 @@ def inspect_notice_intake(relative_path: str) -> dict[str, Any]:
     return {**prof, "ilpa_v2_check": ilpa_check}
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
 def register_fund_terms(term_sheet: dict[str, Any]) -> dict[str, Any]:
     """Job 1b (Setup): Validate and persist a FeeTermSheet inside the local .pecheck store."""
     settings = get_settings()
@@ -89,7 +105,14 @@ def register_fund_terms(term_sheet: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
 def verify_fund_notice(
     fund_id_or_sec_case: str,
     relative_notice_path: str | None = None,
@@ -149,7 +172,14 @@ def verify_fund_notice(
     return out
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
 def explain_notice_breaks(
     run_id_or_sec_case: str,
     question: str = "Why did it break?",
@@ -215,7 +245,14 @@ def explain_notice_breaks(
     }
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
 def forecast_fund_and_liquidity(
     fund_id_or_sec_case: str,
     starting_unfunded: str | None = None,
@@ -245,7 +282,14 @@ def forecast_fund_and_liquidity(
     }
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    )
+)
 def portfolio_control_summary(
     inbox_subfolder: str | None = None,
     available_cash: str = "0.00",
@@ -267,7 +311,14 @@ def portfolio_control_summary(
     return {"batch_result": batch_res, "portfolio_rollup": rollup}
 
 
-@mcp.tool()
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    )
+)
 def tieout_against_controller_sheet(
     fund_id_or_sec_case: str,
     relative_notice_path: str,

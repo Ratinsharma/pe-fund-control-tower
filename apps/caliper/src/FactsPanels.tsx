@@ -7,6 +7,7 @@ import {
   feesInPeriod,
   hasNonPayingInvestors,
   investmentError,
+  stepDownIntoInvestedMidPeriod,
   usesInvestedCapital,
   type CompanyFeeRow,
   type InvestmentRow,
@@ -112,11 +113,69 @@ function ImportBar(props: { label: string; example: string; disabled: boolean; o
   );
 }
 
+/** Whole-fund vs entered-investors scope, with the scaling denominator. */
+function AmountScopeFields(props: {
+  label: string;
+  scope: PeriodFacts["creditScope"];
+  facts: PeriodFacts;
+  disabled: boolean;
+  onChange: (patch: Partial<PeriodFacts>) => void;
+  scopeKey: "creditScope" | "waiverScope";
+}) {
+  return (
+    <>
+      <label className="field">
+        <span className="field-label">{props.label}</span>
+        <select
+          value={props.scope ?? ""}
+          disabled={props.disabled}
+          onChange={(e) => props.onChange({ [props.scopeKey]: e.target.value } as Partial<PeriodFacts>)}
+        >
+          <option value="">Choose</option>
+          <option value="FUND_TOTAL">The whole fund's amount</option>
+          <option value="ENTERED_INVESTORS">Only the entered investors' share</option>
+          <option value="NOT_SURE">Not sure</option>
+        </select>
+      </label>
+      {props.scope === "FUND_TOTAL" && (
+        <label className="field">
+          <span className="field-label">Whole fund's fee-paying commitments</span>
+          <input
+            value={props.facts.fundFeePayingCommitments ?? ""}
+            disabled={props.disabled}
+            inputMode="decimal"
+            placeholder="e.g. 500000000"
+            onChange={(e) => props.onChange({ fundFeePayingCommitments: e.target.value })}
+          />
+          <span className="small muted">
+            The amount is scaled to the entered investors' share of fee-paying commitments.
+          </span>
+        </label>
+      )}
+    </>
+  );
+}
+
 export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: PanelProps) {
   return (
     <section className="card stack" aria-labelledby="period-questions-title">
       <h2 id="period-questions-title">Questions for this period</h2>
       <div className="term-grid">
+        <div className="term-card">
+          <label className="field">
+            <span className="field-label">Is the fee billed after the period, or before it?</span>
+            <select
+              value={facts.billingTiming ?? ""}
+              disabled={disabled}
+              onChange={(e) => onChange({ billingTiming: e.target.value as PeriodFacts["billingTiming"] })}
+            >
+              <option value="">Choose</option>
+              <option value="IN_ARREARS">After the period (in arrears)</option>
+              <option value="IN_ADVANCE">Before the period (in advance)</option>
+              <option value="NOT_SURE">Not sure</option>
+            </select>
+          </label>
+        </div>
         {facts.agreementChanged !== undefined && (
           <div className="term-card">
             <label className="field">
@@ -152,7 +211,32 @@ export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: Panel
                 <option value="FIRST_DAY">No, the amount on the first day is used for the whole period</option>
                 <option value="NOT_SURE">Not sure</option>
               </select>
+              <span className="small muted">
+                Under first-day basis, a purchase dated on the first day counts; purchases, sales, and write-downs after the first day do not change this period&apos;s fee.
+              </span>
             </label>
+            {facts.billingTiming === "IN_ADVANCE" &&
+              facts.investedTiming === "FIRST_DAY" &&
+              terms.step_down_period_rule === "SPLIT_BY_DAYS" &&
+              stepDownIntoInvestedMidPeriod(terms) && (
+                <label className="field">
+                  <span className="field-label">
+                    When days are split in advance, is the invested amount taken on the first day or the step-down date?
+                  </span>
+                  <select
+                    value={facts.advanceSplitBasisDate ?? ""}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChange({ advanceSplitBasisDate: e.target.value as PeriodFacts["advanceSplitBasisDate"] })
+                    }
+                  >
+                    <option value="">Choose</option>
+                    <option value="FIRST_DAY">On the first day of the period</option>
+                    <option value="STEP_DOWN_DATE">On the step-down date</option>
+                    <option value="NOT_SURE">Not sure</option>
+                  </select>
+                </label>
+              )}
           </div>
         )}
 
@@ -207,6 +291,14 @@ export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: Panel
                   <option value="NOT_SURE">Not sure</option>
                 </select>
               </label>
+              <AmountScopeFields
+                label="Is the waived amount the whole fund's, or only the entered investors' share?"
+                scope={facts.waiverScope}
+                facts={facts}
+                disabled={disabled}
+                onChange={onChange}
+                scopeKey="waiverScope"
+              />
             </>
           )}
         </div>
@@ -261,7 +353,7 @@ export function InvestmentsPanel({ terms, facts, disabled, fmt, onChange, onImpo
     if (error) return;
     onChange({ investments: withRow(facts.investments, row, editing) });
     setEditing(null);
-    setDraft({ ...EMPTY_INVESTMENT, document: row.document });
+    setDraft(EMPTY_INVESTMENT); // clear every field incl. document/page — no stale source on the next row
   };
 
   return (
@@ -434,7 +526,7 @@ export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onIm
     if (error) return;
     onChange({ companyFees: withRow(facts.companyFees, row, editing) });
     setEditing(null);
-    setDraft({ ...EMPTY_FEE, document: row.document });
+    setDraft(EMPTY_FEE); // clear every field incl. document/page — no stale source on the next row
   };
 
   return (
@@ -442,10 +534,19 @@ export function CompanyIncomePanel({ terms, facts, disabled, fmt, onChange, onIm
       <div>
         <h2 id="income-title">Income from portfolio companies</h2>
         <p className="muted small">
-          Enter only this fund's share, for investors who pay the fee. Use the date from which the agreement gives them
-          credit. Only dates inside the period count.
+          Say whether these amounts are the whole fund's or only the entered investors' share — a whole-fund amount
+          is scaled to the entered share, never credited in full to one investor. Use the date from which the
+          agreement gives credit. Only dates inside the period count.
         </p>
       </div>
+      <AmountScopeFields
+        label="Are these amounts the whole fund's, or only the entered investors' share?"
+        scope={facts.creditScope}
+        facts={facts}
+        disabled={disabled}
+        onChange={onChange}
+        scopeKey="creditScope"
+      />
       <label className="confirm-check">
         <input
           type="checkbox"
