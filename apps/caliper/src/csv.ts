@@ -33,7 +33,48 @@ export type CsvResult<T> =
   | { ok: true; items: T[]; totalCents?: string }
   | { ok: false; error: CsvParseError };
 
-function splitCsvLine(line: string): string[] {
+export type CsvDelimiter = "," | "\t" | ";";
+
+function countOutsideQuotes(line: string, delimiter: CsvDelimiter): number {
+  let count = 0;
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') i += 1;
+      else inQuotes = !inQuotes;
+    } else if (ch === delimiter && !inQuotes) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Detects whether pasted or uploaded table text is tab-separated (Excel copy/paste),
+ * semicolon-separated, or comma-separated. Inspects up to the first 40 non-empty lines
+ * and ignores delimiters inside double quotes.
+ */
+export function detectDelimiter(text: string): CsvDelimiter {
+  const lines = text.split(/\r?\n/);
+  let tabs = 0;
+  let commas = 0;
+  let semis = 0;
+  let inspected = 0;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    tabs += countOutsideQuotes(line, "\t");
+    commas += countOutsideQuotes(line, ",");
+    semis += countOutsideQuotes(line, ";");
+    inspected += 1;
+    if (inspected >= 40) break;
+  }
+  if (tabs > 0 && tabs >= commas && tabs >= semis) return "\t";
+  if (semis > 0 && semis > commas) return ";";
+  return ",";
+}
+
+export function splitCsvLine(line: string, delimiter: CsvDelimiter = ","): string[] {
   const out: string[] = [];
   let cur = "";
   let inQuotes = false;
@@ -46,7 +87,7 @@ function splitCsvLine(line: string): string[] {
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === "," && !inQuotes) {
+    } else if (ch === delimiter && !inQuotes) {
       out.push(cur.trim());
       cur = "";
     } else {
@@ -76,10 +117,11 @@ function findHeaderCol(header: readonly string[], aliases: readonly string[]): n
 function findHeaderRow(
   lines: readonly string[],
   requiredGroups: readonly (readonly string[])[],
+  delimiter: CsvDelimiter = ",",
 ): { rowIndex: number; header: string[] } | null {
   const limit = Math.min(lines.length, 40);
   for (let i = 0; i < limit; i += 1) {
-    const header = splitCsvLine(lines[i]!).map(normHeader);
+    const header = splitCsvLine(lines[i]!, delimiter).map(normHeader);
     if (requiredGroups.every((group) => findHeaderCol(header, group) >= 0)) {
       return { rowIndex: i, header };
     }
@@ -205,11 +247,12 @@ function isTotalLabel(raw: string): boolean {
 export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInput> {
   const tooLarge = csvTextSizeError(text);
   if (tooLarge) return { ok: false, error: { row: 1, message: tooLarge } };
+  const delimiter = detectDelimiter(text);
   const lines = text.split(/\r?\n/);
   if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "CSV must have a header row and at least one investor row." } };
   }
-  const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, COMMITMENT_ALIASES]);
+  const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, COMMITMENT_ALIASES], delimiter);
   if (!found) {
     return {
       ok: false,
@@ -231,7 +274,7 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
   const seen = new Set<string>();
   for (let i = rowIndex + 1; i < lines.length; i += 1) {
     const rowNum = i + 1;
-    const cols = splitCsvLine(lines[i]!);
+    const cols = splitCsvLine(lines[i]!, delimiter);
     const pid = (cols[pidIdx] ?? "").trim();
     if (isTotalLabel(pid)) continue;
     if (!pid) {
@@ -322,11 +365,12 @@ export function parseInvestorsCsv(text: string): CsvResult<PartnerFeeOverrideInp
 export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
   const tooLarge = csvTextSizeError(text);
   if (tooLarge) return { ok: false, error: { row: 1, message: tooLarge } };
+  const delimiter = detectDelimiter(text);
   const lines = text.split(/\r?\n/);
   if (lines.filter((l) => l.trim()).length < 2) {
     return { ok: false, error: { row: 1, message: "Bill CSV must have a header row and at least one line." } };
   }
-  const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, BILL_AMOUNT_ALIASES]);
+  const found = findHeaderRow(lines, [INVESTOR_ID_ALIASES, BILL_AMOUNT_ALIASES], delimiter);
   if (!found) {
     return {
       ok: false,
@@ -349,7 +393,7 @@ export function parseBillCsv(text: string): CsvResult<NoticeLineItemInput> {
 
   for (let i = rowIndex + 1; i < lines.length; i += 1) {
     const rowNum = i + 1;
-    const cols = splitCsvLine(lines[i]!);
+    const cols = splitCsvLine(lines[i]!, delimiter);
     if (cols.every((c) => c === "")) continue;
     const rawItem = itemIdx >= 0 ? (cols[itemIdx] ?? "").trim() : "";
     const rawPid = (cols[pidIdx] ?? "").trim();
@@ -444,12 +488,13 @@ function readTable(
 ): { rows: { rowNum: number; get: (aliases: readonly string[]) => string }[] } | { error: CsvParseError } {
   const tooLarge = csvTextSizeError(text);
   if (tooLarge) return { error: { row: 1, message: tooLarge } };
+  const delimiter = detectDelimiter(text);
   const lines = text.split(/\r?\n/);
-  const found = findHeaderRow(lines, required);
+  const found = findHeaderRow(lines, required, delimiter);
   if (!found) return { error: { row: 1, message: headerHelp } };
   const rows = [];
   for (let i = found.rowIndex + 1; i < lines.length; i += 1) {
-    const cols = splitCsvLine(lines[i]!);
+    const cols = splitCsvLine(lines[i]!, delimiter);
     if (cols.every((c) => c === "")) continue;
     rows.push({
       rowNum: i + 1,

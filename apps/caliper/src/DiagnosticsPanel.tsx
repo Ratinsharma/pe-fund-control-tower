@@ -3,6 +3,7 @@ import {
   runRuleTest,
   type FeeTermSheetInput,
   type NoticeVerificationItem,
+  type RuleLanding,
 } from "@caliper/engine";
 
 interface DiagnosticsPanelProps {
@@ -10,6 +11,13 @@ interface DiagnosticsPanelProps {
   item: NoticeVerificationItem;
   fmt: (raw: string | null | undefined) => string;
 }
+
+export const RULE_LANDING_LABELS: Record<RuleLanding, string> = {
+  EXACT: "Exact match",
+  NEAR: "Near match",
+  MISS: "Does not match",
+  NO_EFFECT: "No effect",
+};
 
 /**
  * Single cause finder: runRuleTest, built on the same candidate patches the
@@ -28,6 +36,10 @@ export function DiagnosticsPanel({ terms, item, fmt }: DiagnosticsPanelProps) {
 
   if (item.expectedAmount === null || item.category !== "MANAGEMENT_FEE") return null;
 
+  const labelForCode = (code: string) =>
+    report?.tests.find((t) => t.code === code)?.label ?? code;
+  const singleMatchLabels = report ? report.singleMatches.map(labelForCode) : [];
+
   return (
     <div className="card stack">
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -41,11 +53,11 @@ export function DiagnosticsPanel({ terms, item, fmt }: DiagnosticsPanelProps) {
           <div className="step-box">
             <strong>
               {report.verdict === "SINGLE_CAUSE"
-                ? `Single rule reproduces the billed figure: ${report.singleMatches.join(", ")}`
+                ? `Single rule reproduces the billed figure: ${singleMatchLabels.join(", ")}`
                 : report.verdict === "AMBIGUOUS_SINGLES"
-                  ? `Ambiguous: ${report.singleMatches.length} single rules each reproduce the billed figure (${report.singleMatches.join(", ")}). None is crowned.`
+                  ? `Ambiguous: ${report.singleMatches.length} single rules each reproduce the billed figure (${singleMatchLabels.join(", ")}). None is crowned.`
                   : report.verdict === "PAIR_CAUSE" && report.pairs.crowned
-                    ? `Two-mistake pair reproduces the billed figure: ${report.pairs.crowned.first} + ${report.pairs.crowned.second}`
+                    ? `Two-mistake pair reproduces the billed figure: ${report.pairs.crowned.firstLabel} + ${report.pairs.crowned.secondLabel}`
                     : report.verdict === "AMBIGUOUS_PAIRS"
                       ? `Ambiguous: ${report.pairs.matches.length} two-mistake pairs each reproduce the billed figure. None is crowned.`
                       : "No single rule or pair reproduced the billed figure. Cause not identified."}
@@ -64,10 +76,10 @@ export function DiagnosticsPanel({ terms, item, fmt }: DiagnosticsPanelProps) {
               <tbody>
                 {report.tests.map((t) => (
                   <tr key={t.code}>
-                    <td>{t.label} <span className="mono small">({t.code})</span></td>
+                    <td>{t.label}</td>
                     <td className="num">{fmt(t.recalculated)}</td>
                     <td className="num">{fmt(t.missFromBilled)}</td>
-                    <td>{t.landing}</td>
+                    <td>{RULE_LANDING_LABELS[t.landing]}</td>
                   </tr>
                 ))}
               </tbody>

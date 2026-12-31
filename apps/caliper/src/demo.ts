@@ -11,6 +11,45 @@ export const SAMPLE_VERDICT = {
   difference: "138630.14",
 } as const;
 
+export interface DemoCaseMeta {
+  id: "tcw" | "meridian";
+  name: string;
+  label: "REAL FILING" | "SAMPLE";
+  isSample: boolean;
+  source: string;
+  scope: string;
+  limits: string;
+}
+
+/**
+ * Step 4 demo metadata. Strictly aligned with docs/identity-and-claims.md:
+ * - TCW Direct Lending LLC is a real SEC-filed fund (fund totals only, no per-LP fees).
+ * - Meridian is an invented 12-investor teaching fund, always labelled SAMPLE.
+ */
+export const DEMO_CASES: readonly DemoCaseMeta[] = [
+  {
+    id: "tcw",
+    name: "TCW Direct Lending LLC",
+    label: "REAL FILING",
+    isSample: false,
+    source: "SEC EDGAR CIK 1603480 (10-K / 10-Q filings, 2014–2021)",
+    scope: "23 recorded periods: 3 annual (2014–2016) + 20 quarters (2017–2021), fund totals only.",
+    limits:
+      "One fund, fund totals only, no per-investor fee disclosed. Basis inputs come from the filings and late-investor catch-up is entered as a true-up. Reproducing those filings is not an accuracy score for other funds or terms.",
+  },
+  {
+    id: "meridian",
+    name: "Meridian (SAMPLE)",
+    label: "SAMPLE",
+    isSample: true,
+    source: "Invented 12-investor teaching fund (validation fixture)",
+    scope:
+      "12 invented investors with planted errors (missed step-down, ignored discount, missing deferred-fee interest), one unchecked line, and one exempt investor.",
+    limits:
+      `Invented data labelled SAMPLE wherever shown. The $${SAMPLE_VERDICT.difference} difference is a teaching example, not a representative catch.`,
+  },
+] as const;
+
 export const SESSION_AUTOSAVE_KEY = "caliper-session-autosave-v1";
 
 export interface SessionStore {

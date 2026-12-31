@@ -164,6 +164,17 @@ function sheetPath(target: string): string {
   return target.startsWith("/") ? target.slice(1) : `xl/${target}`;
 }
 
+export async function listXlsxSheets(buffer: ArrayBuffer): Promise<string[]> {
+  const tooLarge = importFileSizeError(buffer.byteLength);
+  if (tooLarge) fail(tooLarge);
+  const read = openZip(buffer);
+  const workbook = await read("xl/workbook.xml");
+  if (!workbook) return fail("This file is not an .xlsx workbook. Save it as .xlsx or .csv.");
+  return [...elements(workbook, "sheet")]
+    .map(({ attrs }) => attrs.name ?? "")
+    .filter((name) => name.length > 0);
+}
+
 export async function readXlsx(buffer: ArrayBuffer, wanted?: string): Promise<SheetText> {
   const tooLarge = importFileSizeError(buffer.byteLength);
   if (tooLarge) fail(tooLarge);

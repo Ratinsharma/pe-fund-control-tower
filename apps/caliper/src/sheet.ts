@@ -19,10 +19,11 @@ export function importFileSizeError(size: number): string | null {
 }
 
 /**
- * Same caps for CSV text, checked before any splitting: cells are bounded by
- * commas + newlines + 1 (quoted delimiters overcount, which only refuses
- * files already far beyond a real bill), so a comma-bomb inside the file-size
- * cap still refuses fast instead of materialising millions of cells.
+ * Same caps for CSV/TSV text, checked before any splitting: cells are bounded
+ * by delimiters (`,`, `\t`, `;`) + newlines + 1 (quoted delimiters overcount,
+ * which only refuses files already far beyond a real bill), so a delimiter-bomb
+ * inside the file-size cap still refuses fast instead of materialising millions
+ * of cells.
  */
 export function csvTextSizeError(text: string): string | null {
   const tooLarge = importFileSizeError(text.length);
@@ -30,7 +31,7 @@ export function csvTextSizeError(text: string): string | null {
   let cells = 1;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
-    if (ch === "," || ch === "\n") {
+    if (ch === "," || ch === "\t" || ch === ";" || ch === "\n") {
       cells += 1;
       if (cells > MAX_TOTAL_CELLS) return "This file has too many cells to read safely. Split it and try again.";
     }
