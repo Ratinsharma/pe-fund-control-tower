@@ -2,7 +2,7 @@
 
 ## Identity
 
-Caliper is a **personal portfolio project** by Ratin Sharma. It is an open,
+Caliper is an **open-source, independent project** (not a personal sales pitch). It is an open,
 independent recalculation tool for private-fund management fees: given the fee
 terms and the inputs a user actually holds, it recomputes the fee, compares it
 with the billed or filed amount, and separates what the arithmetic proves from
