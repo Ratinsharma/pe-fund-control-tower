@@ -18,6 +18,8 @@ export const CAUSE_NOT_IDENTIFIED = "Cause not identified.";
 const CAUSE_TEXT: Record<string, string> = {
   STEP_DOWN_IGNORED:
     "The step-down was ignored: the rate and basis from before the step-down reproduce the billed amount.",
+  STEP_DOWN_SPLIT_BY_DAYS:
+    "The period was split by days at the step-down instead of using the opening rate and basis for the whole period.",
   STEP_DOWN_WHOLE_PERIOD:
     "The later rate and basis were used for the whole period, including the days before the step-down.",
   RATE_NOT_REDUCED: "The basis changed at the step-down, but the earlier rate was still used.",
@@ -90,7 +92,11 @@ export function causeCandidatePatches(
   const candidates: [string, Partial<FeeTermSheetInput>][] = [];
 
   if (dated && stepDown && start && end && cmpYmd(stepDown, end) < 0) {
-    candidates.push(["STEP_DOWN_IGNORED", { step_down_trigger: "NONE" }]);
+    if (terms.step_down_period_rule === "OPENING_WHOLE_PERIOD" && cmpYmd(start, stepDown) <= 0) {
+      candidates.push(["STEP_DOWN_SPLIT_BY_DAYS", { step_down_period_rule: "SPLIT_BY_DAYS" }]);
+    } else {
+      candidates.push(["STEP_DOWN_IGNORED", { step_down_trigger: "NONE" }]);
+    }
     if (cmpYmd(start, stepDown) <= 0) {
       candidates.push(["STEP_DOWN_WHOLE_PERIOD", { step_down_date: formatYmd(prevDay(start)) }]);
     }

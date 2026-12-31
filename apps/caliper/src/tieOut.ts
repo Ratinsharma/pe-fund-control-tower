@@ -15,6 +15,7 @@ export interface TieOutInput {
   roundingUnit: string; // "1" | "1000" | "1000000"
   offsetDisclosed: string; waiverDisclosed: string;
   billingTiming: "" | "IN_ARREARS" | "IN_ADVANCE" | "NOT_SURE";
+  stepDownPeriodRule?: "" | "SPLIT_BY_DAYS" | "OPENING_WHOLE_PERIOD" | "OTHER" | "NOT_SURE";
   nearTiePct: string; // e.g. "2" for average-basis funds, blank = none
   periodFraction: "QUARTER" | "YEAR";
 }
@@ -22,7 +23,7 @@ export const EMPTY_TIE_OUT: TieOutInput = {
   fundName: "", currency: "USD", periodStart: "", periodEnd: "", basis: "INVESTED_CAPITAL",
   annualRate: "", stepDownDate: "", rateAfter: "", basisAmount: "", basisDocument: "", basisPage: "",
   totalCommitments: "", filedFee: "", feeDocument: "", feePage: "", roundingUnit: "1000",
-  offsetDisclosed: "", waiverDisclosed: "", billingTiming: "", nearTiePct: "", periodFraction: "QUARTER",
+  offsetDisclosed: "", waiverDisclosed: "", billingTiming: "", stepDownPeriodRule: "", nearTiePct: "", periodFraction: "QUARTER",
 };
 export type TieOutVerdict = "MATCH" | "MISMATCH" | "NEAR_TIE";
 export interface TieOutResult {
@@ -109,8 +110,12 @@ export function tieOut(input: TieOutInput): TieOutResult {
     add("billing_timing", "Not answered: is the fee billed after the period (in arrears) or before it (in advance)?");
   } else if (input.billingTiming === "NOT_SURE") {
     add("billing_timing", "Not known: you are not sure whether the fee is billed in advance or in arrears. No verdict is shown.");
-  } else if (input.billingTiming === "IN_ADVANCE") {
-    add("billing_timing", "Not supported: fees billed in advance are not modelled in the tie-out. Checking an advance fee against this period would call a right fee wrong. No verdict is shown.");
+  }
+  const sdRule = input.stepDownPeriodRule ?? "";
+  if (sdRule === "OTHER") {
+    add("step_down_period_rule", "Not modelled: another step-down period rule is not modelled. No verdict is shown.");
+  } else if (sdRule === "NOT_SURE") {
+    add("step_down_period_rule", "Not known: you are not sure how the agreement charges a period containing a step-down. No verdict is shown.");
   }
   // Blank offset/waiver is not disclosed, never zero: without an explicit
   // disclosed amount (0 only when the accounts disclose none) there is
@@ -165,9 +170,14 @@ export function tieOut(input: TieOutInput): TieOutResult {
   const conv = input.periodFraction === "YEAR" ? "ACT/ACT" : "QUARTERLY_1_4";
   const effectiveBasis = basisAmt;
   const sd = input.stepDownDate.trim() ? parseYmd(input.stepDownDate) : null;
-  const isPostStepDown = sd !== null && rateAfter !== null && cmpYmd(start!, sd) > 0;
-  const isSplit =
+  const hasMidPeriodStepDown =
     sd !== null && rateAfter !== null && cmpYmd(start!, sd) <= 0 && cmpYmd(sd, end!) < 0;
+  if (input.billingTiming === "IN_ADVANCE" && hasMidPeriodStepDown && !sdRule) {
+    add("step_down_period_rule", "Not answered: how does the agreement charge a period billed in advance that contains a step-down?");
+    return { ...base, problems };
+  }
+  const isPostStepDown = sd !== null && rateAfter !== null && cmpYmd(start!, sd) > 0;
+  const isSplit = hasMidPeriodStepDown && sdRule !== "OPENING_WHOLE_PERIOD";
   // Exact factor matches the engine's inclusive-start / inclusive-step-down-end
   // day split; segment cent rounding matches computePeriodFees to the cent.
   let factor: Rat;
@@ -275,6 +285,7 @@ export function tieOutPrefill(fund: {
   fundName: string; currency: string; periodStart: string; periodEnd: string;
   basis: string; annualRate: string; stepDownDate: string | null; rateAfter: string;
   totalCommitments: string; billingTiming?: TieOutInput["billingTiming"];
+  stepDownPeriodRule?: TieOutInput["stepDownPeriodRule"];
 }): TieOutInput {
   const basis: TieOutBasis =
     fund.basis === "COMMITTED_CAPITAL" ? "COMMITTED_CAPITAL"
@@ -287,6 +298,7 @@ export function tieOutPrefill(fund: {
     rateAfter: fund.stepDownDate ? fund.rateAfter : "",
     totalCommitments: fund.totalCommitments,
     billingTiming: fund.billingTiming ?? "",
+    stepDownPeriodRule: fund.stepDownPeriodRule ?? "",
     basisAmount: basis === "COMMITTED_CAPITAL" ? fund.totalCommitments : "",
   };
 }

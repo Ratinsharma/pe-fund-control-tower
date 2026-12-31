@@ -7,6 +7,7 @@ import {
   feesInPeriod,
   hasNonPayingInvestors,
   investmentError,
+  stepDownIntoInvestedMidPeriod,
   usesInvestedCapital,
   type CompanyFeeRow,
   type InvestmentRow,
@@ -170,7 +171,7 @@ export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: Panel
             >
               <option value="">Choose</option>
               <option value="IN_ARREARS">After the period (in arrears)</option>
-              <option value="IN_ADVANCE">Before the period (in advance) — not modelled, no verdict</option>
+              <option value="IN_ADVANCE">Before the period (in advance)</option>
               <option value="NOT_SURE">Not sure</option>
             </select>
           </label>
@@ -210,7 +211,32 @@ export function PeriodQuestionsPanel({ terms, facts, disabled, onChange }: Panel
                 <option value="FIRST_DAY">No, the amount on the first day is used for the whole period</option>
                 <option value="NOT_SURE">Not sure</option>
               </select>
+              <span className="small muted">
+                Under first-day basis, a purchase dated on the first day counts; purchases, sales, and write-downs after the first day do not change this period&apos;s fee.
+              </span>
             </label>
+            {facts.billingTiming === "IN_ADVANCE" &&
+              facts.investedTiming === "FIRST_DAY" &&
+              terms.step_down_period_rule === "SPLIT_BY_DAYS" &&
+              stepDownIntoInvestedMidPeriod(terms) && (
+                <label className="field">
+                  <span className="field-label">
+                    When days are split in advance, is the invested amount taken on the first day or the step-down date?
+                  </span>
+                  <select
+                    value={facts.advanceSplitBasisDate ?? ""}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChange({ advanceSplitBasisDate: e.target.value as PeriodFacts["advanceSplitBasisDate"] })
+                    }
+                  >
+                    <option value="">Choose</option>
+                    <option value="FIRST_DAY">On the first day of the period</option>
+                    <option value="STEP_DOWN_DATE">On the step-down date</option>
+                    <option value="NOT_SURE">Not sure</option>
+                  </select>
+                </label>
+              )}
           </div>
         )}
 

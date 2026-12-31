@@ -122,13 +122,16 @@ describe("fund-level credits/waivers scale to the investor share", () => {
 });
 
 describe("advance vs arrears is asked, never assumed", () => {
-  test("unanswered and not sure block; advance is refused, not checked as arrears", () => {
-    for (const billingTiming of ["", "NOT_SURE", "IN_ADVANCE"] as const) {
+  test("unanswered and not sure block; advance without step-down works", () => {
+    for (const billingTiming of ["", "NOT_SURE"] as const) {
       const p = preparePeriod(TERMS, facts({ billingTiming }));
       expect(p.problems.map((x) => x.id)).toContain("billing_timing");
       // Fail-closed even if a caller ignores problems: engine must refuse.
       expect(computePeriodFees(p.terms).status).toBe("NOT_MODELLED");
     }
+    const adv = preparePeriod(TERMS, facts({ billingTiming: "IN_ADVANCE" }));
+    expect(adv.problems).toEqual([]);
+    expect(computePeriodFees(adv.terms).partners[0]!.netFee).toBe("50000.00");
   });
 
   test("arrears passes: gross $50,000 for the quarter", () => {
@@ -235,12 +238,15 @@ describe("tie-out: blank is not zero, $000 cannot call a wrong fee right", () =>
     expect(r.problems.some((p) => p.id === "offset_exceeds_gross")).toBe(true);
   });
 
-  test("billing timing unanswered or in advance: no tie-out verdict", () => {
-    for (const billingTiming of ["", "NOT_SURE", "IN_ADVANCE"] as const) {
+  test("billing timing unanswered or not sure: no tie-out verdict; advance without step-down works", () => {
+    for (const billingTiming of ["", "NOT_SURE"] as const) {
       const r = tieOut({ ...TIE, billingTiming });
       expect(r.verdict).toBeNull();
       expect(r.problems.some((p) => p.id === "billing_timing")).toBe(true);
     }
+    const adv = tieOut({ ...TIE, billingTiming: "IN_ADVANCE" });
+    expect(adv.problems).toEqual([]);
+    expect(adv.verdict).toBe("MATCH");
   });
 
   test("near-tie tolerance above 10% refused; annual rate percent trap refused", () => {

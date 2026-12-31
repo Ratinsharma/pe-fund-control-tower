@@ -105,6 +105,13 @@ const TERM_OPTIONS: Partial<Record<TermKey, Record<string, string>>> = {
   fee_basis_pre_step_down: BASIS_LABELS,
   fee_basis_post_step_down: BASIS_LABELS,
   step_down_trigger: TRIGGER_LABELS,
+  step_down_period_rule: {
+    "": "Choose",
+    SPLIT_BY_DAYS: "Split by days",
+    OPENING_WHOLE_PERIOD: "Opening rate and basis for the whole period",
+    OTHER: "Something else (not modelled)",
+    NOT_SURE: "Not sure",
+  },
   day_count: DAY_COUNT_LABELS,
 };
 
@@ -2062,6 +2069,7 @@ export function App() {
                 totalCommitments: (terms.terms.partners ?? [])
                   .reduce((sum, x) => sum + Number(x.commitment_usd || 0), 0).toFixed(2),
                 billingTiming: terms.facts.billingTiming ?? "",
+                stepDownPeriodRule: terms.terms.step_down_period_rule ?? "",
               })}
               fmt={fmt}
             />

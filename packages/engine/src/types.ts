@@ -41,6 +41,13 @@ export type ExcuseAllocationMode =
 
 export type BillingTiming = "IN_ADVANCE" | "IN_ARREARS";
 
+/** How the agreement charges a period that contains a step-down. */
+export type StepDownPeriodRule =
+  | "SPLIT_BY_DAYS"
+  | "OPENING_WHOLE_PERIOD"
+  | "OTHER"
+  | "NOT_SURE";
+
 export type PortfolioFeeType =
   | "TRANSACTION"
   | "MONITORING"
@@ -134,6 +141,8 @@ export interface FeeTermSheetInput {
   annual_fee_rate_post?: string | number;
   step_down_trigger?: StepDownTrigger;
   step_down_date?: string | null;
+  /** How the agreement charges a period that contains a step-down. */
+  step_down_period_rule?: StepDownPeriodRule | null;
   day_count?: DayCountConvention;
   basis_level?: BasisLevel;
   excuse_allocation_mode?: ExcuseAllocationMode;

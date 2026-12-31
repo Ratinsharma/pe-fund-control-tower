@@ -67,7 +67,11 @@ const PLAIN_ANSWER: Record<string, string> = {
   DAILY: "Yes, from that day",
   FIRST_DAY: "No, the amount on the first day is used",
   IN_ARREARS: "After the period (in arrears)",
-  IN_ADVANCE: "Before the period (in advance) — not modelled",
+  IN_ADVANCE: "Before the period (in advance)",
+  SPLIT_BY_DAYS: "Split by days",
+  OPENING_WHOLE_PERIOD: "Opening rate and basis for the whole period",
+  OTHER: "Something else (not modelled)",
+  STEP_DOWN_DATE: "On the step-down date",
   FUND_TOTAL: "Whole fund amount, scaled to entered share",
   ENTERED_INVESTORS: "Entered investors' share only",
   "": "Not answered",
@@ -104,6 +108,7 @@ function plainTermValue(key: TermKey, terms: TermsVersion): string {
     return PLAIN_BASIS[raw] ?? raw;
   }
   if (key === "step_down_trigger") return PLAIN_TRIGGER[raw] ?? raw;
+  if (key === "step_down_period_rule") return PLAIN_ANSWER[raw] ?? raw;
   if (key === "day_count") return PLAIN_DAY_COUNT[raw] ?? raw;
   return raw || "—";
 }

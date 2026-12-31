@@ -51,12 +51,13 @@ export interface CompanyFeeRow {
 
 export type OffsetAnswer = "" | "YES" | "NO" | "NOT_SURE";
 export type InvestedTimingAnswer = "" | "DAILY" | "FIRST_DAY" | "NOT_SURE";
+export type AdvanceSplitBasisDateAnswer = "" | "FIRST_DAY" | "STEP_DOWN_DATE" | "NOT_SURE";
 export type YesNoNotSure = "" | "YES" | "NO" | "NOT_SURE";
 /** Whether entered investment costs are the whole fund's or only entered investors' share. */
 export type CostScope = "" | "FUND_TOTAL" | "ENTERED_INVESTORS" | "NOT_SURE";
 /** Same question for a credit/waiver amount: whole fund, or entered investors only. */
 export type AmountScope = CostScope;
-/** Advance billing is refused, never silently checked as arrears. */
+/** Billing timing states which period the bill covers. */
 export type BillingTimingAnswer = "" | "IN_ARREARS" | "IN_ADVANCE" | "NOT_SURE";
 
 export interface PeriodFacts {
@@ -79,6 +80,8 @@ export interface PeriodFacts {
   fundTotalCommitments?: string;
   /** Part 1a: whether mid-period buys/sales/write-downs change this period's fee. */
   investedTiming: InvestedTimingAnswer;
+  /** Under IN_ADVANCE + SPLIT_BY_DAYS into invested capital with FIRST_DAY: which date's basis is used. No default. */
+  advanceSplitBasisDate?: AdvanceSplitBasisDateAnswer;
   /** Part 1b: whether the manager waived any of this period's fee. */
   waiverAnswer: YesNoNotSure;
   waiverAmount: string;
@@ -104,6 +107,7 @@ export const EMPTY_FACTS: PeriodFacts = {
   costScope: "",
   fundTotalCommitments: "",
   investedTiming: "",
+  advanceSplitBasisDate: "",
   waiverAnswer: "",
   waiverAmount: "",
   waiverDocument: "",
@@ -196,7 +200,11 @@ export function usesInvestedCapital(terms: FeeTermSheetInput): boolean {
   const stepDown = terms.step_down_date ? parseYmd(terms.step_down_date) : null;
   const dated = terms.step_down_trigger !== "NONE" && stepDown !== null;
   const allPost = dated && start !== null && cmpYmd(start, stepDown) > 0;
-  const somePost = dated && end !== null && cmpYmd(stepDown, end) < 0;
+  const somePost =
+    dated &&
+    end !== null &&
+    cmpYmd(stepDown, end) < 0 &&
+    terms.step_down_period_rule !== "OPENING_WHOLE_PERIOD";
   return (
     (!allPost && terms.fee_basis_pre_step_down === "INVESTED_CAPITAL") ||
     (somePost && terms.fee_basis_post_step_down === "INVESTED_CAPITAL")
@@ -238,7 +246,7 @@ function reductionByCutoff(amount: string, date: string, cutoffDate: string): Ra
   return money(amount) ?? ZERO;
 }
 
-function stepDownIntoInvestedMidPeriod(terms: FeeTermSheetInput): boolean {
+export function hasMidPeriodStepDown(terms: FeeTermSheetInput): boolean {
   const start = parseYmd(terms.period_start);
   const end = parseYmd(terms.period_end);
   const stepDown = terms.step_down_date ? parseYmd(terms.step_down_date) : null;
@@ -248,7 +256,14 @@ function stepDownIntoInvestedMidPeriod(terms: FeeTermSheetInput): boolean {
     end !== null &&
     stepDown !== null &&
     cmpYmd(start, stepDown) <= 0 &&
-    cmpYmd(stepDown, end) < 0 &&
+    cmpYmd(stepDown, end) < 0
+  );
+}
+
+export function stepDownIntoInvestedMidPeriod(terms: FeeTermSheetInput): boolean {
+  return (
+    hasMidPeriodStepDown(terms) &&
+    terms.step_down_period_rule !== "OPENING_WHOLE_PERIOD" &&
     terms.fee_basis_post_step_down === "INVESTED_CAPITAL"
   );
 }
@@ -259,13 +274,15 @@ function investmentItems(
   scale: Rat | null,
   terms: FeeTermSheetInput,
   firstDayOnly: boolean,
+  snapshotDate: string,
 ): PortfolioCompanyFeeInput[] {
   const amount = (r: Rat) => formatCents(ratToCents(scale ? mulRat(r, scale) : r));
-  const cutoffDate = firstDayOnly ? terms.period_start : terms.period_end;
+  const cutoffDate = firstDayOnly ? snapshotDate : terms.period_end;
   if (firstDayOnly) {
     const bought = parseYmd(row.purchaseDate);
-    const start = parseYmd(terms.period_start);
-    if (!bought || !start || cmpYmd(bought, start) > 0) return [];
+    const snap = parseYmd(snapshotDate);
+    // Purchases dated on or before the snapshot date count; purchases after it do not.
+    if (!bought || !snap || cmpYmd(bought, snap) > 0) return [];
   }
   const cost = money(row.cost) ?? ZERO;
   const sold = reductionByCutoff(row.soldCost, row.soldDate, cutoffDate);
@@ -286,7 +303,7 @@ function investmentItems(
         ...base,
         item_id: `INV-${index + 1}`,
         lpa_basis_amount: amount(netBasis),
-        effective_date: terms.period_start,
+        effective_date: snapshotDate,
         event_type: "ACQUISITION",
       });
     }
@@ -340,10 +357,23 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     );
   } else if (facts.billingTiming === "NOT_SURE") {
     add("billing_timing", "Not known: you are not sure whether the fee is billed in advance or in arrears. No verdict can be shown until this is known.");
-  } else if (facts.billingTiming === "IN_ADVANCE") {
+  }
+
+  const rule = terms.step_down_period_rule ?? null;
+  if (rule === "OTHER") {
     add(
-      "billing_timing",
-      "Not supported: fees billed in advance are not modelled. An advance bill charges the coming period, so checking it against this period would call a right bill wrong. No verdict is shown.",
+      "step_down_period_rule",
+      "Not modelled: another rule for a period containing a step-down is not modelled. No verdict is shown.",
+    );
+  } else if (rule === "NOT_SURE") {
+    add(
+      "step_down_period_rule",
+      "Not known: you are not sure how the agreement charges a period that contains a step-down. No verdict is shown.",
+    );
+  } else if (facts.billingTiming === "IN_ADVANCE" && hasMidPeriodStepDown(terms) && rule === null) {
+    add(
+      "step_down_period_rule",
+      "Not answered: how does the agreement charge a period billed in advance that contains a step-down?",
     );
   }
 
@@ -441,12 +471,35 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         "Not known: you are not sure how mid-period purchases, sales or write-downs affect this period's fee.",
       );
     } else if (facts.investedTiming === "FIRST_DAY" && stepDownIntoInvestedMidPeriod(terms)) {
-      add(
-        "invested_timing",
-        "Not supported: a step-down inside the period moves the fee onto invested capital, so the agreement could mean the first day or the step-down date.",
-      );
+      if (facts.billingTiming === "IN_ADVANCE" && terms.step_down_period_rule === "SPLIT_BY_DAYS") {
+        if (!facts.advanceSplitBasisDate) {
+          add(
+            "advance_split_basis_date",
+            "Not answered: when days are split in advance, is the invested amount taken on the first day of the period or the step-down date?",
+          );
+        } else if (facts.advanceSplitBasisDate === "NOT_SURE") {
+          add(
+            "advance_split_basis_date",
+            "Not known: you are not sure whether the invested amount is taken on the first day of the period or the step-down date. No verdict is shown.",
+          );
+        }
+      } else {
+        add(
+          "invested_timing",
+          "Not supported: a step-down inside the period moves the fee onto invested capital, so the agreement could mean the first day or the step-down date.",
+        );
+      }
     }
     const firstDayOnly = facts.investedTiming === "FIRST_DAY";
+    const snapshotDate =
+      firstDayOnly &&
+      facts.billingTiming === "IN_ADVANCE" &&
+      terms.step_down_period_rule === "SPLIT_BY_DAYS" &&
+      stepDownIntoInvestedMidPeriod(terms) &&
+      facts.advanceSplitBasisDate === "STEP_DOWN_DATE" &&
+      terms.step_down_date
+        ? terms.step_down_date
+        : terms.period_start;
     if (facts.investments.length === 0) {
       add("invested_capital", "Not known: invested capital is missing. This period's fee is charged on it.");
     }
@@ -512,7 +565,7 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
         add(`investment-${i}`, `Investment ${i + 1} (${row.company || "no name"}): ${error}`);
         return;
       }
-      items.push(...investmentItems(row, i, scale, terms, firstDayOnly));
+      items.push(...investmentItems(row, i, scale, terms, firstDayOnly, snapshotDate));
     });
   }
 
@@ -605,12 +658,17 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
     );
   }
 
+  const billingTiming: "IN_ARREARS" | "IN_ADVANCE" | null =
+    facts.billingTiming === "IN_ARREARS" || facts.billingTiming === "IN_ADVANCE"
+      ? facts.billingTiming
+      : null;
   return {
     terms: {
       ...terms,
-      // Only an explicit arrears answer may calculate; anything else is
-      // passed as IN_ADVANCE so the engine refuses even if problems are ignored.
-      billing_timing: facts.billingTiming === "IN_ARREARS" ? "IN_ARREARS" : "IN_ADVANCE",
+      billing_timing: billingTiming ?? "IN_ARREARS",
+      // If billingTiming was unanswered or NOT_SURE, mark step_down_period_rule as
+      // NOT_SURE so the engine refuses even if a caller ignores problems.
+      ...(billingTiming !== null ? {} : { step_down_period_rule: "NOT_SURE" as const }),
       offset_percentage: offsetPercentage,
       fee_waiver_amount: feeWaiverAmount,
       portfolio_fee_items: items,

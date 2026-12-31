@@ -260,11 +260,15 @@ function activeFeeBases(
   periodStart: YMD,
   periodEnd: YMD,
   stepDownDate: YMD | null,
+  stepDownPeriodRule: string | null | undefined,
 ): Set<string> {
   const dated = trigger !== "NONE" && stepDownDate !== null;
   const post = dated && cmpYmd(periodStart, stepDownDate) > 0;
   const split =
-    dated && cmpYmd(periodStart, stepDownDate) <= 0 && cmpYmd(stepDownDate, periodEnd) < 0;
+    dated &&
+    cmpYmd(periodStart, stepDownDate) <= 0 &&
+    cmpYmd(stepDownDate, periodEnd) < 0 &&
+    stepDownPeriodRule !== "OPENING_WHOLE_PERIOD";
   const bases = new Set<string>();
   if (!post) bases.add(preBasis);
   if (post || split) bases.add(postBasis);
@@ -368,18 +372,49 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
     });
   }
 
-  // Settings matching Python `_unmodelled_setting_warnings`
-  if (billingTiming === "IN_ADVANCE") {
-    issues.push({
-      field: "billing_timing",
-      value: billingTiming,
-      reason: "Billing in advance is not modelled.",
-    });
-  } else if (billingTiming !== "IN_ARREARS") {
+  // Billing timing states which period the bill covers; mid-period step-downs
+  // under IN_ADVANCE must explicitly specify how the period is charged.
+  if (billingTiming !== "IN_ARREARS" && billingTiming !== "IN_ADVANCE") {
     issues.push({
       field: "billing_timing",
       value: String(billingTiming),
       reason: `Billing timing '${billingTiming}' is not modelled. It must be IN_ARREARS or IN_ADVANCE, never assumed.`,
+    });
+  }
+
+  const hasMidPeriodStepDown =
+    trigger !== "NONE" &&
+    stepDownDate !== null &&
+    cmpYmd(periodStart, stepDownDate) <= 0 &&
+    cmpYmd(stepDownDate, periodEnd) < 0;
+  const stepDownPeriodRule = terms.step_down_period_rule ?? null;
+  if (stepDownPeriodRule === "OTHER") {
+    issues.push({
+      field: "step_down_period_rule",
+      value: stepDownPeriodRule,
+      reason: "Another step-down period rule is not modelled. No verdict is shown.",
+    });
+  } else if (stepDownPeriodRule === "NOT_SURE") {
+    issues.push({
+      field: "step_down_period_rule",
+      value: stepDownPeriodRule,
+      reason: "Not known how the agreement charges a period that contains a step-down. No verdict is shown.",
+    });
+  } else if (
+    stepDownPeriodRule !== null &&
+    stepDownPeriodRule !== "SPLIT_BY_DAYS" &&
+    stepDownPeriodRule !== "OPENING_WHOLE_PERIOD"
+  ) {
+    issues.push({
+      field: "step_down_period_rule",
+      value: String(stepDownPeriodRule),
+      reason: `Step-down period rule '${stepDownPeriodRule}' is not modelled.`,
+    });
+  } else if (billingTiming === "IN_ADVANCE" && hasMidPeriodStepDown && stepDownPeriodRule === null) {
+    issues.push({
+      field: "step_down_period_rule",
+      value: "",
+      reason: "Not answered: how does the agreement charge a period billed in advance that contains a step-down?",
     });
   }
 
@@ -444,7 +479,15 @@ export function detectNotModelled(terms: FeeTermSheetInput): NotModelledIssue[] 
     });
   }
 
-  const activeBases = activeFeeBases(preBasis, postBasis, trigger, periodStart, periodEnd, stepDownDate);
+  const activeBases = activeFeeBases(
+    preBasis,
+    postBasis,
+    trigger,
+    periodStart,
+    periodEnd,
+    stepDownDate,
+    stepDownPeriodRule,
+  );
   if (activeBases.has("NET_INVESTED_CAPITAL")) {
     issues.push({
       field: "fee_basis_post_step_down",
@@ -693,7 +736,8 @@ function computeInternal(terms: FeeTermSheetInput, strictNotModelled: boolean): 
     stepDownTrigger !== "NONE" &&
     stepDownDate !== null &&
     cmpYmd(periodStart, stepDownDate) <= 0 &&
-    cmpYmd(stepDownDate, periodEnd) < 0;
+    cmpYmd(stepDownDate, periodEnd) < 0 &&
+    terms.step_down_period_rule !== "OPENING_WHOLE_PERIOD";
 
   const feePayingPartners = partners.filter(
     (p) => !p.feeExempt && !(traps.exclude_gp_commitment_from_fee_base && p.isGp),

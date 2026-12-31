@@ -23,6 +23,7 @@ export const TERM_LABELS = {
   annual_fee_rate_pre: "Annual rate",
   step_down_trigger: "Step-down",
   step_down_date: "Last day before the step-down",
+  step_down_period_rule: "Period containing a step-down",
   fee_basis_post_step_down: "After the step-down, fee is charged on",
   annual_fee_rate_post: "Annual rate after the step-down",
   day_count: "Day-count method",
@@ -35,9 +36,12 @@ const STEP_DOWN_KEYS = new Set<TermKey>(["step_down_date", "fee_basis_post_step_
 
 /** Terms that must be confirmed against a document. Unused step-down terms are left out. */
 export function requiredTermKeys(terms: FeeTermSheetInput): TermKey[] {
-  return (Object.keys(TERM_LABELS) as TermKey[]).filter(
-    (k) => terms.step_down_trigger !== "NONE" || !STEP_DOWN_KEYS.has(k),
-  );
+  return (Object.keys(TERM_LABELS) as TermKey[]).filter((k) => {
+    if (k === "step_down_period_rule") {
+      return terms.step_down_trigger !== "NONE" && terms.billing_timing === "IN_ADVANCE";
+    }
+    return terms.step_down_trigger !== "NONE" || !STEP_DOWN_KEYS.has(k);
+  });
 }
 
 export interface Review {

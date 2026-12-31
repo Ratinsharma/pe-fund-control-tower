@@ -36,6 +36,7 @@ from pe_control_tower.schemas.fee_terms import (
     PartnerFeeOverride,
     PortfolioCompanyFeeInput,
     RoundingPolicy,
+    StepDownPeriodRule,
     StepDownTrigger,
     VerificationPerspective,
 )
@@ -92,7 +93,11 @@ def _gross_line(
 def _active_fee_bases(terms: FeeTermSheet) -> set[FeeBasisType]:
     dated = terms.step_down_trigger != StepDownTrigger.NONE and terms.step_down_date is not None
     post = bool(dated and terms.period_start > terms.step_down_date)
-    split = bool(dated and terms.period_start <= terms.step_down_date < terms.period_end)
+    split = bool(
+        dated
+        and terms.period_start <= terms.step_down_date < terms.period_end
+        and terms.step_down_period_rule != StepDownPeriodRule.OPENING_WHOLE_PERIOD
+    )
     active: set[FeeBasisType] = set()
     if not post:
         active.add(terms.fee_basis_pre_step_down)
@@ -166,8 +171,24 @@ def _unmodelled_setting_warnings(terms: FeeTermSheet) -> list[str]:
         warnings.append(
             "Whether the whole company is impaired is a judgement. The write-down was applied to the security. Result is not verified."
         )
-    if terms.billing_timing == "IN_ADVANCE":
-        warnings.append("Billing in advance is not modelled. Result is not verified.")
+    has_mid_period_step_down = (
+        terms.step_down_trigger != StepDownTrigger.NONE
+        and terms.step_down_date is not None
+        and terms.period_start <= terms.step_down_date < terms.period_end
+    )
+    rule = terms.step_down_period_rule
+    if rule == StepDownPeriodRule.OTHER:
+        warnings.append(
+            "Another step-down period rule is not modelled. Result is not verified."
+        )
+    elif rule == StepDownPeriodRule.NOT_SURE:
+        warnings.append(
+            "Not known how the agreement charges a period that contains a step-down. Result is not verified."
+        )
+    elif terms.billing_timing == "IN_ADVANCE" and has_mid_period_step_down and rule is None:
+        warnings.append(
+            "Not answered: how does the agreement charge a period billed in advance that contains a step-down? Result is not verified."
+        )
     active = _active_fee_bases(terms)
     if FeeBasisType.NET_INVESTED_CAPITAL in active:
         warnings.append(
@@ -365,6 +386,7 @@ def _compute_partner_fee_and_offset_pool(
         terms.step_down_trigger != StepDownTrigger.NONE
         and terms.step_down_date is not None
         and terms.period_start <= terms.step_down_date < terms.period_end
+        and terms.step_down_period_rule != StepDownPeriodRule.OPENING_WHOLE_PERIOD
     )
 
     fee_paying_partners = [
@@ -607,7 +629,15 @@ def _cause_hypotheses(
     changes: list[tuple[str, dict[str, object]]] = []
     dated = terms.step_down_trigger != StepDownTrigger.NONE and terms.step_down_date is not None
     if dated and terms.step_down_date < terms.period_end:
-        changes.append(("STEP_DOWN_IGNORED", {"step_down_trigger": StepDownTrigger.NONE}))
+        if (
+            terms.step_down_period_rule == StepDownPeriodRule.OPENING_WHOLE_PERIOD
+            and terms.period_start <= terms.step_down_date
+        ):
+            changes.append(
+                ("STEP_DOWN_SPLIT_BY_DAYS", {"step_down_period_rule": StepDownPeriodRule.SPLIT_BY_DAYS})
+            )
+        else:
+            changes.append(("STEP_DOWN_IGNORED", {"step_down_trigger": StepDownTrigger.NONE}))
         if terms.period_start <= terms.step_down_date:
             day_before = date.fromordinal(terms.period_start.toordinal() - 1)
             changes.append(("STEP_DOWN_WHOLE_PERIOD", {"step_down_date": day_before}))

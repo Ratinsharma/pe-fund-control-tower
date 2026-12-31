@@ -96,10 +96,25 @@ export function TieOutPanel({
           <select value={input.billingTiming} onChange={(e) => set({ billingTiming: e.target.value as TieOutInput["billingTiming"] })}>
             <option value="">Choose</option>
             <option value="IN_ARREARS">After the period (in arrears)</option>
-            <option value="IN_ADVANCE">Before the period (in advance) — not modelled, no verdict</option>
+            <option value="IN_ADVANCE">Before the period (in advance)</option>
             <option value="NOT_SURE">Not sure</option>
           </select>
         </label>
+        {(input.billingTiming === "IN_ADVANCE" || input.stepDownDate.trim()) && (
+          <label className="field">
+            <span className="field-label">Period containing a step-down</span>
+            <select
+              value={input.stepDownPeriodRule ?? ""}
+              onChange={(e) => set({ stepDownPeriodRule: e.target.value as TieOutInput["stepDownPeriodRule"] })}
+            >
+              <option value="">Choose</option>
+              <option value="SPLIT_BY_DAYS">Split by days</option>
+              <option value="OPENING_WHOLE_PERIOD">Opening rate and basis for the whole period</option>
+              <option value="OTHER">Something else (not modelled)</option>
+              <option value="NOT_SURE">Not sure</option>
+            </select>
+          </label>
+        )}
         {field("Offset disclosed (actual amount, not $000; 0 only if none disclosed)", "offsetDisclosed")}
         {field("Waiver disclosed (actual amount, not $000; 0 only if none disclosed)", "waiverDisclosed")}
         <label className="field">

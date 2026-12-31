@@ -24,6 +24,13 @@ class StepDownTrigger(str, Enum):
     SUCCESSOR_FUND_CLOSE = "SUCCESSOR_FUND_CLOSE"
 
 
+class StepDownPeriodRule(str, Enum):
+    SPLIT_BY_DAYS = "SPLIT_BY_DAYS"
+    OPENING_WHOLE_PERIOD = "OPENING_WHOLE_PERIOD"
+    OTHER = "OTHER"
+    NOT_SURE = "NOT_SURE"
+
+
 class DayCountConvention(str, Enum):
     ACT_365 = "ACT/365"
     ACT_360 = "ACT/360"
@@ -235,6 +242,7 @@ class FeeTermSheet(BaseModel):
     annual_fee_rate_post: Decimal = Decimal("0.015")
     step_down_trigger: StepDownTrigger = StepDownTrigger.INVESTMENT_PERIOD_END
     step_down_date: date | None = None
+    step_down_period_rule: StepDownPeriodRule | None = None
     day_count: DayCountConvention = DayCountConvention.ACT_365
     basis_level: BasisLevel = BasisLevel.PORTFOLIO_COMPANY_LEVEL
     excuse_allocation_mode: ExcuseAllocationMode = ExcuseAllocationMode.REDUCE_DEAL_BASIS
