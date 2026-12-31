@@ -14,6 +14,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "hypothesis>=6.0"]
+mcp = [
+    "mcp>=1.0",
+    "openpyxl>=3.1",
+    "pymupdf>=1.24",
+    "reportlab>=4.0",
+]
+
+[project.scripts]
+pe-mcp = "pe_control_tower.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
