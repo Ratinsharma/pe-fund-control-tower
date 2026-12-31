@@ -488,7 +488,9 @@ export function preparePeriod(terms: FeeTermSheetInput, facts: PeriodFacts): Pre
       let netCost = ZERO;
       for (const row of facts.investments) {
         if (investmentError(row)) continue;
-        const net = subRat(subRat(money(row.cost) ?? ZERO, money(row.soldCost) ?? ZERO), money(row.writtenDown) ?? ZERO);
+        const soldByPeriodEnd = reductionByCutoff(row.soldCost, row.soldDate, terms.period_end);
+        const writtenDownByPeriodEnd = reductionByCutoff(row.writtenDown, row.writtenDownDate, terms.period_end);
+        const net = subRat(subRat(money(row.cost) ?? ZERO, soldByPeriodEnd), writtenDownByPeriodEnd);
         netCost = addRat(netCost, fundScale ? mulRat(net, fundScale) : net);
       }
       if (cmpRat(enteredCommitments, ZERO) > 0 && cmpRat(netCost, enteredCommitments) > 0) {

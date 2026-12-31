@@ -37,7 +37,13 @@ export function summarizeFundWorkspace(ws: FundWorkspaceFile): FundSummaryRow {
         : r.report
           ? r.report.disagreementCount > 0
             ? `${r.report.disagreementCount} difference(s)`
-            : "Matched"
+            : r.report.notEvaluatedCount > 0 ||
+                r.report.missingPartnerIds.length > 0 ||
+                r.report.unknownPartnerIds.length > 0 ||
+                r.report.partialCount > 0 ||
+                r.report.status !== "VERIFIED"
+              ? "Not all checked"
+              : "Matched"
           : "Draft",
     investorCount: tv.terms.partners?.length ?? 0,
     billed: r.report?.totalReported ?? bv?.totalReported ?? null,

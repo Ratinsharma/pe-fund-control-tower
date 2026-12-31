@@ -14,6 +14,11 @@ import { buildInvestorStatementText } from "./statements.ts";
 import { ENGINE_VERSION } from "./workspaceGuards.ts";
 import { buildZip, type ZipEntry } from "./zipWriter.ts";
 
+function containsWholeId(text: string, id: string): boolean {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}($|[^A-Za-z0-9_-])`).test(text);
+}
+
 export function buildStandaloneAuditZip(
   ws: FundWorkspaceFile,
   terms: TermsVersion,
@@ -99,7 +104,7 @@ export function buildStandaloneAuditZip(
       const text = buildInvestorStatementText(p, report, isSigned, notChecked);
       for (const other of partners) {
         if (other.partner_id === p.partner_id) continue;
-        if (text.includes(other.partner_id)) {
+        if (containsWholeId(text, other.partner_id)) {
           return {
             ok: false,
             error: `Blocked Audit ZIP: statement for ${p.partner_id} contained ${other.partner_id}.`,

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  formatCents,
   parseDecimal,
   ratToCents,
   type FeeTermSheetInput,
@@ -1110,11 +1111,30 @@ export function App() {
           )}
 
           {view === "queue" && (() => {
+            const centsAbs = (raw: string | null | undefined): bigint => {
+              if (!raw) return 0n;
+              const parsed = parseDecimal(raw);
+              if (!parsed) return 0n;
+              const c = ratToCents(parsed);
+              return c < 0n ? -c : c;
+            };
             const exceptions = report
-              ? report.items.filter((i) => needsDecision(i)).sort((a, b) =>
-                  Math.abs(Number(b.variance ?? b.reportedAmount)) - Math.abs(Number(a.variance ?? a.reportedAmount)))
+              ? report.items.filter((i) => needsDecision(i)).sort((a, b) => {
+                  const av = centsAbs(a.variance ?? a.reportedAmount);
+                  const bv = centsAbs(b.variance ?? b.reportedAmount);
+                  return bv > av ? 1 : bv < av ? -1 : 0;
+                })
               : [];
-            const atRisk = exceptions.reduce((sum, i) => sum + Math.abs(Number(i.variance ?? 0)), 0);
+            const uncheckedExceptions = exceptions.filter(
+              (i) => i.variance === null || i.variance === undefined,
+            );
+            const atRiskCents = exceptions
+              .filter((i) => i.variance !== null && i.variance !== undefined)
+              .reduce((sum, i) => sum + centsAbs(i.variance), 0n);
+            const uncheckedReportedCents = uncheckedExceptions.reduce(
+              (sum, i) => sum + centsAbs(i.reportedAmount),
+              0n,
+            );
             const totalLines = report?.items.length ?? 0;
             const resolved = report ? report.items.filter((i) => !needsDecision(i) || currentDecision(ws, i)).length : 0;
             const pct = totalLines ? Math.round((resolved / totalLines) * 100) : 0;
@@ -1137,7 +1157,7 @@ export function App() {
                 </div>
                 <Problems messages={stops} />
                 <div className="kpi-grid">
-                  <div className="kpi"><div className="kpi-label">Money at risk</div><div className="kpi-val">{report ? fmt(atRisk.toFixed(2)) : "Not known"}</div><div className="small muted">{ws.approvalLimitUsd ? `Approval limit ${fmt(ws.approvalLimitUsd)}` : "Approval limit not set"}</div></div>
+                  <div className="kpi"><div className="kpi-label">Money at risk</div><div className="kpi-val">{report ? fmt(formatCents(atRiskCents)) : "Not known"}</div><div className="small muted">{uncheckedExceptions.length > 0 ? `${uncheckedExceptions.length} unchecked (${fmt(formatCents(uncheckedReportedCents))} reported) · ` : ""}{ws.approvalLimitUsd ? `Approval limit ${fmt(ws.approvalLimitUsd)}` : "Approval limit not set"}</div></div>
                   <div className="kpi"><div className="kpi-label">Fees checked (billed)</div><div className="kpi-val">{report ? fmt(report.totalReported) : "Not known"}</div><div className="small muted">{terms.terms.period_label} · {totalLines} line(s)</div></div>
                   <div className="kpi"><div className="kpi-label">Exceptions open</div><div className="kpi-val">{openLines}</div><div className="small muted">{exceptions.filter((i) => i.causeCode).length} cause proven · {exceptions.filter((i) => !i.causeCode).length} cause not identified</div></div>
                   <div className="kpi" style={{ textAlign: "center" }}>
@@ -1846,9 +1866,17 @@ export function App() {
                           <span>Correct: <strong>{fmt(bl.formatted.correct)}</strong></span>
                           <span>+ Overbilled: <strong>{fmt(bl.formatted.overbilled)}</strong></span>
                           <span>− Underbilled: <strong>{fmt(bl.formatted.underbilled)}</strong></span>
+                          <span>− Missing: <strong>{fmt(bl.formatted.missing)}</strong></span>
                           <span>+ Rounding: <strong>{fmt(bl.formatted.rounding)}</strong></span>
+                          <span>+ Not checked: <strong>{fmt(bl.formatted.notChecked)}</strong></span>
                           <span>= Billed: <strong>{fmt(bl.formatted.billed)}</strong></span>
-                          <span className="tag plain">{bl.reconciled ? "Balanced" : "Check balance"}</span>
+                          <span className="tag plain">
+                            {!bl.reconciled
+                              ? "Check balance"
+                              : !bl.allChecked
+                                ? "Reconciled — some money not checked"
+                                : "Balanced"}
+                          </span>
                         </div>
                       );
                     })()}

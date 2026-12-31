@@ -133,4 +133,45 @@ describe("rule test export", () => {
     expect(near.singleMatches).toEqual([]);
     expect(near.verdict).toBe("NOT_IDENTIFIED");
   });
+
+  test("gross fee line uses feeLineGross instead of netFee", () => {
+    // Sole LP, QUARTERLY_1_4, gross 100m x 2% / 4 = $500,000, offset 50% x 20k = $10,000.
+    // Net fee = $490,000. Gross fee line = $500,000.
+    // Billed = $500,000 on a GROSS line matches correct fee (no false OFFSET_NOT_APPLIED!).
+    const terms: FeeTermSheetInput = {
+      fund_id: "GROSS-1",
+      fund_name: "Gross Line Fund",
+      period_label: "Q1 2026",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      fee_basis_pre_step_down: "COMMITTED_CAPITAL",
+      fee_basis_post_step_down: "COMMITTED_CAPITAL",
+      annual_fee_rate_pre: "0.02",
+      annual_fee_rate_post: "0.02",
+      step_down_trigger: "NONE",
+      day_count: "QUARTERLY_1_4",
+      fee_line_basis: "GROSS",
+      offset_percentage: "0.5",
+      partners: [{ partner_id: "LP-01", commitment_usd: "100000000.00" }],
+      portfolio_fee_items: [
+        {
+          item_id: "FEE-1",
+          portfolio_company: "Acme",
+          fee_type: "TRANSACTION",
+          gross_amount: "20000.00",
+        },
+      ],
+    };
+    const report = runRuleTest(terms, "LP-01", "500000.00");
+    expect(report.correct).toBe("500000.00");
+    expect(report.variance).toBe("0.00");
+    expect(report.singleMatches).not.toContain("OFFSET_NOT_APPLIED");
+
+    // Caller option overrides when terms.fee_line_basis is omitted.
+    const { fee_line_basis: _omitted, ...noBasisTerms } = terms;
+    const overridden = runRuleTest(noBasisTerms, "LP-01", "500000.00", { feeLineBasis: "GROSS" });
+    expect(overridden.correct).toBe("500000.00");
+    expect(overridden.variance).toBe("0.00");
+    expect(overridden.singleMatches).not.toContain("OFFSET_NOT_APPLIED");
+  });
 });

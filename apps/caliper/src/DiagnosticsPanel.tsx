@@ -20,11 +20,13 @@ export function DiagnosticsPanel({ terms, item, fmt }: DiagnosticsPanelProps) {
   const [open, setOpen] = useState(false);
 
   const report = useMemo(() => {
-    if (!open || item.expectedAmount === null) return null;
-    return runRuleTest(terms, item.partnerId, item.reportedAmount);
-  }, [open, terms, item.partnerId, item.reportedAmount, item.expectedAmount]);
+    if (!open || item.expectedAmount === null || item.category !== "MANAGEMENT_FEE") return null;
+    return runRuleTest(terms, item.partnerId, item.reportedAmount, {
+      feeLineBasis: terms.fee_line_basis === "GROSS" ? "GROSS" : "NET",
+    });
+  }, [open, terms, item.partnerId, item.reportedAmount, item.expectedAmount, item.category]);
 
-  if (item.expectedAmount === null) return null;
+  if (item.expectedAmount === null || item.category !== "MANAGEMENT_FEE") return null;
 
   return (
     <div className="card stack">

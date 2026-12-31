@@ -1,5 +1,5 @@
 /** Fund-level tie-out: audited accounts + fee clause -> fund total. Arithmetic only. */
-import { addRat, cmpRat, divRat, formatCents, mulRat, parseDecimal, parseYmd, cmpYmd, ratToCents, subRat, ZERO, type Rat } from "@caliper/engine";
+import { addRat, centsToRat, cmpRat, dayCount, divRat, formatCents, mulRat, nextDay, parseDecimal, parseYmd, cmpYmd, ratToCents, subRat, ZERO, type Rat } from "@caliper/engine";
 import { GP_ONLY_CAVEAT_SENTENCE } from "./caveat.ts";
 import { record, type FundWorkspaceFile, type TieOutRecord } from "./ledger.ts";
 import { GP_ONLY_FACTS, gpFactsQuestion } from "./review.ts";
@@ -84,11 +84,6 @@ export function fmtPct4(r: Rat): string {
   const a = units < 0n ? -units : units;
   return `${sign}${a / 10000n}.${String(a % 10000n).padStart(4, "0")}`;
 }
-function days(a: string, b: string): number | null {
-  const x = parseYmd(a), y = parseYmd(b);
-  if (!x || !y) return null;
-  return Math.round((Date.UTC(y.y, y.m - 1, y.d) - Date.UTC(x.y, x.m - 1, x.d)) / 86400000) + 1;
-}
 export function tieOut(input: TieOutInput): TieOutResult {
   const problems: Problem[] = [];
   const add = (id: string, message: string) => problems.push({ id, message });
@@ -167,25 +162,33 @@ export function tieOut(input: TieOutInput): TieOutResult {
   }
   if (problems.length > 0 || !rate || !basisAmt || !filed || !unit) return base;
 
-  const fraction = input.periodFraction === "YEAR" ? parseDecimal("1")! : divRat(parseDecimal("1")!, parseDecimal("4")!);
-  let expected = mulRat(mulRat(basisAmt, rate), fraction);
+  const conv = input.periodFraction === "YEAR" ? "ACT/ACT" : "QUARTERLY_1_4";
   const effectiveBasis = basisAmt;
-  const totalDays = days(input.periodStart, input.periodEnd);
-  if (input.stepDownDate.trim() && rateAfter && totalDays) {
-    const sd = parseYmd(input.stepDownDate)!;
-    if (cmpYmd(sd, start!) > 0 && cmpYmd(sd, end!) <= 0) {
-      const before = days(input.periodStart, input.stepDownDate)! - 1;
-      const shareBefore = divRat(parseDecimal(String(before))!, parseDecimal(String(totalDays))!);
-      const shareAfter = subRat(parseDecimal("1")!, shareBefore);
-      expected = mulRat(mulRat(basisAmt, fraction), addRat(mulRat(rate, shareBefore), mulRat(rateAfter, shareAfter)));
-    } else if (cmpYmd(sd, start!) <= 0) {
-      expected = mulRat(mulRat(basisAmt, rateAfter), fraction);
-    }
+  const sd = input.stepDownDate.trim() ? parseYmd(input.stepDownDate) : null;
+  const isPostStepDown = sd !== null && rateAfter !== null && cmpYmd(start!, sd) > 0;
+  const isSplit =
+    sd !== null && rateAfter !== null && cmpYmd(start!, sd) <= 0 && cmpYmd(sd, end!) < 0;
+  // Exact factor matches the engine's inclusive-start / inclusive-step-down-end
+  // day split; segment cent rounding matches computePeriodFees to the cent.
+  let factor: Rat;
+  let grossExpectedCents: bigint;
+  if (isSplit && sd !== null && rateAfter !== null) {
+    const f1 = dayCount(start!, sd, conv);
+    const f2 = dayCount(nextDay(sd), end!, conv);
+    const g1 = mulRat(mulRat(basisAmt, rate), f1.fraction);
+    const g2 = mulRat(mulRat(basisAmt, rateAfter), f2.fraction);
+    factor = addRat(mulRat(rate, f1.fraction), mulRat(rateAfter, f2.fraction));
+    grossExpectedCents = ratToCents(g1) + ratToCents(g2);
+  } else {
+    const f = dayCount(start!, end!, conv);
+    const activeRate = isPostStepDown && rateAfter !== null ? rateAfter : rate;
+    factor = mulRat(activeRate, f.fraction);
+    grossExpectedCents = ratToCents(mulRat(basisAmt, factor));
   }
+  const grossExpected = centsToRat(grossExpectedCents);
   // Blanks were refused above, so these are disclosed amounts, never zeros by default.
   const offset = money(input.offsetDisclosed)!;
   const waiver = money(input.waiverDisclosed)!;
-  const grossExpected = expected;
   if (cmpRat(addRat(offset, waiver), grossExpected) > 0) {
     add(
       "offset_exceeds_gross",
@@ -193,10 +196,9 @@ export function tieOut(input: TieOutInput): TieOutResult {
     );
     return { ...base, problems };
   }
-  expected = subRat(subRat(expected, offset), waiver);
-  // Back-solve: effective factor (incl. step-down blend) = gross / basis.
+  const expected = subRat(subRat(grossExpected, offset), waiver);
+  // Back-solve: effective factor (incl. step-down blend) computed from engine dayCount.
   // Implied basis = (filed + disclosed offset + waiver) / factor.
-  const factor = divRat(grossExpected, effectiveBasis);
   const impliedBasis = divRat(addRat(addRat(filed, offset), waiver), factor);
   const basisDiff = subRat(impliedBasis, effectiveBasis);
   const basisDiffPct = mulRat(divRat(basisDiff, effectiveBasis), parseDecimal("100")!);
